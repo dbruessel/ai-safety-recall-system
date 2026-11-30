@@ -2,19 +2,30 @@ import os
 import re
 import time
 import requests
+from pathlib import Path
 from typing import Dict, List, Any
 from dotenv import load_dotenv
 from supabase import create_client, Client
 
-load_dotenv()
+# Explicitly search backend/.env, root/.env, and root/.env.local
+repo_root = Path(__file__).resolve().parents[2]
+for env_path in [repo_root / "backend" / ".env", repo_root / ".env.local", repo_root / ".env"]:
+    if env_path.exists():
+        load_dotenv(dotenv_path=env_path, override=False)
 
 # --- Configuration ---
 SODA_BASE = "https://data.transportation.gov/resource"
 SODA_APP_TOKEN = os.getenv("SODA_APP_TOKEN", "")
 VPIC_BATCH_URL = "https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValuesBatch/"
 
-SUPABASE_URL = os.environ["NEXT_PUBLIC_SUPABASE_URL"]
-SUPABASE_KEY = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
+SUPABASE_URL = os.getenv("SUPABASE_URL") or os.getenv("NEXT_PUBLIC_SUPABASE_URL")
+SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY") or os.getenv("SUPABASE_KEY")
+
+if not SUPABASE_URL or not SUPABASE_KEY:
+    raise RuntimeError(
+        "Missing SUPABASE_URL / NEXT_PUBLIC_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY in .env / .env.local"
+    )
+
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
 LEGACY_ISPS = {
@@ -59,11 +70,11 @@ def fetch_target_fleets(limit: int = 50, offset: int = 0) -> List[Dict[str, Any]
         "AND email_address IS NOT NULL"
     )
     rows = soda_get("az4n-8mr2", {
-        "$select": "dot_number,legal_name,dba_name,power_units,email_address,phy_city,phy_state,phone",
-        "$where": where_clause,
-        "$order": "power_units DESC",
-        "$limit": limit,
-        "$offset": offset,
+        "\$select": "dot_number,legal_name,dba_name,power_units,email_address,phy_city,phy_state,phone",
+        "\$where": where_clause,
+        "\$order": "power_units DESC",
+        "\$limit": limit,
+        "\$offset": offset,
     })
 
     # Deduplicate against existing Supabase leads
@@ -95,9 +106,9 @@ def fetch_inspected_vins_for_dots(dot_numbers: List[str]) -> Dict[str, List[str]
         chunk = dot_numbers[i:i + 40]
         in_list = ",".join(f"'{d}'" for d in chunk)
         inspections = soda_get("fx4q-ay7w", {
-            "$select": "inspection_id,dot_number",
-            "$where": f"dot_number IN ({in_list}) AND insp_date >= '2025-01-01T00:00:00'",
-            "$limit": 5000,
+            "\$select": "inspection_id,dot_number",
+            "\$where": f"dot_number IN ({in_list}) AND insp_date >= '2025-01-01T00:00:00'",
+            "\$limit": 5000,
         })
         insp_to_dot = {
             str(row["inspection_id"]): str(row["dot_number"])
@@ -112,9 +123,9 @@ def fetch_inspected_vins_for_dots(dot_numbers: List[str]) -> Dict[str, List[str]
             id_chunk = insp_ids[j:j + 80]
             id_in = ",".join(f"'{iid}'" for iid in id_chunk)
             units = soda_get("wt8s-2hbx", {
-                "$select": "inspection_id,insp_unit_vehicle_id_number",
-                "$where": f"inspection_id IN ({id_in}) AND insp_unit_vehicle_id_number IS NOT NULL",
-                "$limit": 5000,
+                "\$select": "inspection_id,insp_unit_vehicle_id_number",
+                "\$where": f"inspection_id IN ({id_in}) AND insp_unit_vehicle_id_number IS NOT NULL",
+                "\$limit": 5000,
             })
             for u in units:
                 vin = (u.get("insp_unit_vehicle_id_number") or "").strip().upper()
