@@ -3,11 +3,14 @@ import re
 import time
 import requests
 from typing import Dict, List, Any
+from dotenv import load_dotenv
 from supabase import create_client, Client
+
+load_dotenv()
 
 # --- Configuration ---
 SODA_BASE = "https://data.transportation.gov/resource"
-SODA_APP_TOKEN = os.getenv("SODA_APP_TOKEN", "")  # Optional but avoids throttling
+SODA_APP_TOKEN = os.getenv("SODA_APP_TOKEN", "")
 VPIC_BATCH_URL = "https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValuesBatch/"
 
 SUPABASE_URL = os.environ["NEXT_PUBLIC_SUPABASE_URL"]
@@ -20,18 +23,26 @@ LEGACY_ISPS = {
     "msn.com", "live.com", "bellsouth.net", "earthlink.net", "cox.net"
 }
 
+
 def soda_get(dataset_id: str, params: Dict[str, Any]) -> List[Dict[str, Any]]:
     headers = {"X-App-Token": SODA_APP_TOKEN} if SODA_APP_TOKEN else {}
     resp = requests.get(f"{SODA_BASE}/{dataset_id}.json", params=params, headers=headers, timeout=30)
     resp.raise_for_status()
     return resp.json()
 
+
 def sanitize_company(name: str) -> str:
     if not name:
         return ""
     cleaned = name.replace("&", "and")
-    cleaned = re.sub(r"\b(LLC|L\.L\.C\.|INC|INC\.|CORP|CORP\.|LTD|LTD\.|CO|CO\.)\b", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(
+        r"\b(LLC|L\.L\.C\.|INC|INC\.|CORP|CORP\.|LTD|LTD\.|CO|CO\.)\b",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
     return re.sub(r"\s+", " ", cleaned).strip(" ,.-").title()
+
 
 def is_valid_corporate_email(email: str) -> bool:
     if not email or "@" not in email:
@@ -39,8 +50,9 @@ def is_valid_corporate_email(email: str) -> bool:
     domain = email.strip().lower().split("@")[-1]
     return domain not in LEGACY_ISPS and "." in domain
 
+
 # 1. Pull active interstate fleets (15-150 power units) with corporate emails
-def fetch_target_fleets(limit: int = 250, offset: int = 0) -> List[Dict[str, Any]]:
+def fetch_target_fleets(limit: int = 50, offset: int = 0) -> List[Dict[str, Any]]:
     where_clause = (
         "status_code = 'A' AND carrier_operation = 'A' "
         "AND power_units >= '15' AND power_units <= '150' "
@@ -74,25 +86,30 @@ def fetch_target_fleets(limit: int = 250, offset: int = 0) -> List[Dict[str, Any
             })
     return clean_fleets
 
+
 # 2. Bridge DOT_NUMBER -> INSPECTION_ID (fx4q-ay7w) -> VINs (wt8s-2hbx)
 def fetch_inspected_vins_for_dots(dot_numbers: List[str]) -> Dict[str, List[str]]:
     dot_to_vins: Dict[str, set] = {d: set() for d in dot_numbers}
-    # Chunk DOT numbers for SODA IN(...) queries
+
     for i in range(0, len(dot_numbers), 40):
-        chunk = dot_numbers[i:i+40]
+        chunk = dot_numbers[i:i + 40]
         in_list = ",".join(f"'{d}'" for d in chunk)
         inspections = soda_get("fx4q-ay7w", {
             "$select": "inspection_id,dot_number",
-            "$where": f"dot_number IN ({in_list}) AND insp_date >= '20250101'",
+            "$where": f"dot_number IN ({in_list}) AND insp_date >= '2025-01-01T00:00:00'",
             "$limit": 5000,
         })
-        insp_to_dot = {str(row["inspection_id"]): str(row["dot_number"]) for row in inspections if row.get("inspection_id")}
+        insp_to_dot = {
+            str(row["inspection_id"]): str(row["dot_number"])
+            for row in inspections
+            if row.get("inspection_id")
+        }
         if not insp_to_dot:
             continue
 
         insp_ids = list(insp_to_dot.keys())
         for j in range(0, len(insp_ids), 80):
-            id_chunk = insp_ids[j:j+80]
+            id_chunk = insp_ids[j:j + 80]
             id_in = ",".join(f"'{iid}'" for iid in id_chunk)
             units = soda_get("wt8s-2hbx", {
                 "$select": "inspection_id,insp_unit_vehicle_id_number",
@@ -104,13 +121,15 @@ def fetch_inspected_vins_for_dots(dot_numbers: List[str]) -> Dict[str, List[str]
                 dot = insp_to_dot.get(str(u.get("inspection_id")))
                 if dot and len(vin) == 17 and vin.isalnum():
                     dot_to_vins[dot].add(vin)
+
     return {k: list(v) for k, v in dot_to_vins.items() if v}
 
+
 # 3. Batch decode 17-char VINs via NHTSA vPIC (50 VINs per POST)
-def decode_vins_batch(vins: List[str]) -> Dict[str, Dict[str, str]]:
+def decode_vins_batch(vins: List[str]) -> Dict[str, Dict[str, Any]]:
     decoded = {}
     for i in range(0, len(vins), 50):
-        batch = ";".join(vins[i:i+50])
+        batch = ";".join(vins[i:i + 50])
         resp = requests.post(VPIC_BATCH_URL, data={"format": "json", "data": batch}, timeout=30)
         resp.raise_for_status()
         for item in resp.json().get("Results", []):
@@ -123,23 +142,25 @@ def decode_vins_batch(vins: List[str]) -> Dict[str, Dict[str, str]]:
         time.sleep(0.2)
     return decoded
 
-# 4. Match decoded (Make, Model, Year) against Supabase NHTSA recalls table
-# Adjust table/column names below if your NHTSA table uses snake_case vs NHTSA raw names
+
+# 4. Match decoded (Make, Model, Year) against Supabase recall_definitions table
 def match_nhtsa_recalls(make: str, model: str, year: int) -> List[Dict[str, Any]]:
     res = (
-        supabase.table("nhtsa_recalls")
-        .select("campaign_number,component,summary,consequence,park_it")
+        supabase.table("recall_definitions")
+        .select("campaign_number,component,summary,consequence,remedy,severity_score")
         .ilike("make", make)
         .ilike("model", f"%{model}%")
-        .eq("model_year", year)
+        .eq("year", str(year))  # year is stored as text in recall_definitions
+        .order("severity_score", desc=True)
         .limit(10)
         .execute()
     )
     return res.data or []
 
+
 if __name__ == "__main__":
-    print("1. Pulling active FMCSA fleets...")
-    fleets = fetch_target_fleets(limit=300)
+    print("1. Pulling active FMCSA fleets (dry run: limit=50)...")
+    fleets = fetch_target_fleets(limit=50)
     print(f"   Found {len(fleets)} clean corporate-domain fleets.")
 
     print("2. Pulling roadside-inspected VINs from FMCSA SODA...")
@@ -150,12 +171,13 @@ if __name__ == "__main__":
     print("3. Batch decoding VINs via NHTSA vPIC...")
     vin_mmy = decode_vins_batch(all_vins)
 
-    print("4. Matching against 30K NHTSA recall database...")
+    print("4. Matching against Supabase recall_definitions table...")
     enriched_leads = []
     for fleet in fleets:
         vins = dot_vins.get(fleet["dot_number"], [])
         if not vins:
             continue
+
         matched_recalls = []
         for v in vins:
             mmy = vin_mmy.get(v)
@@ -163,6 +185,9 @@ if __name__ == "__main__":
                 recalls = match_nhtsa_recalls(mmy["make"], mmy["model"], mmy["year"])
                 for r in recalls:
                     matched_recalls.append((v, mmy, r))
+
+        # Sort across all inspected VINs so highest severity_score recall surfaces first
+        matched_recalls.sort(key=lambda item: item[2].get("severity_score") or 0, reverse=True)
 
         if matched_recalls:
             top_v, top_mmy, top_r = matched_recalls[0]
@@ -178,5 +203,8 @@ if __name__ == "__main__":
             })
 
     print(f"\nDONE: {len(enriched_leads)} high-intent fleets matched with open NHTSA recalls!")
-    for lead in enriched_leads[:5]:
-        print(f" - USDOT {lead['dot_number']} | {lead['company_name']} ({lead['email']}) -> {lead['open_recall_count']} recalls | {lead['top_recall_hook']}")
+    for lead in enriched_leads[:10]:
+        print(
+            f" - USDOT {lead['dot_number']} | {lead['company_name']} ({lead['email']}) "
+            f"-> {lead['open_recall_count']} recalls | {lead['top_recall_hook']}"
+        )
