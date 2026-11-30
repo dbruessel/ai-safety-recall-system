@@ -38,7 +38,8 @@ LEGACY_ISPS = {
 def soda_get(dataset_id: str, params: Dict[str, Any]) -> List[Dict[str, Any]]:
     headers = {"X-App-Token": SODA_APP_TOKEN} if SODA_APP_TOKEN else {}
     resp = requests.get(f"{SODA_BASE}/{dataset_id}.json", params=params, headers=headers, timeout=30)
-    resp.raise_for_status()
+    if not resp.ok:
+        raise RuntimeError(f"SODA {dataset_id} HTTP {resp.status_code}: {resp.text}")
     return resp.json()
 
 
@@ -66,15 +67,15 @@ def is_valid_corporate_email(email: str) -> bool:
 def fetch_target_fleets(limit: int = 50, offset: int = 0) -> List[Dict[str, Any]]:
     where_clause = (
         "status_code = 'A' AND carrier_operation = 'A' "
-        "AND power_units >= '15' AND power_units <= '150' "
+        "AND power_units >= 15 AND power_units <= 150 "
         "AND email_address IS NOT NULL"
     )
     rows = soda_get("az4n-8mr2", {
-        "\$select": "dot_number,legal_name,dba_name,power_units,email_address,phy_city,phy_state,phone",
-        "\$where": where_clause,
-        "\$order": "power_units DESC",
-        "\$limit": limit,
-        "\$offset": offset,
+        "$select": "dot_number,legal_name,dba_name,power_units,email_address,phy_city,phy_state,phone",
+        "$where": where_clause,
+        "$order": "power_units DESC",
+        "$limit": limit,
+        "$offset": offset,
     })
 
     # Deduplicate against existing Supabase leads
@@ -84,7 +85,7 @@ def fetch_target_fleets(limit: int = 50, offset: int = 0) -> List[Dict[str, Any]
     clean_fleets = []
     for r in rows:
         email = (r.get("email_address") or "").strip().lower()
-        pu = int(r.get("power_units") or 0)
+        pu = int(float(r.get("power_units") or 0))
         if 15 <= pu <= 150 and is_valid_corporate_email(email) and email not in existing_emails:
             existing_emails.add(email)
             clean_fleets.append({
@@ -106,9 +107,9 @@ def fetch_inspected_vins_for_dots(dot_numbers: List[str]) -> Dict[str, List[str]
         chunk = dot_numbers[i:i + 40]
         in_list = ",".join(f"'{d}'" for d in chunk)
         inspections = soda_get("fx4q-ay7w", {
-            "\$select": "inspection_id,dot_number",
-            "\$where": f"dot_number IN ({in_list}) AND insp_date >= '2025-01-01T00:00:00'",
-            "\$limit": 5000,
+            "$select": "inspection_id,dot_number",
+            "$where": f"dot_number IN ({in_list}) AND insp_date >= '2025-01-01T00:00:00'",
+            "$limit": 5000,
         })
         insp_to_dot = {
             str(row["inspection_id"]): str(row["dot_number"])
@@ -123,9 +124,9 @@ def fetch_inspected_vins_for_dots(dot_numbers: List[str]) -> Dict[str, List[str]
             id_chunk = insp_ids[j:j + 80]
             id_in = ",".join(f"'{iid}'" for iid in id_chunk)
             units = soda_get("wt8s-2hbx", {
-                "\$select": "inspection_id,insp_unit_vehicle_id_number",
-                "\$where": f"inspection_id IN ({id_in}) AND insp_unit_vehicle_id_number IS NOT NULL",
-                "\$limit": 5000,
+                "$select": "inspection_id,insp_unit_vehicle_id_number",
+                "$where": f"inspection_id IN ({id_in}) AND insp_unit_vehicle_id_number IS NOT NULL",
+                "$limit": 5000,
             })
             for u in units:
                 vin = (u.get("insp_unit_vehicle_id_number") or "").strip().upper()
@@ -161,7 +162,7 @@ def match_nhtsa_recalls(make: str, model: str, year: int) -> List[Dict[str, Any]
         .select("campaign_number,component,summary,consequence,remedy,severity_score")
         .ilike("make", make)
         .ilike("model", f"%{model}%")
-        .eq("year", str(year))  # year is stored as text in recall_definitions
+        .eq("year", str(year))
         .order("severity_score", desc=True)
         .limit(10)
         .execute()
@@ -197,7 +198,6 @@ if __name__ == "__main__":
                 for r in recalls:
                     matched_recalls.append((v, mmy, r))
 
-        # Sort across all inspected VINs so highest severity_score recall surfaces first
         matched_recalls.sort(key=lambda item: item[2].get("severity_score") or 0, reverse=True)
 
         if matched_recalls:
