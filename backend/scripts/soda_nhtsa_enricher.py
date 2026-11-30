@@ -4,6 +4,8 @@ import time
 import requests
 from pathlib import Path
 from typing import Dict, List, Any
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 from dotenv import load_dotenv
 from supabase import create_client, Client
 
@@ -28,6 +30,26 @@ if not SUPABASE_URL or not SUPABASE_KEY:
 
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
+# Persistent HTTP session with connection pooling + automatic retry on SSL/reset/429/5xx
+def build_http_session() -> requests.Session:
+    session = requests.Session()
+    retry_strategy = Retry(
+        total=5,
+        connect=5,
+        read=5,
+        backoff_factor=1.0,  # 1s, 2s, 4s, 8s, 16s
+        status_forcelist=[429, 500, 502, 503, 504],
+        allowed_methods=["GET", "POST"],
+        raise_on_status=False,
+    )
+    adapter = HTTPAdapter(max_retries=retry_strategy, pool_connections=10, pool_maxsize=10)
+    session.mount("https://", adapter)
+    session.mount("http://", adapter)
+    return session
+
+
+http = build_http_session()
+
 LEGACY_ISPS = {
     "gmail.com", "yahoo.com", "aol.com", "hotmail.com", "outlook.com",
     "icloud.com", "comcast.net", "sbcglobal.net", "att.net", "verizon.net",
@@ -37,7 +59,8 @@ LEGACY_ISPS = {
 
 def soda_get(dataset_id: str, params: Dict[str, Any]) -> List[Dict[str, Any]]:
     headers = {"X-App-Token": SODA_APP_TOKEN} if SODA_APP_TOKEN else {}
-    resp = requests.get(f"{SODA_BASE}/{dataset_id}.json", params=params, headers=headers, timeout=30)
+    time.sleep(0.15)
+    resp = http.get(f"{SODA_BASE}/{dataset_id}.json", params=params, headers=headers, timeout=45)
     if not resp.ok:
         raise RuntimeError(f"SODA {dataset_id} HTTP {resp.status_code}: {resp.text}")
     return resp.json()
@@ -142,7 +165,7 @@ def decode_vins_batch(vins: List[str]) -> Dict[str, Dict[str, Any]]:
     decoded = {}
     for i in range(0, len(vins), 50):
         batch = ";".join(vins[i:i + 50])
-        resp = requests.post(VPIC_BATCH_URL, data={"format": "json", "data": batch}, timeout=30)
+        resp = http.post(VPIC_BATCH_URL, data={"format": "json", "data": batch}, timeout=45)
         resp.raise_for_status()
         for item in resp.json().get("Results", []):
             vin = (item.get("VIN") or "").strip().upper()
@@ -151,7 +174,7 @@ def decode_vins_batch(vins: List[str]) -> Dict[str, Dict[str, Any]]:
             year = str(item.get("ModelYear") or "").strip()
             if vin and make and model and year.isdigit():
                 decoded[vin] = {"make": make, "model": model, "year": int(year)}
-        time.sleep(0.2)
+        time.sleep(0.25)
     return decoded
 
 
