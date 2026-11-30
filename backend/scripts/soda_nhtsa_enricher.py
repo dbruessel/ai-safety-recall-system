@@ -67,13 +67,13 @@ def is_valid_corporate_email(email: str) -> bool:
 def fetch_target_fleets(limit: int = 50, offset: int = 0) -> List[Dict[str, Any]]:
     where_clause = (
         "status_code = 'A' AND carrier_operation = 'A' "
-        "AND power_units >= 15 AND power_units <= 150 "
+        "AND power_units::number >= 15 AND power_units::number <= 150 "
         "AND email_address IS NOT NULL"
     )
     rows = soda_get("az4n-8mr2", {
         "$select": "dot_number,legal_name,dba_name,power_units,email_address,phy_city,phy_state,phone",
         "$where": where_clause,
-        "$order": "power_units DESC",
+        "$order": "power_units::number DESC",
         "$limit": limit,
         "$offset": offset,
     })
