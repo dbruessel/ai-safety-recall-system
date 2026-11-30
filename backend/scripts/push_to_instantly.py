@@ -12,12 +12,42 @@ for env_path in [repo_root / "backend" / ".env", repo_root / ".env.local", repo_
 SUPABASE_URL = os.getenv("SUPABASE_URL") or os.getenv("NEXT_PUBLIC_SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY") or os.getenv("SUPABASE_KEY")
 INSTANTLY_API_KEY = os.environ["INSTANTLY_API_KEY"]
-CAMPAIGN_A_ID = os.environ["INSTANTLY_CAMPAIGN_A_ID"]
 
 supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
 
 
+def resolve_campaign_a_id() -> str:
+    env_id = os.getenv("INSTANTLY_CAMPAIGN_A_ID") or os.getenv("INSTANTLY_CAMPAIGN_ID")
+    if env_id:
+        return env_id.strip()
+
+    resp = requests.get(
+        "https://api.instantly.ai/api/v2/campaigns",
+        headers={"Authorization": f"Bearer {INSTANTLY_API_KEY}"},
+        params={"limit": 20},
+        timeout=20,
+    )
+    resp.raise_for_status()
+    campaigns = resp.json().get("items", [])
+
+    if not campaigns:
+        raise RuntimeError("No campaigns found in Instantly. Create Campaign A first.")
+
+    print("\nAvailable Instantly Campaigns:")
+    for idx, c in enumerate(campaigns, 1):
+        print(f"  {idx}. {c.get('name')}  ->  {c.get('id')}")
+
+    choice = input("\nEnter the number for Campaign A (or paste its UUID): ").strip()
+    if choice.isdigit() and 1 <= int(choice) <= len(campaigns):
+        selected = campaigns[int(choice) - 1]
+        print(f"Selected: {selected.get('name')} ({selected.get('id')})\n")
+        return selected["id"]
+    return choice
+
+
 def push_approved_fleet_leads():
+    campaign_a_id = resolve_campaign_a_id()
+
     res = (
         supabase.table("leads")
         .select("*")
@@ -26,14 +56,25 @@ def push_approved_fleet_leads():
         .eq("pushed_to_instantly", False)
         .execute()
     )
-    leads = res.data or []
-    print(f"Found {len(leads)} approved fleet_owner leads ready for Instantly Campaign A...")
+    all_approved = res.data or []
+
+    # Guardrail: only push leads that have a populated top_recall_hook
+    leads = [
+        lead for lead in all_approved
+        if (lead.get("custom_variables") or {}).get("top_recall_hook")
+    ]
+    skipped_no_hook = len(all_approved) - len(leads)
+
+    print(
+        f"Found {len(leads)} recall-enriched approved fleet_owner leads ready for Instantly Campaign A "
+        f"(skipped {skipped_no_hook} without recall hook)..."
+    )
 
     pushed = 0
     for lead in leads:
         cv = lead.get("custom_variables") or {}
         payload = {
-            "campaign": CAMPAIGN_A_ID,
+            "campaign": campaign_a_id,
             "email": lead["email"],
             "company_name": lead["company_name"],
             "skip_if_in_workspace": True,
@@ -62,15 +103,14 @@ def push_approved_fleet_leads():
             supabase.table("leads").update({
                 "pushed_to_instantly": True,
                 "instantly_lead_id": data.get("id"),
-                "instantly_campaign_id": CAMPAIGN_A_ID,
-                "campaign_status": "active",
+                "instantly_campaign_id": campaign_a_id,
             }).eq("id", lead["id"]).execute()
             pushed += 1
             print(f"   [PUSHED] {lead['company_name']} ({lead['email']})")
         else:
             print(f"   [ERROR {resp.status_code}] {lead['email']}: {resp.text}")
 
-    print(f"\nDONE: Pushed {pushed}/{len(leads)} leads into Instantly Campaign A.")
+    print(f"\nDONE: Pushed {pushed}/{len(leads)} leads into Instantly Campaign A ({campaign_a_id}).")
 
 
 if __name__ == "__main__":
