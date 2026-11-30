@@ -18,13 +18,11 @@ EXCLUDED_COMPONENT_KEYWORDS = ("LABEL", "PLACARD", "OWNER'S MANUAL", "INFORMATIO
 def clean_display_company(name: str) -> str:
     if not name:
         return ""
-    # 1. Cut off corporate parent/division tails ("Part Of The Dairyland Family...")
     cleaned = re.split(
         r"\b(Part Of|A Division Of|Subsidiary Of|D/?B/?A)\b",
         name,
         flags=re.IGNORECASE,
     )[0]
-    # 2. Strip corporate entity suffixes
     cleaned = re.sub(
         r"\b(Incorporated|Corporation|Company|Limited|LLC|L\.L\.C\.|INC|INC\.|CORP|CORP\.|LTD|LTD\.|CO|CO\.)\b",
         "",
@@ -33,7 +31,6 @@ def clean_display_company(name: str) -> str:
     )
     cleaned = cleaned.replace("&", "and")
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,.-").title()
-    # 3. Fix Python .title() apostrophe bug ("Cowboy'S" -> "Cowboy's")
     cleaned = re.sub(r"'([A-Z])\b", lambda m: f"'{m.group(1).lower()}", cleaned)
     return cleaned
 
@@ -44,7 +41,6 @@ def is_substantive_safety_recall(recall: dict) -> bool:
 
 
 def format_clean_component(raw_component: str) -> str:
-    # Take primary system before first colon ("SERVICE BRAKES, AIR:DISC:CHAMBER" -> "Service Brakes, Air")
     primary = (raw_component or "Safety Component").split(":")[0].strip()
     return primary.title()
 
@@ -56,7 +52,7 @@ def verify_email_mv(email: str) -> str:
         timeout=20,
     )
     resp.raise_for_status()
-    return resp.json().get("result", "unknown")  # ok, catch_all, invalid, disposable, unknown
+    return resp.json().get("result", "unknown")
 
 
 def stage_batch(limit: int = 100, offset: int = 0, dry_run: bool = False):
@@ -72,7 +68,6 @@ def stage_batch(limit: int = 100, offset: int = 0, dry_run: bool = False):
     print("3. Batch decoding VINs via vPIC...")
     vin_mmy = decode_vins_batch(all_vins)
 
-    # Cache (make, model, year) -> substantive safety recalls only
     mmy_cache = {}
     for mmy in vin_mmy.values():
         key = (mmy["make"], mmy["model"], mmy["year"])
@@ -109,7 +104,6 @@ def stage_batch(limit: int = 100, offset: int = 0, dry_run: bool = False):
         if not matched_items:
             continue
 
-        # Sort by highest severity_score, then newest model year
         matched_items.sort(
             key=lambda item: (item[2].get("severity_score") or 0, item[1]["year"]),
             reverse=True,
@@ -153,15 +147,22 @@ def stage_batch(limit: int = 100, offset: int = 0, dry_run: bool = False):
         lead_row = {
             "email": lead["email"],
             "company_name": lead["clean_company_name"],
+            "domain": lead["email"].split("@")[-1],
+            "fleet_size": lead["power_units"],
+            "city": lead["city"] or None,
+            "state": lead["state"] or None,
             "lead_type": "fleet_owner",
             "mv_result": mv_result,
             "mv_verified_at": datetime.now(timezone.utc).isoformat(),
             "qc_status": "pending" if is_ok else "rejected",
             "health_status": "ready_to_contact" if is_ok else "do_not_contact",
+            "campaign_status": "staged",
+            "deal_stage": "prospect",
+            "pushed_to_instantly": False,
+            "vin_audit_sent": False,
             "custom_variables": {
                 "dot_number": lead["dot_number"],
                 "power_units": lead["power_units"],
-                "state": lead["state"],
                 "inspected_vins_count": lead["inspected_vins_count"],
                 "affected_vins_count": lead["affected_vins_count"],
                 "distinct_recall_campaigns": lead["distinct_recall_campaigns"],
@@ -184,5 +185,4 @@ def stage_batch(limit: int = 100, offset: int = 0, dry_run: bool = False):
 
 
 if __name__ == "__main__":
-    # Set dry_run=True to inspect cleaned output first, or False to run MillionVerifier + Supabase upsert
     stage_batch(limit=100, offset=0, dry_run=False)
