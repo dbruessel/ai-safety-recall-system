@@ -1,6 +1,14 @@
+import argparse
 import os
 import re
 from datetime import datetime, timezone
+from pathlib import Path
+from dotenv import load_dotenv
+
+# Ensure backend/.env is loaded regardless of current working directory
+env_path = Path(__file__).resolve().parents[1] / ".env"
+load_dotenv(env_path if env_path.exists() else None)
+
 from soda_nhtsa_enricher import (
     fetch_target_fleets,
     fetch_inspected_vins_for_dots,
@@ -55,7 +63,12 @@ def verify_email_mv(email: str) -> str:
     return resp.json().get("result", "unknown")
 
 
-def stage_batch(limit: int = 100, offset: int = 0, dry_run: bool = False):
+def stage_batch(
+    limit: int = 100,
+    offset: int = 0,
+    dry_run: bool = False,
+    auto_approve: bool = False,
+):
     print(f"1. Fetching FMCSA target fleets (limit={limit}, offset={offset})...")
     fleets = fetch_target_fleets(limit=limit, offset=offset)
     print(f"   {len(fleets)} clean corporate-domain fleets.")
@@ -139,6 +152,7 @@ def stage_batch(limit: int = 100, offset: int = 0, dry_run: bool = False):
     print("5. Running MillionVerifier hygiene gate & staging into Supabase...")
     staged_ok = 0
     suppressed = 0
+    target_qc = "approved" if auto_approve else "pending"
 
     for lead in prepped_leads:
         mv_result = verify_email_mv(lead["email"])
@@ -154,7 +168,7 @@ def stage_batch(limit: int = 100, offset: int = 0, dry_run: bool = False):
             "lead_type": "fleet_owner",
             "mv_result": mv_result,
             "mv_verified_at": datetime.now(timezone.utc).isoformat(),
-            "qc_status": "pending" if is_ok else "rejected",
+            "qc_status": target_qc if is_ok else "rejected",
             "health_status": "ready_to_contact" if is_ok else "do_not_contact",
             "campaign_status": "staged",
             "deal_stage": "prospect",
@@ -181,8 +195,24 @@ def stage_batch(limit: int = 100, offset: int = 0, dry_run: bool = False):
             suppressed += 1
             print(f"   [SUPPRESSED:{mv_result}] {lead['clean_company_name']} ({lead['email']})")
 
-    print(f"\nCOMPLETE: {staged_ok} verified 'ok' leads staged (qc_status='pending'), {suppressed} suppressed.")
+    print(f"\nCOMPLETE: {staged_ok} verified 'ok' leads staged (qc_status='{target_qc}'), {suppressed} suppressed.")
 
 
 if __name__ == "__main__":
-    stage_batch(limit=100, offset=0, dry_run=False)
+    parser = argparse.ArgumentParser(description="Stage recall-enriched FMCSA fleets into Supabase.")
+    parser.add_argument("--limit", type=int, default=100, help="Number of FMCSA fleets to fetch")
+    parser.add_argument("--offset", type=int, default=0, help="FMCSA pagination offset")
+    parser.add_argument("--dry-run", action="store_true", help="Run without writing to Supabase")
+    parser.add_argument(
+        "--auto-approve",
+        action="store_true",
+        help="Automatically set qc_status='approved' for MillionVerifier 'ok' leads",
+    )
+    args = parser.parse_args()
+
+    stage_batch(
+        limit=args.limit,
+        offset=args.offset,
+        dry_run=args.dry_run,
+        auto_approve=args.auto_approve,
+    )
