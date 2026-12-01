@@ -2,8 +2,8 @@
 """
 5-Second VIN Recall CSV Exporter for RecallLogic Outbound Replies.
 Usage:
-  Single fleet (Campaign A):  python backend/scripts/export_lead_vins.py --dot 123456
-  Broker batch (Campaign B):  python backend/scripts/export_lead_vins.py --dot 123456 654321 987654
+  Single fleet (Campaign A):  python backend/scripts/export_lead_vins.py --dot 2184122
+  Broker batch (Campaign B):  python backend/scripts/export_lead_vins.py --dot 2184122 123456 789012
 """
 
 import argparse
@@ -16,51 +16,40 @@ import requests
 from dotenv import load_dotenv
 from supabase import create_client
 
-load_dotenv("backend/.env")
+env_path = Path(__file__).resolve().parents[1] / ".env"
+load_dotenv(env_path if env_path.exists() else None)
 
-SUPABASE_URL = os.environ["SUPABASE_URL"]
-SUPABASE_KEY = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
-sb = create_client(SUPABASE_URL, SUPABASE_KEY)
+sb = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_ROLE_KEY"])
 
 SODA_INSPECTIONS_URL = "https://data.transportation.gov/resource/fx47-lz6m.json"
 VPIC_DECODE_BATCH_URL = "https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVINValuesBatch/"
 NHTSA_RECALLS_URL = "https://api.nhtsa.gov/recalls/recallsByVehicle"
 
 
-def fetch_from_supabase(dot_number: str) -> list[dict]:
-    """Check Supabase lead_vins / leads table first for instant (<1s) export."""
-    dot_clean = re.sub(r"\D", "", str(dot_number))
-    # 1. Try dedicated VIN recall table if present
-    for table_name in ("lead_vins", "fleet_vin_recalls", "vin_recalls"):
-        try:
-            res = sb.table(table_name).select("*").eq("dot_number", dot_clean).execute()
-            if res.data:
-                return res.data
-        except Exception:
-            pass
-
-    # 2. Try JSONB column on leads table (e.g., affected_vins / recall_details)
+def fetch_lead_from_supabase(dot_clean: str) -> dict:
+    """Look up company_name and custom_variables in Supabase leads table by dot_number."""
     try:
-        res = sb.table("leads").select("*").eq("dot_number", dot_clean).limit(1).execute()
+        res = (
+            sb.table("leads")
+            .select("id, company_name, custom_variables")
+            .eq("custom_variables->>dot_number", dot_clean)
+            .limit(1)
+            .execute()
+        )
         if res.data:
-            row = res.data[0]
-            for json_col in ("affected_vins", "recall_details", "vin_breakdown", "enrichment_data"):
-                if isinstance(row.get(json_col), list) and row[json_col]:
-                    return row[json_col]
+            return res.data[0]
     except Exception:
         pass
+    return {}
 
-    return []
 
-
-def live_fmcsa_nhtsa_lookup(dot_number: str, max_vins: int = 150) -> list[dict]:
-    """Fallback for brand-new DOT numbers sent by Campaign B brokers."""
-    dot_clean = re.sub(r"\D", "", str(dot_number))
-    print(f"  [Live Lookup] Querying FMCSA inspections for DOT #{dot_clean}...")
+def resolve_vins_and_recalls(dot_clean: str, company_name: str = "", max_vins: int = 500) -> list[dict]:
+    """Pull inspected VINs from FMCSA SODA, batch-decode via vPIC, and match open NHTSA recalls."""
+    print(f"  Querying FMCSA roadside inspections for DOT #{dot_clean} ({company_name or 'Carrier'})...")
     resp = requests.get(
         SODA_INSPECTIONS_URL,
-        params={"dot_number": dot_clean, "$limit": 500, "$order": "insp_date DESC"},
-        timeout=20,
+        params={"dot_number": dot_clean, "$limit": 1000, "$order": "insp_date DESC"},
+        timeout=25,
     )
     resp.raise_for_status()
     inspections = resp.json()
@@ -76,7 +65,7 @@ def live_fmcsa_nhtsa_lookup(dot_number: str, max_vins: int = 150) -> list[dict]:
     if not vins:
         return []
 
-    # Batch decode Year/Make/Model via NHTSA vPIC
+    # Batch decode Year/Make/Model via NHTSA vPIC (50 VINs per call)
     decoded = {}
     for i in range(0, len(vins), 50):
         chunk = ";".join(vins[i : i + 50])
@@ -94,7 +83,7 @@ def live_fmcsa_nhtsa_lookup(dot_number: str, max_vins: int = 150) -> list[dict]:
                     "model": item.get("Model", ""),
                 }
 
-    # Check open NHTSA recalls per unique Year/Make/Model
+    # Match open NHTSA recalls per unique Year/Make/Model
     ym_cache = {}
     results = []
     for vin in vins:
@@ -115,13 +104,13 @@ def live_fmcsa_nhtsa_lookup(dot_number: str, max_vins: int = 150) -> list[dict]:
             results.append(
                 {
                     "dot_number": dot_clean,
+                    "carrier_name": company_name,
                     "vin": vin,
                     "model_year": yr,
                     "make": mk,
                     "model": md,
                     "nhtsa_campaign_number": rec.get("NHTSACampaignNumber", ""),
                     "component": rec.get("Component", ""),
-                    "summary": rec.get("Summary", ""),
                     "consequence": rec.get("Consequence", ""),
                     "remedy": rec.get("Remedy", ""),
                     "last_fmcsa_inspection_date": vin_dates.get(vin, ""),
@@ -136,12 +125,10 @@ def export_csv(dot_numbers: list[str], out_dir: str = "exports") -> Path:
 
     for dot in dot_numbers:
         dot_clean = re.sub(r"\D", "", str(dot))
-        rows = fetch_from_supabase(dot_clean)
-        if rows:
-            print(f"[Supabase Hit] DOT #{dot_clean}: {len(rows)} recall-VIN matches")
-        else:
-            rows = live_fmcsa_nhtsa_lookup(dot_clean)
-            print(f"[Live FMCSA/NHTSA] DOT #{dot_clean}: {len(rows)} recall-VIN matches")
+        lead = fetch_lead_from_supabase(dot_clean)
+        company_name = lead.get("company_name", "")
+        rows = resolve_vins_and_recalls(dot_clean, company_name=company_name)
+        print(f"[Resolved] DOT #{dot_clean} ({company_name or 'N/A'}): {len(rows)} recall-VIN matches")
         all_rows.extend(rows)
 
     stamp = datetime.now().strftime("%Y%m%d_%H%M")
@@ -150,6 +137,7 @@ def export_csv(dot_numbers: list[str], out_dir: str = "exports") -> Path:
 
     fieldnames = [
         "dot_number",
+        "carrier_name",
         "vin",
         "model_year",
         "make",
@@ -164,20 +152,7 @@ def export_csv(dot_numbers: list[str], out_dir: str = "exports") -> Path:
     with open(out_path, "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
         writer.writeheader()
-        for r in all_rows:
-            normalized = {
-                "dot_number": r.get("dot_number", ""),
-                "vin": r.get("vin", ""),
-                "model_year": r.get("model_year") or r.get("year", ""),
-                "make": r.get("make", ""),
-                "model": r.get("model", ""),
-                "nhtsa_campaign_number": r.get("nhtsa_campaign_number") or r.get("campaign_number", ""),
-                "component": r.get("component", ""),
-                "consequence": r.get("consequence", ""),
-                "remedy": r.get("remedy", ""),
-                "last_fmcsa_inspection_date": r.get("last_fmcsa_inspection_date") or r.get("inspection_date", ""),
-            }
-            writer.writerow(normalized)
+        writer.writerows(all_rows)
 
     print(f"\nSaved {len(all_rows)} rows -> {out_path}")
     return out_path
