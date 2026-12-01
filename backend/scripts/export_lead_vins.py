@@ -93,7 +93,16 @@ def export_csv(dot_numbers: list[str], out_dir: str = "exports") -> Path:
                 ym_cache[cache_key] = [r for r in raw_recalls if is_substantive_safety_recall(r)]
 
             for rec in ym_cache[cache_key]:
-                camp_id = rec.get("NHTSACampaignNumber", "")
+                camp_id = (
+                    rec.get("nhtsa_campaign_number")
+                    or rec.get("campaign_number")
+                    or rec.get("NHTSACampaignNumber")
+                    or ""
+                )
+                raw_comp = rec.get("component") or rec.get("Component") or ""
+                consequence = (rec.get("consequence") or rec.get("Consequence") or "").strip()
+                remedy = (rec.get("remedy") or rec.get("Remedy") or "").strip()
+
                 affected_vins.add(vin)
                 if camp_id:
                     campaigns.add(camp_id)
@@ -106,9 +115,9 @@ def export_csv(dot_numbers: list[str], out_dir: str = "exports") -> Path:
                         "make": make,
                         "model": model,
                         "nhtsa_campaign_number": camp_id,
-                        "component": format_clean_component(rec.get("Component", "")),
-                        "consequence": (rec.get("Consequence") or "").strip(),
-                        "remedy": (rec.get("Remedy") or "").strip(),
+                        "component": format_clean_component(raw_comp),
+                        "consequence": consequence,
+                        "remedy": remedy,
                     }
                 )
 
