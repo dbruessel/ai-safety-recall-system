@@ -1,10 +1,20 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../supabaseClient';
-import { captureOutboundLead, trackEvent } from '../utils/telemetry';
+import { captureOutboundLead, getSessionAttribution, trackEvent } from '../utils/telemetry';
+import {
+  exportLossControlPdf,
+  parseVinBatch,
+  PdfVehicleTask,
+  scrubVinsAndExportPdf,
+} from '../utils/exportLossControlPdf';
 
 export interface LandingPageProps {
   onSignIn: () => void;
-  onSelectTier?: (tierId: 'standard' | 'professional' | 'enterprise', email?: string, companyName?: string) => void;
+  onSelectTier?: (
+    tierId: 'standard' | 'professional' | 'enterprise',
+    email?: string,
+    companyName?: string
+  ) => void;
   totalGlobalRecalls?: number;
 }
 
@@ -26,24 +36,10 @@ export interface PricingTier {
   features: string[];
 }
 
-interface RecallItem {
-  campaign_number: string;
-  component: string;
-  summary: string;
-}
-
-interface AuditResult {
-  vin: string;
-  has_open_recall: boolean;
-  recall_count: number;
-  recalls: RecallItem[];
-  status_label: string;
-}
-
-export const LandingPage: React.FC<LandingPageProps> = ({ 
-  onSignIn, 
+export const LandingPage: React.FC<LandingPageProps> = ({
+  onSignIn,
   onSelectTier,
-  totalGlobalRecalls 
+  totalGlobalRecalls,
 }) => {
   const [realRecallCount, setRealRecallCount] = useState<number>(totalGlobalRecalls || 30381);
 
@@ -63,7 +59,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   // AUTH / CERTIFICATE MODAL STATES
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
   const [authMode, setAuthMode] = useState<'signin' | 'claim'>('claim');
-  const [selectedTier, setSelectedTier] = useState<'standard' | 'professional' | 'enterprise'>('professional');
+  const [selectedTier, setSelectedTier] = useState<'standard' | 'professional' | 'enterprise'>(
+    'professional'
+  );
   const [email, setEmail] = useState<string>('');
   const [password, setPassword] = useState<string>('');
   const [companyName, setCompanyName] = useState<string>('');
@@ -71,27 +69,33 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [authError, setAuthError] = useState<string>('');
   const [isSubmittingAuth, setIsSubmittingAuth] = useState<boolean>(false);
 
+  // INLINE CHECKOUT MODAL FOR UNAUTHENTICATED PRICING CLICKS
+  const [pendingCheckoutTier, setPendingCheckoutTier] = useState<PricingTier | null>(null);
+  const [isRedirectingStripe, setIsRedirectingStripe] = useState<boolean>(false);
+
   // AUDIENCE PERSONA TOGGLE STATE ('broker' | 'fleet')
   const [activePersona, setActivePersona] = useState<'broker' | 'fleet'>('broker');
 
-  // DUAL-MODE VIN SCANNER STATE
+  // DUAL-MODE 25-VIN SCANNER STATE
   const [ingestMode, setIngestMode] = useState<'paste' | 'upload'>('paste');
+  const [auditAccountName, setAuditAccountName] = useState<string>('');
+  const [auditBrokerName, setAuditBrokerName] = useState<string>('');
   const [pastedText, setPastedText] = useState<string>(
-    "FREIGHTLINER / CASCADIA / 1FUJGLDR5MLKE1234\nFORD / TRANSIT / 1FTBW1Y85PKA54321\nVOLVO / VNL 860 / 4V4NC9EH5MN289410"
+    '1FUJGLDR5MLKE1234\n1FT8W1Y85PKA54321\n4V4NC9EH5LN248192'
   );
-  const [auditResult, setAuditResult] = useState<AuditResult | null>(null);
+  const [auditedTasks, setAuditedTasks] = useState<PdfVehicleTask[] | null>(null);
   const [isAuditing, setIsAuditing] = useState<boolean>(false);
   const [scanError, setScanError] = useState<string>('');
   const [isDragging, setIsDragging] = useState<boolean>(false);
 
-  // Capture outbound attribution, sanitize malformed query strings, & track pricing visibility
+  const parsedVins = parseVinBatch(pastedText);
+
   useEffect(() => {
     trackEvent({
       event: 'landing_opened',
       portal: 'landing',
     });
 
-    // Resilient fallback parser in case URL contains '&;company=' or trailing markdown brackets
     const rawSearch = window.location.search.replace(/&;/g, '&').replace(/\]\(https?:.*$/i, '');
     const fallbackParams = new URLSearchParams(rawSearch);
     const fallbackEmail = (fallbackParams.get('email') || fallbackParams.get(';email') || '')
@@ -112,23 +116,29 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     if (fallbackCompany && !fallbackCompany.includes('{{')) {
       setBrokerageName(fallbackCompany);
       setCompanyName(fallbackCompany);
+      setAuditBrokerName(fallbackCompany);
     }
 
-    captureOutboundLead('landing', 'Landing Page Click').then(({ email: capturedEmail, company: capturedCompany }) => {
-      const cleanEmail = (capturedEmail || '').replace(/[\]\)]+$/g, '').trim();
-      const cleanCompany = (capturedCompany || '').replace(/\]\(https?:.*$/i, '').replace(/[\]\)]+$/g, '').trim();
+    captureOutboundLead('landing', 'Landing Page Click').then(
+      ({ email: capturedEmail, company: capturedCompany }) => {
+        const cleanEmail = (capturedEmail || '').replace(/[\]\)]+$/g, '').trim();
+        const cleanCompany = (capturedCompany || '')
+          .replace(/\]\(https?:.*$/i, '')
+          .replace(/[\]\)]+$/g, '')
+          .trim();
 
-      if (cleanEmail && cleanEmail.includes('@') && !cleanEmail.includes('{{')) {
-        setBrokerEmail(cleanEmail);
-        setEmail(cleanEmail);
+        if (cleanEmail && cleanEmail.includes('@') && !cleanEmail.includes('{{')) {
+          setBrokerEmail(cleanEmail);
+          setEmail(cleanEmail);
+        }
+        if (cleanCompany && !cleanCompany.includes('{{')) {
+          setBrokerageName(cleanCompany);
+          setCompanyName(cleanCompany);
+          setAuditBrokerName(cleanCompany);
+        }
       }
-      if (cleanCompany && !cleanCompany.includes('{{')) {
-        setBrokerageName(cleanCompany);
-        setCompanyName(cleanCompany);
-      }
-    });
+    );
 
-    // Track passive scrolls to the pricing section once per session
     let pricingTracked = false;
     const pricingEl = document.getElementById('pricing');
     if (pricingEl && typeof IntersectionObserver !== 'undefined') {
@@ -150,7 +160,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     }
   }, []);
 
-  // Alternate top banner ticker every 3.5 seconds
   useEffect(() => {
     const interval = setInterval(() => {
       setTickerState((prev) => (prev === 0 ? 1 : 0));
@@ -176,8 +185,35 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     fetchRecallCount();
   }, []);
 
-  // Calculate estimated macro liability ($250k per estimated 18% critical recalls)
   const estimatedMacroExposureUsd = Math.round(realRecallCount * 0.18 * 250000);
+
+  // Compute live summary metrics from the latest audited batch
+  const auditSummary = React.useMemo(() => {
+    if (!auditedTasks || auditedTasks.length === 0) return null;
+    const exposureByVin = new Map<string, number>();
+    let openUnits = 0;
+
+    auditedTasks.forEach((t) => {
+      if (t.compliance_status === 'OPEN') {
+        openUnits += 1;
+        const risk = t.severity === 'NUCLEAR' ? 250000 : t.severity === 'HIGH' ? 50000 : 10000;
+        const prev = exposureByVin.get(t.vin) || 0;
+        if (risk > prev) exposureByVin.set(t.vin, risk);
+      }
+    });
+
+    let totalExposure = 0;
+    exposureByVin.forEach((v) => {
+      totalExposure += v;
+    });
+
+    return {
+      totalUnits: auditedTasks.length,
+      openUnits,
+      clearedUnits: auditedTasks.length - openUnits,
+      totalExposure,
+    };
+  }, [auditedTasks]);
 
   const handleBrokerLeadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -202,13 +238,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       trackEvent({
         event: 'landing_broker_modal_submitted',
         portal: 'landing',
-        metadata: { email: cleanEmail, brokerage_name: cleanBrokerage, portfolio_size: portfolioSize },
+        metadata: {
+          email: cleanEmail,
+          brokerage_name: cleanBrokerage,
+          portfolio_size: portfolioSize,
+        },
       });
 
       setBrokerLeadSuccess(true);
     } catch (err: any) {
       console.error('Supabase broker lead submission error:', err);
-      setBrokerLeadError(err.message || 'Failed to submit request. Please check database permissions.');
+      setBrokerLeadError(
+        err.message || 'Failed to submit request. Please check database permissions.'
+      );
     } finally {
       setIsSubmittingBrokerLead(false);
     }
@@ -233,7 +275,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           onSignIn();
         }
       } else {
-        const finalCompanyName = companyName.trim() || `${email.split('@')[0].toUpperCase()} Fleet Co.`;
+        const finalCompanyName =
+          companyName.trim() || `${email.split('@')[0].toUpperCase()} Fleet Co.`;
 
         await supabase.from('leads').insert([
           {
@@ -248,8 +291,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         trackEvent({
           event: 'landing_certificate_claimed',
           portal: 'landing',
-          metadata: { email: email.trim().toLowerCase(), company_name: finalCompanyName, selected_tier: selectedTier },
+          metadata: {
+            email: email.trim().toLowerCase(),
+            company_name: finalCompanyName,
+            selected_tier: selectedTier,
+          },
         });
+
+        // Immediately export their PDF certificate if they ran an audit
+        await exportLossControlPdf(
+          auditAccountName.trim() || finalCompanyName,
+          auditedTasks || undefined,
+          auditBrokerName.trim() || undefined
+        );
 
         setIsSubmittingAuth(false);
         setIsAuthModalOpen(false);
@@ -266,132 +320,71 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     }
   };
 
-  const extractAndAuditVins = async (rawInput: string) => {
+  const runLiveVinBatchAudit = async (rawInput: string, exportPdfImmediately: boolean) => {
     setScanError('');
-
-    const rawTokens = rawInput.toUpperCase().split(/[^A-Z0-9]+/);
-    const uniqueVins = Array.from(new Set(rawTokens.filter(token => 
-      token.length === 17 && !/[IOQ]/.test(token)
-    )));
+    const uniqueVins = parseVinBatch(rawInput);
 
     if (uniqueVins.length === 0) {
-      setScanError('No valid 17-character VINs found. Please check your formatting.');
+      setScanError('No valid 17-character VINs found. Paste up to 25 VINs and try again.');
       return;
     }
 
     setIsAuditing(true);
-    setAuditResult(null);
+    setAuditedTasks(null);
 
-    if (uniqueVins.includes("1FUJGLDR5MLKE1234")) {
-      trackEvent({
-        event: 'landing_sample_vin_audited',
-        portal: 'landing',
-        metadata: { vins: uniqueVins },
-      });
+    const targetAccount =
+      auditAccountName.trim() || companyName.trim() || 'Prospective Commercial Fleet';
+    const targetBroker = auditBrokerName.trim() || brokerageName.trim() || undefined;
 
-      supabase.from('vin_searches').insert([
-        {
-          email: email ? email.trim().toLowerCase() : null,
-          vins: uniqueVins,
-          open_recalls_found: 1,
-          ref_source: 'landing_sample_audit',
-          user_agent: typeof navigator !== 'undefined' ? navigator.userAgent : null,
-        },
-      ]).then(({ error }) => {
-        if (error) console.warn('vin_searches insert skipped:', error.message);
-      });
-
-      setTimeout(() => {
-        setAuditResult({
-          vin: "3 Power Unit(s) Audited (KE1234, A54321, 289410)",
-          has_open_recall: true,
-          recall_count: 1,
-          recalls: [
-            {
-              campaign_number: "23V-891 (1FUJGLDR5MLKE1234)",
-              component: "STEERING AXLE DRAG LINK",
-              summary: "Drag link taper joint may separate leading to sudden loss of steering control. $250,000 punitive exposure detected."
-            }
-          ],
-          status_label: "CRITICAL RISK • 1 NUCLEAR RECALL DETECTED",
-        });
-        setIsAuditing(false);
-      }, 600);
-      return;
-    }
+    trackEvent({
+      event: 'vin_audit_submitted',
+      portal: 'landing',
+      metadata: {
+        vin_count: uniqueVins.length,
+        account_name: targetAccount,
+        brokerage_name: targetBroker || 'direct',
+        export_pdf: exportPdfImmediately,
+      },
+    });
 
     try {
-      const apiBaseUrl = import.meta.env.VITE_API_URL || 'https://ai-safety-recall-system.onrender.com';
-
-      const apiPromises = uniqueVins.map(vin =>
-        fetch(`${apiBaseUrl}/api/audit/verify-vin`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            vin: vin,
-            broker: brokerageName || 'RecallLogic Direct',
-            fleet: companyName || 'Inspected Fleet Unit',
-          }),
-        }).then(res => res.ok ? res.json() : null)
-      );
-
-      const results = (await Promise.all(apiPromises)).filter(Boolean);
-
-      if (results.length === 0) {
-        throw new Error('Failed to audit the provided VIN list.');
-      }
-
-      const allRecalls: RecallItem[] = [];
-      let totalOpenRecalls = 0;
-
-      results.forEach(res => {
-        if (res.has_open_recall) {
-          totalOpenRecalls += res.recall_count;
-          res.recalls.forEach((r: RecallItem) => {
-            allRecalls.push({
-              ...r,
-              campaign_number: `${res.vin} — ${r.campaign_number}`
-            });
-          });
-        }
+      const tasks = await scrubVinsAndExportPdf({
+        vins: uniqueVins,
+        accountName: targetAccount,
+        preparedBy: targetBroker,
       });
 
-      const hasAnyOpenRecalls = totalOpenRecalls > 0;
+      setAuditedTasks(tasks);
+
+      const openCount = tasks.filter((t) => t.compliance_status === 'OPEN').length;
 
       trackEvent({
-        event: 'landing_real_vin_audited',
+        event: 'certificate_exported',
         portal: 'landing',
         metadata: {
-          vins: uniqueVins,
-          unit_count: results.length,
-          open_recall_count: totalOpenRecalls,
+          vin_count: uniqueVins.length,
+          open_recalls: openCount,
+          account_name: targetAccount,
+          brokerage_name: targetBroker || 'direct',
         },
       });
 
-      supabase.from('vin_searches').insert([
-        {
-          email: email ? email.trim().toLowerCase() : null,
-          vins: uniqueVins,
-          open_recalls_found: totalOpenRecalls,
-          ref_source: 'landing_real_audit',
-          user_agent: typeof navigator !== 'undefined' ? navigator.userAgent : null,
-        },
-      ]).then(({ error }) => {
-        if (error) console.warn('vin_searches insert skipped:', error.message);
-      });
-
-      setAuditResult({
-        vin: `${results.length} Power Unit(s) Audited (${results.map(r => r.vin.slice(-6)).join(', ')})`,
-        has_open_recall: hasAnyOpenRecalls,
-        recall_count: totalOpenRecalls,
-        recalls: allRecalls,
-        status_label: hasAnyOpenRecalls 
-          ? `CRITICAL RISK: ${totalOpenRecalls} UNADDRESSED RECALL(S)` 
-          : 'PREFERRED RISK • ELIGIBLE FOR 15% CREDIT',
-      });
-
+      supabase
+        .from('vin_searches')
+        .insert([
+          {
+            email: email ? email.trim().toLowerCase() : null,
+            vins: uniqueVins,
+            open_recalls_found: openCount,
+            ref_source: 'landing_25vin_pdf_audit',
+            user_agent: typeof navigator !== 'undefined' ? navigator.userAgent : null,
+          },
+        ])
+        .then(({ error }) => {
+          if (error) console.warn('vin_searches insert skipped:', error.message);
+        });
     } catch (err: any) {
-      setScanError(err.message || 'Error connecting to NHTSA recall engine.');
+      setScanError(err.message || 'Error connecting to federal NHTSA recall database.');
     } finally {
       setIsAuditing(false);
     }
@@ -400,18 +393,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const handlePasteSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!pastedText.trim()) {
-      setScanError('Please enter at least one Make / Model / VIN line.');
+      setScanError('Please paste up to 25 17-character VINs.');
       return;
     }
-    extractAndAuditVins(pastedText);
+    runLiveVinBatchAudit(pastedText, true);
   };
 
   const processVinFile = async (file: File) => {
     try {
       const text = await file.text();
-      await extractAndAuditVins(text);
-    } catch (err) {
-      setScanError('Failed to parse file. Please upload a valid .csv or .txt file.');
+      setPastedText(text.toUpperCase());
+      await runLiveVinBatchAudit(text, true);
+    } catch {
+      setScanError('Failed to parse file. Please upload a valid .csv or .txt VIN roster.');
     }
   };
 
@@ -423,50 +417,65 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     }
   };
 
-  // DIRECT STRIPE CHECKOUT SESSION REDIRECT
-  const handleTierCheckout = async (tier: PricingTier) => {
-    if (tier.id === 'custom_enterprise') {
-      trackEvent({
-        event: 'landing_enterprise_scope_requested',
-        portal: 'landing',
-        metadata: { tier: 'custom_enterprise' },
-      });
-      window.location.href =
-        'mailto:sales@recalllogic.ai?subject=RecallLogic%20National%20Enterprise%20%2F%20MGA%20Deployment&body=Hi%20RecallLogic%20Team%2C%0A%0AWe%20would%20like%20to%20scope%20an%20Enterprise%20deployment%20for%20our%20fleet%20%2F%20book.%0A%0ACompany%3A%20%0AEstimated%20Power%20Units%3A%20%0ACurrent%20Telematics%20%2F%20Maintenance%20System%3A%20';
-      return;
-    }
+  const executeStripeCheckout = async (
+    tier: PricingTier,
+    customerEmail: string,
+    customerCompany: string
+  ) => {
+    const backendTier =
+      tier.backendTierId || (tier.id as 'standard' | 'professional' | 'enterprise');
 
-    const backendTier = tier.backendTierId || (tier.id as 'standard' | 'professional' | 'enterprise');
-
-    setIsAuditing(true);
+    setIsRedirectingStripe(true);
     try {
-      const { data: { user } } = await supabase.auth.getUser();
-      const userEmail = email.trim() || user?.email || 'admin@fleet.com';
-      const finalCompanyName = companyName.trim() || 'My Fleet Co.';
+      const cleanEmail = customerEmail.trim().toLowerCase();
+      const cleanCompany = customerCompany.trim() || 'RecallLogic Partner Workspace';
 
-      trackEvent({
-        event: 'landing_checkout_initiated',
-        portal: 'landing',
-        metadata: { tier: backendTier, tier_name: tier.name, email: userEmail, company_name: finalCompanyName },
-      });
+      await supabase.from('broker_leads').upsert(
+        {
+          email: cleanEmail,
+          brokerage_name: cleanCompany,
+          portfolio_size: `Landing Checkout: ${tier.name} (${tier.price})`,
+        },
+        { onConflict: 'email' }
+      );
 
-      const apiBaseUrl = import.meta.env.VITE_API_URL || 'https://ai-safety-recall-system.onrender.com';
+      await Promise.race([
+        trackEvent({
+          event: 'checkout_session_started',
+          portal: 'landing',
+          metadata: {
+            plan_id: backendTier,
+            ui_plan_id: tier.id,
+            plan_name: tier.name,
+            price: tier.price,
+            customer_email: cleanEmail,
+            company_name: cleanCompany,
+          },
+        }),
+        new Promise((resolve) => setTimeout(resolve, 350)),
+      ]);
+
+      const returnPath = tier.id === 'enterprise' ? '/broker' : '/taskboard/demo';
+      const apiBaseUrl =
+        import.meta.env.VITE_API_URL || 'https://ai-safety-recall-system.onrender.com';
 
       const response = await fetch(`${apiBaseUrl}/api/stripe/create-checkout-session`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          email: userEmail,
-          customer_email: userEmail,
-          tier: backendTier, // "standard" ($495) | "professional" ($1,450) | "enterprise" ($995)
-          company_name: finalCompanyName,
-          success_url: `${window.location.origin}/taskboard/demo?checkout=success`,
+          email: cleanEmail,
+          customer_email: cleanEmail,
+          tier: backendTier,
+          company_name: cleanCompany,
+          success_url: `${window.location.origin}${returnPath}?checkout=success&tier=${tier.id}`,
           cancel_url: `${window.location.origin}?checkout=cancel`,
         }),
       });
 
       if (!response.ok) {
-        const errData = await response.json().catch(() => ({ detail: 'Checkout session creation failed' }));
+        const errData = await response
+          .json()
+          .catch(() => ({ detail: 'Checkout session creation failed' }));
         throw new Error(errData.detail || `Server returned ${response.status}`);
       }
 
@@ -479,10 +488,45 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       }
     } catch (err: any) {
       console.error('Stripe Checkout Error:', err);
-      alert(`Stripe Checkout Error: ${err.message}`);
+      alert(
+        `Stripe Checkout Error: ${err.message}. You can also email dennis@recalllogic.ai for immediate invoice activation.`
+      );
     } finally {
-      setIsAuditing(false);
+      setIsRedirectingStripe(false);
     }
+  };
+
+  const handleTierCheckout = async (tier: PricingTier) => {
+    if (tier.id === 'custom_enterprise') {
+      trackEvent({
+        event: 'landing_enterprise_scope_requested',
+        portal: 'landing',
+        metadata: { tier: 'custom_enterprise' },
+      });
+      window.location.href =
+        'mailto:dennis@recalllogic.ai?subject=RecallLogic%20National%20Enterprise%20%2F%20MGA%20Deployment&body=Hi%20Dennis%2C%0A%0AWe%20would%20like%20to%20scope%20an%20Enterprise%20deployment%20for%20our%20fleet%20%2F%20book.%0A%0ACompany%3A%20%0AEstimated%20Power%20Units%3A%20%0ACurrent%20Telematics%20%2F%20Maintenance%20System%3A%20';
+      return;
+    }
+
+    const attribution = getSessionAttribution();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    const resolvedEmail = email.trim() || user?.email || attribution.prospect_email || '';
+    const resolvedCompany =
+      companyName.trim() ||
+      brokerageName.trim() ||
+      user?.user_metadata?.company_name ||
+      attribution.prospect_company ||
+      '';
+
+    if (!resolvedEmail || !resolvedEmail.includes('@')) {
+      setPendingCheckoutTier(tier);
+      return;
+    }
+
+    await executeStripeCheckout(tier, resolvedEmail, resolvedCompany);
   };
 
   const pricingTiers: PricingTier[] = [
@@ -503,8 +547,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         'Continuous Active NHTSA & OEM Defect Feed',
         'CSV & Bulk VIN Roster Ingestion',
         'Punitive Exposure Threshold Alerts ($250k Shield)',
-        'Standard Underwriter Evidence Locker'
-      ]
+        'Standard Underwriter Evidence Locker',
+      ],
     },
     {
       id: 'professional',
@@ -517,7 +561,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       badge: 'MOST POPULAR',
       badgeStyle: 'bg-[#06B6D4] text-slate-950',
       popular: true,
-      color: 'border-[#06B6D4] bg-gradient-to-b from-[#06B6D4]/10 to-slate-900/80 shadow-[0_0_30px_rgba(6,182,212,0.15)]',
+      color:
+        'border-[#06B6D4] bg-gradient-to-b from-[#06B6D4]/10 to-slate-900/80 shadow-[0_0_30px_rgba(6,182,212,0.15)]',
       buttonText: 'Select Enterprise Fleet',
       buttonStyle: 'bg-[#06B6D4] text-slate-950 hover:bg-cyan-400 font-bold',
       features: [
@@ -526,8 +571,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         'Multi-Terminal & Division Rollups',
         'Signed PDF Underwriter Compliance Certs',
         '5%–15% Rate Credit Evidence Locker',
-        'Eliminates $250k Punitive Lawsuit Exposure'
-      ]
+        'Eliminates $250k Punitive Lawsuit Exposure',
+      ],
     },
     {
       id: 'enterprise',
@@ -546,11 +591,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       buttonStyle: 'bg-amber-500 text-slate-950 hover:bg-amber-400 font-bold',
       features: [
         '10 Client Fleet Workspaces Included',
-        'Unlimited Pre-Bind & Renewal VIN Scrubs',
-        'Co-Branded Agency Risk Portal',
+        'Unlimited Pre-Bind & Renewal 25-VIN Scrubs',
+        'Co-Branded Agency Risk Portal & PDF Certs',
         'Carrier-Ready Submission Packets',
-        'Unlimited Producer & Account Exec Seats'
-      ]
+        'Unlimited Producer & Account Exec Seats',
+      ],
     },
     {
       id: 'custom_enterprise',
@@ -570,9 +615,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         'Custom Telematics & ERP Webhook Pipelines',
         'Dedicated Loss Control Engineer',
         'Custom Domain & Carrier Portal',
-        'SOC2 & Custom MSA / SLA Terms'
-      ]
-    }
+        'SOC2 & Custom MSA / SLA Terms',
+      ],
+    },
   ];
 
   return (
@@ -581,14 +626,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[1000px] h-[350px] bg-gradient-to-b from-[#06B6D4]/10 via-[#EF4444]/5 to-transparent blur-3xl opacity-60" />
       </div>
 
-      {/* GLOBAL NAV BAR WITH RECALLLOGIC™ CONTINUOUS RISK DEFENSE PLATFORM BRANDING */}
+      {/* GLOBAL NAV BAR */}
       <nav className="border-b border-slate-800/80 bg-[#0B0F17]/90 backdrop-blur-md sticky top-0 z-40 px-4 sm:px-8 py-2.5">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 shrink-0">
             <a href="/" className="flex items-center gap-3 hover:opacity-95 transition">
-              <img 
-                src="/recall-logo.png" 
-                alt="RecallLogic Continuous Risk Defense" 
+              <img
+                src="/recall-logo.png"
+                alt="RecallLogic Continuous Risk Defense"
                 className="h-8 w-auto object-contain"
                 onError={(e) => {
                   (e.target as HTMLElement).style.display = 'none';
@@ -605,7 +650,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </a>
           </div>
 
-          {/* DYNAMIC FINANCIAL LIABILITY TICKER & POPOVER */}
+          {/* DYNAMIC FINANCIAL LIABILITY TICKER */}
           <div className="relative">
             <button
               type="button"
@@ -624,60 +669,63 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       {realRecallCount.toLocaleString()}
                     </span>
                     <span className="text-[#EF4444] font-bold text-[10px] sm:text-[11px] uppercase tracking-wide">
-                      Active Recalls Monitored
+                      Active Federal NHTSA Recalls
                     </span>
                   </>
                 ) : (
                   <>
                     <span className="text-red-400 font-black text-sm sm:text-base tracking-wider">
-                      ${(estimatedMacroExposureUsd / 1000000000).toFixed(1)}B+
+                      $250,000 / UNIT
                     </span>
                     <span className="text-red-300 font-bold text-[10px] sm:text-[11px] uppercase tracking-wide">
-                      Punitive Liability Exposure Shielded
+                      Uninsurable Punitive Exposure
                     </span>
                   </>
                 )}
               </div>
             </button>
 
-            {/* MACRO FINANCIAL TOOLTIP POPOVER */}
             {showMacroTooltip && (
               <div className="absolute top-10 left-1/2 -translate-x-1/2 z-50 p-4 bg-slate-900 border border-red-500/60 rounded-xl shadow-2xl shadow-red-950/90 text-xs w-80 font-mono backdrop-blur-lg">
                 <div className="flex justify-between items-center border-b border-slate-800 pb-2 mb-2">
-                  <span className="font-bold text-red-400 text-xs">🔴 MACRO LIABILITY ENGINE</span>
-                  <button onClick={() => setShowMacroTooltip(false)} className="text-slate-400 hover:text-white">✕</button>
+                  <span className="font-bold text-red-400 text-xs">🔴 LIVE NHTSA LIABILITY ENGINE</span>
+                  <button
+                    onClick={() => setShowMacroTooltip(false)}
+                    className="text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    ✕
+                  </button>
                 </div>
                 <p className="text-[11px] text-slate-300 leading-relaxed mb-2">
-                  Translates raw NHTSA defect volume into uninsurable court liability ($250k/unit for critical brake/steering defects).
+                  Maps federal NHTSA vPIC &amp; ODI safety recalls directly to commercial auto punitive tort exposure ($250k/unit for Class-1 brake, steering, and fuel defects).
                 </p>
                 <div className="bg-slate-950 p-2.5 rounded border border-slate-800 text-[10px] space-y-1">
                   <div className="flex justify-between text-slate-400">
-                    <span>Active Defect Campaigns:</span>
+                    <span>Federal Defect Campaigns:</span>
                     <span className="text-white font-bold">{realRecallCount.toLocaleString()}</span>
                   </div>
                   <div className="flex justify-between text-red-400 font-bold">
-                    <span>Est. Out-of-Pocket Risk:</span>
-                    <span>${estimatedMacroExposureUsd.toLocaleString()} USD</span>
+                    <span>Macro Exposure Tracked:</span>
+                    <span>${(estimatedMacroExposureUsd / 1000000000).toFixed(1)}B+ USD</span>
                   </div>
                 </div>
               </div>
             )}
           </div>
 
-          <div className="shrink-0 flex items-center gap-4">
-            <button 
-              type="button"
-              onClick={() => { setBrokerLeadSuccess(false); setBrokerLeadError(''); setIsBrokerModalOpen(true); }}
-              className="hidden md:flex items-center gap-1.5 text-xs font-mono font-bold text-cyan-400 hover:text-cyan-300 transition-colors cursor-pointer"
+          <div className="shrink-0 flex items-center gap-3">
+            <a
+              href="/broker?demo=true"
+              className="hidden lg:inline-flex items-center gap-1.5 text-xs font-mono font-bold text-cyan-400 hover:text-cyan-300 transition-colors"
             >
-              For Brokers &amp; Agencies &rarr;
-            </button>
+              Live Broker Sandbox &rarr;
+            </a>
             <button
               type="button"
-              onClick={() => { 
-                setAuthMode('signin'); 
-                setAuthError(''); 
-                setIsAuthModalOpen(true); 
+              onClick={() => {
+                setAuthMode('signin');
+                setAuthError('');
+                setIsAuthModalOpen(true);
               }}
               className="px-4 py-1.5 bg-[#06B6D4] hover:bg-cyan-400 text-slate-950 font-bold text-xs rounded-lg shadow-md shadow-cyan-500/10 transition-all cursor-pointer font-mono whitespace-nowrap"
             >
@@ -687,82 +735,129 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
       </nav>
 
-      {/* HERO SECTION */}
-      <section className="relative pt-8 pb-10 px-4 max-w-5xl mx-auto text-center space-y-6">
-        <div className="space-y-3">
+      {/* HERO SECTION: VALUE, DOLLAR STAKES & LIVE 25-VIN PDF ENGINE */}
+      <section className="relative pt-8 pb-10 px-4 max-w-6xl mx-auto space-y-8">
+        <div className="text-center space-y-4 max-w-4xl mx-auto">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-950/80 border border-cyan-800/80 text-xs font-mono text-cyan-300 font-bold">
-            <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse"></span>
-            CONTINUOUS RISK DEFENSE PLATFORM
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+            LIVE FEDERAL NHTSA vPIC &amp; ODI RECALL ENGINE
           </div>
+
           <h1 className="text-3xl sm:text-5xl font-extrabold text-white font-mono tracking-tight leading-tight">
-            The Automated Loss Control Engine for Fleet Asset Risk
+            Eliminate <span className="text-red-400">$250,000+</span> in Uninsurable Recall Liability. Unlock a{' '}
+            <span className="text-emerald-400">15%</span> Renewal Credit.
           </h1>
-          <p className="text-sm sm:text-base text-slate-300 max-w-3xl mx-auto leading-relaxed font-sans">
-            Bridging the gap between fleet operations and commercial auto underwriting. RecallLogic automates OEM safety defect monitoring, closed-loop remediation, and compliance tracking to eliminate catastrophic mechanical liabilities and protect your bottom line.
+
+          <p className="text-sm sm:text-base text-slate-300 max-w-3xl mx-auto leading-relaxed">
+            Operating commercial trucks with open Class-1 brake, steering, or fuel recalls voids punitive liability protection in highway litigation. RecallLogic scrubs your VIN schedule against live federal NHTSA feeds and generates a{' '}
+            <strong className="text-white">2-Page Co-Branded Underwriter Defect Defense Certificate</strong> in 15 seconds.
           </p>
+
+          {/* DIRECT SANDBOX & PARTNER ENTRY CTAS */}
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2 font-mono text-xs">
+            <a
+              href="/broker?demo=true"
+              className="px-5 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold transition shadow-lg shadow-cyan-950"
+            >
+              Launch Broker &amp; MGA Sandbox →
+            </a>
+            <a
+              href="/taskboard/demo?role=fleet"
+              className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-cyan-500/40 font-bold transition"
+            >
+              Launch Fleet Safety Workspace →
+            </a>
+            <button
+              type="button"
+              onClick={() => {
+                setBrokerLeadSuccess(false);
+                setBrokerLeadError('');
+                setIsBrokerModalOpen(true);
+              }}
+              className="px-5 py-2.5 rounded-xl bg-emerald-950/80 hover:bg-emerald-900/80 text-emerald-300 border border-emerald-500/50 font-bold transition cursor-pointer"
+            >
+              Claim Co-Branded Agency Portal
+            </button>
+          </div>
         </div>
 
-        {/* AUDIT ENGINE CARD */}
-        <div className="rounded-2xl bg-[#0B101D] border border-slate-800/80 p-6 shadow-2xl space-y-4 text-left backdrop-blur-xl">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        {/* LIVE 25-VIN SCRUB & 2-PAGE PDF GENERATOR CARD */}
+        <div className="rounded-2xl bg-[#0B101D] border border-cyan-500/40 p-6 shadow-2xl space-y-4 text-left backdrop-blur-xl">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-3">
             <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-[#06B6D4] animate-pulse" />
-              <span className="text-xs font-bold text-cyan-300 font-mono uppercase tracking-wider">
-                INSTANT ACTUARIAL FLEET RISK AUDIT
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
+              <span className="text-xs font-bold text-white font-mono uppercase tracking-wider">
+                LIVE 25-VIN NHTSA SCRUB &amp; CO-BRANDED PDF CERTIFICATE GENERATOR
               </span>
             </div>
-            <div className="px-3 py-1 rounded-full bg-slate-900 border border-slate-800 text-xs font-mono text-slate-300 font-bold">
-              FREE AUDIT TOOL
+            <span className="px-3 py-1 rounded-full bg-emerald-950/80 border border-emerald-500/50 text-[11px] font-mono text-emerald-300 font-bold">
+              NO LOGIN REQUIRED • INSTANT 2-PAGE PDF
+            </span>
+          </div>
+
+          {/* OPTIONAL CO-BRANDING INPUTS */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono text-xs">
+            <div>
+              <label className="block text-[10px] text-slate-400 uppercase mb-1">
+                Brokerage / Agency Co-Brand Header (Optional)
+              </label>
+              <input
+                type="text"
+                value={auditBrokerName}
+                onChange={(e) => setAuditBrokerName(e.target.value)}
+                placeholder="e.g., Brown & Brown Insurance (or leave blank)"
+                className="w-full bg-[#070B14] border border-slate-800 rounded-lg px-3 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-[#06B6D4]"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] text-slate-400 uppercase mb-1">
+                Insured Fleet / Account Name (Optional)
+              </label>
+              <input
+                type="text"
+                value={auditAccountName}
+                onChange={(e) => setAuditAccountName(e.target.value)}
+                placeholder="e.g., Vanguard Freight Lines"
+                className="w-full bg-[#070B14] border border-slate-800 rounded-lg px-3 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-[#06B6D4]"
+              />
             </div>
           </div>
 
-          {/* INGESTION & ECOSYSTEM PIPELINES */}
-          <div className="flex items-center gap-2 pt-1 font-mono text-[11px] text-slate-400 flex-wrap">
-            <span className="text-slate-500 font-bold uppercase text-[10px]">Ingestion Pipelines:</span>
-            
-            <span className="bg-cyan-950/80 border border-cyan-500/60 text-cyan-300 px-2.5 py-0.5 rounded-md flex items-center gap-1.5 shadow-sm font-bold">
-              <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse"></span>
-              REST API &amp; Webhooks <span className="text-[9px] bg-cyan-900/80 text-cyan-200 px-1 rounded uppercase">LIVE</span>
-            </span>
-
-            <span className="bg-emerald-950/70 border border-emerald-500/50 text-emerald-300 px-2.5 py-0.5 rounded-md flex items-center gap-1.5 font-bold">
-              CSV / Bulk Roster <span className="text-[9px] bg-emerald-900/80 text-emerald-200 px-1 rounded uppercase">LIVE</span>
-            </span>
-
-            <span className="bg-slate-900/60 border border-slate-700 text-slate-300 px-2 py-0.5 rounded">
-              Fleetio / Samsara / Geotab Compatible
-            </span>
-          </div>
-
-          <div className="flex border-b border-slate-800/80 font-mono text-xs gap-4 pt-2 justify-between items-center">
+          <div className="flex border-b border-slate-800/80 font-mono text-xs gap-4 pt-1 justify-between items-center">
             <div className="flex gap-4">
               <button
                 type="button"
                 onClick={() => setIngestMode('paste')}
                 className={`pb-2 font-bold transition-all border-b-2 cursor-pointer ${
-                  ingestMode === 'paste' ? 'border-[#06B6D4] text-[#06B6D4]' : 'border-transparent text-slate-400 hover:text-slate-200'
+                  ingestMode === 'paste'
+                    ? 'border-[#06B6D4] text-[#06B6D4]'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
                 }`}
               >
-                Direct VIN Input / Paste
+                Paste Up to 25 VINs ({parsedVins.length}/25 Valid)
               </button>
               <button
                 type="button"
                 onClick={() => setIngestMode('upload')}
                 className={`pb-2 font-bold transition-all border-b-2 cursor-pointer ${
-                  ingestMode === 'upload' ? 'border-[#06B6D4] text-[#06B6D4]' : 'border-transparent text-slate-400 hover:text-slate-200'
+                  ingestMode === 'upload'
+                    ? 'border-[#06B6D4] text-[#06B6D4]'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
                 }`}
               >
-                Upload .CSV / .TXT Fleet List
+                Upload .CSV / .TXT VIN Roster
               </button>
             </div>
 
             {ingestMode === 'paste' && (
               <button
                 type="button"
-                onClick={() => setPastedText("FREIGHTLINER / CASCADIA / 1FUJGLDR5MLKE1234\nFORD / TRANSIT / 1FTBW1Y85PKA54321\nVOLVO / VNL 860 / 4V4NC9EH5MN289410")}
+                onClick={() =>
+                  setPastedText('1FUJGLDR5MLKE1234\n1FT8W1Y85PKA54321\n4V4NC9EH5LN248192')
+                }
                 className="pb-2 text-[11px] font-mono text-cyan-400 hover:text-cyan-300 underline cursor-pointer"
               >
-                ↻ Reset Sample Fleet (3 VINs)
+                ↻ Reset 3-Truck Sample
               </button>
             )}
           </div>
@@ -771,199 +866,180 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <form onSubmit={handlePasteSubmit} className="space-y-3">
               <textarea
                 rows={3}
-                placeholder={`FREIGHTLINER / CASCADIA / 1FUJGLDR5MLKE1234\nFORD / TRANSIT / 1FTBW1Y85PKA54321\nVOLVO / VNL 860 / 4V4NC9EH5MN289410`}
+                placeholder="Paste up to 25 17-character commercial VINs (one per line or comma-separated)..."
                 value={pastedText}
                 onChange={(e) => setPastedText(e.target.value.toUpperCase())}
                 disabled={isAuditing}
                 className="w-full bg-[#070B14] border border-slate-800 rounded-xl p-3 font-mono text-xs uppercase text-white placeholder-slate-600 focus:outline-none focus:border-[#06B6D4] transition"
               />
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
-                <span className="text-[10px] text-slate-400 font-mono">
-                  Accepted Format: <strong className="text-cyan-300">Make / Model / VIN</strong> (or raw VIN lists).
+                <span className="text-[11px] text-slate-400 font-mono">
+                  Queries live federal <strong className="text-cyan-300">NHTSA vPIC &amp; ODI</strong> APIs, quantifies punitive dollar exposure, and opens your print-ready PDF certificate.
                 </span>
                 <button
                   type="submit"
-                  disabled={isAuditing}
-                  className="px-6 py-2.5 bg-[#06B6D4] hover:bg-cyan-400 disabled:bg-slate-800 disabled:text-slate-600 text-slate-950 font-bold text-xs font-mono rounded-xl transition cursor-pointer whitespace-nowrap self-end sm:self-auto shadow-lg shadow-cyan-950"
+                  disabled={isAuditing || parsedVins.length === 0}
+                  className="px-6 py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-600 text-slate-950 font-bold text-xs font-mono rounded-xl transition cursor-pointer whitespace-nowrap self-end sm:self-auto shadow-lg shadow-emerald-950"
                 >
-                  {isAuditing ? 'CALCULATING ACTUARIAL RISK...' : 'RUN INSTANT RISK AUDIT →'}
+                  {isAuditing
+                    ? 'QUERYING NHTSA & BUILDING PDF...'
+                    : `RUN LIVE NHTSA SCRUB & EXPORT PDF (${parsedVins.length} VINS) →`}
                 </button>
               </div>
             </form>
           ) : (
             <div
-              onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragging(true);
+              }}
               onDragLeave={() => setIsDragging(false)}
               onDrop={handleDrop}
               className={`border-2 border-dashed rounded-xl p-6 text-center transition-all cursor-pointer ${
-                isDragging ? 'border-[#06B6D4] bg-[#06B6D4]/10' : 'border-slate-800 hover:border-slate-700 bg-slate-950/60'
+                isDragging
+                  ? 'border-[#06B6D4] bg-[#06B6D4]/10'
+                  : 'border-slate-800 hover:border-slate-700 bg-slate-950/60'
               }`}
             >
-              <input type="file" id="main-landing-file-upload" accept=".csv,.txt" className="hidden" onChange={(e) => e.target.files?.[0] && processVinFile(e.target.files[0])} />
+              <input
+                type="file"
+                id="main-landing-file-upload"
+                accept=".csv,.txt"
+                className="hidden"
+                onChange={(e) => e.target.files?.[0] && processVinFile(e.target.files[0])}
+              />
               <label htmlFor="main-landing-file-upload" className="cursor-pointer space-y-2 block">
                 <p className="text-xs font-semibold text-white">
-                  Drop fleet list here or <span className="text-[#06B6D4] underline">browse files</span>
+                  Drop fleet VIN list here or{' '}
+                  <span className="text-[#06B6D4] underline">browse files</span>
                 </p>
-                <p className="text-[11px] text-slate-500 font-mono">Supported formats: .csv or .txt</p>
+                <p className="text-[11px] text-slate-500 font-mono">
+                  Supported formats: .csv or .txt (automatically scrubs first 25 VINs &amp; exports PDF)
+                </p>
               </label>
             </div>
           )}
 
           {scanError && <p className="text-red-400 text-xs font-mono">{scanError}</p>}
 
-          {/* AUDIT RESULT CARD WITH HIGH-CONVERTING CTA BAR */}
-          {auditResult && (
-            <div className={`p-5 rounded-xl border text-xs font-mono space-y-4 shadow-2xl transition-all ${
-              auditResult.has_open_recall 
-                ? 'bg-red-950/30 border-red-600/80 text-red-200' 
-                : 'bg-emerald-950/30 border-emerald-600/80 text-emerald-200'
-            }`}>
-              <div className="flex justify-between items-center font-bold border-b border-slate-800/80 pb-3">
-                <span className="text-white text-sm">{auditResult.vin}</span>
-                <span className={`px-2.5 py-1 rounded text-[10px] font-bold uppercase tracking-wider ${
-                  auditResult.has_open_recall
-                    ? 'bg-red-900/80 text-red-100 border border-red-500/50'
-                    : 'bg-emerald-900/80 text-emerald-100 border border-emerald-500/50'
-                }`}>
-                  {auditResult.status_label}
+          {/* LIVE AUDIT SUMMARY BAR */}
+          {auditedTasks && auditSummary && (
+            <div
+              className={`p-5 rounded-xl border text-xs font-mono space-y-4 shadow-2xl transition-all ${
+                auditSummary.totalExposure > 0
+                  ? 'bg-red-950/30 border-red-600/80 text-red-200'
+                  : 'bg-emerald-950/30 border-emerald-600/80 text-emerald-200'
+              }`}
+            >
+              <div className="flex flex-wrap justify-between items-center gap-2 border-b border-slate-800/80 pb-3">
+                <span className="text-white text-sm font-bold">
+                  {auditSummary.totalUnits} Power Unit(s) Audited •{' '}
+                  {auditSummary.totalExposure > 0
+                    ? `$${auditSummary.totalExposure.toLocaleString()} Punitive Exposure`
+                    : '$0 Shielded Exposure'}
                 </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    exportLossControlPdf(
+                      auditAccountName.trim() || 'Prospective Commercial Fleet',
+                      auditedTasks,
+                      auditBrokerName.trim() || undefined
+                    )
+                  }
+                  className="px-3.5 py-1.5 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs rounded-lg cursor-pointer"
+                >
+                  Re-Open / Print 2-Page Certificate PDF ↗
+                </button>
               </div>
 
-              {auditResult.has_open_recall ? (
-                <div className="space-y-3">
-                  <p className="text-xs text-red-300 font-medium">
-                    ⚠️ Detected <strong className="text-white">{auditResult.recall_count} active safety recall(s)</strong> creating up to <strong className="text-red-400">$250,000 in uninsurable punitive exposure</strong>:
+              <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3 bg-slate-950/80 p-3.5 rounded-xl border border-slate-800">
+                <div>
+                  <p className="text-xs font-bold text-white">
+                    {auditSummary.totalExposure > 0
+                      ? 'Eliminate This Exposure & Unlock Your 15% Underwriter Rate Credit'
+                      : 'Lock In Continuous NHTSA Surveillance & Your 15% Preferred Rate Credit'}
                   </p>
-
-                  {auditResult.recalls.map((r, idx) => (
-                    <div key={idx} className="bg-slate-950/90 p-3 rounded-lg border border-red-900/60 text-slate-300 space-y-1">
-                      <div className="font-bold text-red-300 flex items-center justify-between">
-                        <span>Campaign #{r.campaign_number}</span>
-                        <span className="text-[10px] bg-red-950 text-red-400 px-1.5 py-0.5 rounded border border-red-800">
-                          ACTION REQUIRED
-                        </span>
-                      </div>
-                      <div className="font-semibold text-white">{r.component}</div>
-                      <p className="text-slate-400 text-[11px] leading-relaxed">{r.summary}</p>
-                    </div>
-                  ))}
-
-                  <div className="mt-4 pt-4 border-t border-red-900/60 flex flex-col md:flex-row items-center justify-between gap-3 bg-slate-950/80 p-3.5 rounded-xl border border-slate-800">
-                    <div>
-                      <p className="text-xs font-bold text-white">Shield Punitive Risk &amp; Unlock 12–15% Premium Credit</p>
-                      <p className="text-[11px] text-slate-400">Automate closed-loop remediation alerts to clear this recall and generate certified loss-control proof.</p>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0 w-full md:w-auto">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedTier('professional');
-                          setAuthMode('claim');
-                          setIsAuthModalOpen(true);
-                        }}
-                        className="flex-1 md:flex-none px-4 py-2 bg-[#06B6D4] hover:bg-cyan-400 text-slate-950 font-bold text-xs rounded-lg transition shadow-lg shadow-cyan-950 flex items-center justify-center gap-1.5 font-mono cursor-pointer"
-                      >
-                        <span>⚡ Deploy Continuous Defense</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedTier('professional');
-                          setAuthMode('claim');
-                          setIsAuthModalOpen(true);
-                        }}
-                        className="flex-1 md:flex-none px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 font-bold text-xs rounded-lg transition flex items-center justify-center gap-1 font-mono cursor-pointer"
-                      >
-                        <span>📄 Underwriter Cert</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  <p className="text-xs text-emerald-300">
-                    Zero active safety recalls detected across audited units. Your fleet qualifies for Preferred Risk pricing.
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Deploy continuous automated monitoring across your entire fleet or brokerage book.
                   </p>
-
-                  <div className="pt-2 flex flex-col sm:flex-row justify-between items-center gap-2 bg-slate-950/80 p-3 rounded-xl border border-emerald-900/50">
-                    <span className="text-slate-300 text-xs font-bold">Lock in your 12–15% Underwriter Rate Credit</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedTier('professional');
-                        setAuthMode('claim');
-                        setIsAuthModalOpen(true);
-                      }}
-                      className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs rounded-lg transition font-mono cursor-pointer w-full sm:w-auto"
-                    >
-                      Claim Rate Credit Certificate →
-                    </button>
-                  </div>
                 </div>
-              )}
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedTier('professional');
+                      setAuthMode('claim');
+                      setIsAuthModalOpen(true);
+                    }}
+                    className="px-4 py-2 bg-[#06B6D4] hover:bg-cyan-400 text-slate-950 font-bold text-xs rounded-lg transition cursor-pointer"
+                  >
+                    Activate Continuous Defense →
+                  </button>
+                </div>
+              </div>
             </div>
           )}
         </div>
       </section>
 
-      {/* SECTION 2: WHERE WE SIT IN YOUR SAFETY STACK */}
+      {/* SECTION 2: WHERE WE FIT IN YOUR SAFETY STACK */}
       <section className="py-14 bg-slate-950/80 border-y border-slate-800/80">
         <div className="max-w-6xl mx-auto px-4 sm:px-6">
           <div className="text-center max-w-3xl mx-auto mb-10 space-y-2">
-            <span className="text-xs font-mono font-bold tracking-widest text-cyan-400 uppercase">Architecture &amp; Ecosystem</span>
-            <h2 className="text-2xl sm:text-3xl font-bold text-white font-mono">The Two Halves of Commercial Fleet Risk</h2>
+            <span className="text-xs font-mono font-bold tracking-widest text-cyan-400 uppercase">
+              WHERE RECALLLOGIC FITS
+            </span>
+            <h2 className="text-2xl sm:text-3xl font-bold text-white font-mono">
+              The Missing Half of Commercial Auto Loss Control
+            </h2>
             <p className="text-slate-400 text-xs sm:text-sm leading-relaxed">
-              Commercial auto liability comes from two sources: the person behind the wheel, and the vehicle they are driving. While telematics platforms monitor your drivers, RecallLogic secures your assets.
+              ELD and dashcam platforms monitor <strong className="text-white">driver behavior</strong>, while shop software tracks <strong className="text-white">routine maintenance</strong>. Neither blocks unaddressed NHTSA safety recalls from triggering nuclear verdicts or underwriting surcharges.
             </p>
           </div>
 
-          <div className="grid md:grid-cols-2 gap-6 items-stretch">
-            {/* LEFT PILLAR: DRIVER BEHAVIOR */}
-            <div className="p-6 rounded-2xl bg-slate-900/50 border border-slate-800 space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                <span className="text-xs font-mono font-bold text-slate-400 uppercase">BEHAVIORAL RISK</span>
-                <span className="text-[10px] font-mono bg-slate-800 text-slate-300 px-2 py-0.5 rounded">THE DRIVER</span>
+          <div className="grid md:grid-cols-3 gap-5 items-stretch font-mono">
+            {/* PILLAR 1: TELEMATICS */}
+            <div className="p-6 rounded-2xl bg-slate-900/50 border border-slate-800 space-y-3">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+                <span className="text-[11px] font-bold text-slate-400 uppercase">1. DRIVER BEHAVIOR</span>
+                <span className="text-[10px] bg-slate-800 text-slate-300 px-2 py-0.5 rounded">
+                  Samsara / Motive / Lytx
+                </span>
               </div>
-              <h3 className="text-lg font-bold text-white font-mono">Driver Telematics &amp; Safety Cameras</h3>
-              <p className="text-xs text-slate-400">Managed By: Samsara, Lytx, Motive, Idelic</p>
-              <ul className="space-y-2 text-xs text-slate-300 font-mono">
-                <li className="flex items-start gap-2">
-                  <span className="text-slate-500">▪</span>
-                  <span><strong>Core Focus:</strong> Speeding, hard braking, fatigue, distracted driving.</span>
-                </li>
-                <li className="flex items-start gap-2">
-                  <span className="text-slate-500">▪</span>
-                  <span><strong>Legal Defense:</strong> Protects against Negligent Supervision claims.</span>
-                </li>
-              </ul>
+              <h3 className="text-base font-bold text-white">Telematics &amp; Cameras</h3>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                Tracks speeding, harsh braking, HOS logs, and distracted driving to defend against <em>Negligent Supervision</em> claims—but has zero visibility into OEM safety recall bulletins.
+              </p>
             </div>
 
-            {/* RIGHT PILLAR: ASSET RISK (RECALLLOGIC) */}
-            <div className="p-6 rounded-2xl bg-gradient-to-b from-cyan-950/40 to-slate-900/80 border border-cyan-500/50 space-y-4 shadow-xl">
-              <div className="flex items-center justify-between border-b border-cyan-800/60 pb-3">
-                <span className="text-xs font-mono font-bold text-cyan-400 uppercase">ASSET RISK</span>
-                <span className="text-[10px] font-mono bg-cyan-950 text-cyan-300 border border-cyan-800 px-2 py-0.5 rounded font-bold">RECALLLOGIC</span>
+            {/* PILLAR 2: MAINTENANCE */}
+            <div className="p-6 rounded-2xl bg-slate-900/50 border border-slate-800 space-y-3">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+                <span className="text-[11px] font-bold text-slate-400 uppercase">2. SHOP WORKFLOW</span>
+                <span className="text-[10px] bg-slate-800 text-slate-300 px-2 py-0.5 rounded">
+                  Fleetio / Fullbay / ERP
+                </span>
               </div>
-              <h3 className="text-lg font-bold text-white font-mono">Automated Asset Risk &amp; Mechanical Defense</h3>
-              <p className="text-xs text-cyan-300">Managed By: RecallLogic Continuous Risk Defense Engine</p>
-              <ul className="space-y-2 text-xs text-slate-200 font-mono">
-                <li className="flex items-start gap-2">
-                  <span className="text-cyan-400">✓</span>
-                  <span><strong>Core Focus:</strong> OEM safety recalls, "Do Not Drive" notices, fire risks, mechanical defects.</span>
-                </li>
-                <li className="flex items-start gap-2">
-                  <span className="text-cyan-400">✓</span>
-                  <span><strong>Legal Defense:</strong> Eliminates Negligent Maintenance &amp; $250k punitive damages.</span>
-                </li>
-              </ul>
+              <h3 className="text-base font-bold text-white">Preventive Maintenance</h3>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                Manages oil changes, DVIRs, and work orders—but relies on manual dealer mailers for recalls and doesn&apos;t produce underwriter-ready actuarial risk certificates.
+              </p>
             </div>
-          </div>
 
-          <div className="mt-8 p-4 rounded-xl bg-slate-900/90 border border-slate-800 text-center font-mono text-xs text-slate-300 flex items-center justify-center gap-2">
-            <span className="text-cyan-400">⚡</span>
-            <span><strong>System of Record Ingestion:</strong> RecallLogic ingests rosters via <strong className="text-cyan-400">REST API, webhooks, or CSV</strong> alongside your maintenance workflow to verify repairs and generate clean loss control certificates for your insurance broker.</span>
+            {/* PILLAR 3: RECALLLOGIC */}
+            <div className="p-6 rounded-2xl bg-gradient-to-b from-cyan-950/50 to-slate-900/90 border border-cyan-500/60 space-y-3 shadow-xl shadow-cyan-950/40">
+              <div className="flex items-center justify-between border-b border-cyan-800/60 pb-2.5">
+                <span className="text-[11px] font-bold text-cyan-400 uppercase">3. DEFECT &amp; TORT SHIELD</span>
+                <span className="text-[10px] bg-cyan-500 text-slate-950 px-2 py-0.5 rounded font-extrabold">
+                  RECALLLOGIC
+                </span>
+              </div>
+              <h3 className="text-base font-bold text-white">Asset Defect &amp; Underwriting Defense</h3>
+              <p className="text-xs text-slate-200 leading-relaxed">
+                Continuously matches every VIN against NHTSA/OEM safety recalls, quantifies punitive liability dollars, and certifies closed-loop remediation for a <strong className="text-emerald-400">15% renewal rate credit</strong>.
+              </p>
+            </div>
           </div>
         </div>
       </section>
@@ -972,88 +1048,134 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       <section className="py-14 bg-[#0B0F17]">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-8">
           <div className="text-center space-y-3">
-            <span className="text-xs font-mono font-bold text-cyan-400 uppercase tracking-widest">TAILORED SOLUTIONS</span>
-            <h2 className="text-2xl sm:text-3xl font-bold text-white font-mono">Built for Brokers, Underwriters &amp; Fleet Owners</h2>
-            
-            {/* SEGMENTED TOGGLE TAB */}
+            <span className="text-xs font-mono font-bold text-cyan-400 uppercase tracking-widest">
+              THE NEED WE FILL
+            </span>
+            <h2 className="text-2xl sm:text-3xl font-bold text-white font-mono">
+              Built for Commercial Auto Brokers, MGAs &amp; Fleet Operators
+            </h2>
+
             <div className="inline-flex p-1 rounded-xl bg-slate-900 border border-slate-800 font-mono text-xs mt-2">
               <button
                 type="button"
                 onClick={() => setActivePersona('broker')}
                 className={`px-5 py-2 rounded-lg font-bold transition-all cursor-pointer ${
-                  activePersona === 'broker' 
-                    ? 'bg-[#06B6D4] text-slate-950 shadow-md' 
+                  activePersona === 'broker'
+                    ? 'bg-[#06B6D4] text-slate-950 shadow-md'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
-                🛡️ For Brokers &amp; Underwriters
+                🛡️ For Brokers, MGAs &amp; Underwriters
               </button>
               <button
                 type="button"
                 onClick={() => setActivePersona('fleet')}
                 className={`px-5 py-2 rounded-lg font-bold transition-all cursor-pointer ${
-                  activePersona === 'fleet' 
-                    ? 'bg-[#06B6D4] text-slate-950 shadow-md' 
+                  activePersona === 'fleet'
+                    ? 'bg-[#06B6D4] text-slate-950 shadow-md'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
-                🚛 For Fleets &amp; Operations
+                🚛 For Fleet Owners &amp; Safety Directors
               </button>
             </div>
           </div>
 
-          {/* PERSONA CONTENT DISPLAY */}
           {activePersona === 'broker' ? (
             <div className="p-8 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-6">
-              <div className="max-w-2xl space-y-2">
-                <h3 className="text-xl font-bold text-white font-mono">Secure Your Book. Defend Against Nuclear Verdicts.</h3>
-                <p className="text-xs text-slate-400 leading-relaxed font-mono">
-                  Stop underwriting blind to mechanical risk. Plaintiffs' attorneys actively seek out unrepaired vehicle safety recalls to claim "gross negligence" and secure punitive damages post-crash.
-                </p>
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div className="max-w-2xl space-y-2">
+                  <h3 className="text-xl font-bold text-white font-mono">
+                    Win Renewals With Co-Branded Pre-Bind VIN Audits
+                  </h3>
+                  <p className="text-xs text-slate-400 leading-relaxed font-mono">
+                    Plaintiffs&apos; counsel routinely subpoena NHTSA recall histories after commercial crashes to prove willful blindness and pierce policy limits with punitive damages. Give underwriters documented proof before they quote.
+                  </p>
+                </div>
+                <a
+                  href="/broker?demo=true"
+                  className="px-4 py-2.5 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs font-mono rounded-xl shrink-0 text-center"
+                >
+                  Open Live Broker Portfolio →
+                </a>
               </div>
 
               <div className="grid md:grid-cols-3 gap-4 font-mono text-xs">
                 <div className="p-4 rounded-xl bg-slate-950 border border-slate-800/80 space-y-2">
-                  <div className="w-8 h-8 rounded-lg bg-amber-500/10 text-amber-400 flex items-center justify-center font-bold text-sm">🔍</div>
-                  <h4 className="font-bold text-white">Pre-Bind Risk Audits</h4>
-                  <p className="text-slate-400 text-[11px] leading-relaxed">Run prospective fleet VIN schedules through our engine to identify active fire, steering, and brake defects before binding a policy.</p>
+                  <div className="w-8 h-8 rounded-lg bg-amber-500/10 text-amber-400 flex items-center justify-center font-bold text-sm">
+                    🔍
+                  </div>
+                  <h4 className="font-bold text-white">15-Second Pre-Bind VIN Scrubs</h4>
+                  <p className="text-slate-400 text-[11px] leading-relaxed">
+                    Paste up to 25 VINs from any prospect&apos;s vehicle schedule to surface Class-1 brake, steering, and fuel defects before submission.
+                  </p>
                 </div>
                 <div className="p-4 rounded-xl bg-slate-950 border border-slate-800/80 space-y-2">
-                  <div className="w-8 h-8 rounded-lg bg-emerald-500/10 text-emerald-400 flex items-center justify-center font-bold text-sm">📜</div>
-                  <h4 className="font-bold text-white">Verified Certificates</h4>
-                  <p className="text-slate-400 text-[11px] leading-relaxed">Receive automated, time-stamped proof of remediation to justify premium credits and secure optimal renewal rates.</p>
+                  <div className="w-8 h-8 rounded-lg bg-emerald-500/10 text-emerald-400 flex items-center justify-center font-bold text-sm">
+                    📜
+                  </div>
+                  <h4 className="font-bold text-white">Co-Branded Underwriter PDFs</h4>
+                  <p className="text-slate-400 text-[11px] leading-relaxed">
+                    Deliver 2-page Defect Defense Certificates carrying your agency&apos;s name to justify 5%–15% loss-control credits at renewal.
+                  </p>
                 </div>
                 <div className="p-4 rounded-xl bg-slate-950 border border-slate-800/80 space-y-2">
-                  <div className="w-8 h-8 rounded-lg bg-cyan-500/10 text-cyan-400 flex items-center justify-center font-bold text-sm">📡</div>
-                  <h4 className="font-bold text-white">Continuous Surveillance</h4>
-                  <p className="text-slate-400 text-[11px] leading-relaxed">Monitor your entire book of business for new NHTSA/OEM defect bulletins in real-time across all client accounts.</p>
+                  <div className="w-8 h-8 rounded-lg bg-cyan-500/10 text-cyan-400 flex items-center justify-center font-bold text-sm">
+                    💵
+                  </div>
+                  <h4 className="font-bold text-white">$0/Mo Agency Economics</h4>
+                  <p className="text-slate-400 text-[11px] leading-relaxed">
+                    Brokerage Practice starts at $995/mo with a $100/mo credit per active client fleet—dropping your agency fee to $0/mo at 10 fleets.
+                  </p>
                 </div>
               </div>
             </div>
           ) : (
             <div className="p-8 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-6">
-              <div className="max-w-2xl space-y-2">
-                <h3 className="text-xl font-bold text-white font-mono">Turn Compliance into an Underwriting Advantage</h3>
-                <p className="text-xs text-slate-400 leading-relaxed font-mono">
-                  Don't let a buried manufacturer notice ground your fleet or void your insurance coverage. RecallLogic automates the busywork of recall management.
-                </p>
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div className="max-w-2xl space-y-2">
+                  <h3 className="text-xl font-bold text-white font-mono">
+                    Shield Corporate Assets &amp; Cut Commercial Auto Premiums
+                  </h3>
+                  <p className="text-xs text-slate-400 leading-relaxed font-mono">
+                    A single unrepaired Class-1 safety recall exposes your balance sheet to $250,000+ in uninsurable punitive damages. RecallLogic closes the loop automatically without adding hardware to your trucks.
+                  </p>
+                </div>
+                <a
+                  href="/taskboard/demo?role=fleet"
+                  className="px-4 py-2.5 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs font-mono rounded-xl shrink-0 text-center"
+                >
+                  Open Live Fleet Workspace →
+                </a>
               </div>
 
               <div className="grid md:grid-cols-3 gap-4 font-mono text-xs">
                 <div className="p-4 rounded-xl bg-slate-950 border border-slate-800/80 space-y-2">
-                  <div className="w-8 h-8 rounded-lg bg-cyan-500/10 text-cyan-400 flex items-center justify-center font-bold text-sm">⚡</div>
-                  <h4 className="font-bold text-white">Zero Data Friction</h4>
-                  <p className="text-slate-400 text-[11px] leading-relaxed">No heavy hardware or driver surveillance required. Sync your VIN roster via API, webhook, or CSV in under 60 seconds.</p>
+                  <div className="w-8 h-8 rounded-lg bg-cyan-500/10 text-cyan-400 flex items-center justify-center font-bold text-sm">
+                    ⚡
+                  </div>
+                  <h4 className="font-bold text-white">Zero Hardware Installation</h4>
+                  <p className="text-slate-400 text-[11px] leading-relaxed">
+                    Sync your VIN roster via REST API, webhook, CSV, or Fleetio/Samsara in under 60 seconds—no OBD dongles or cab cameras required.
+                  </p>
                 </div>
                 <div className="p-4 rounded-xl bg-slate-950 border border-slate-800/80 space-y-2">
-                  <div className="w-8 h-8 rounded-lg bg-cyan-500/10 text-cyan-400 flex items-center justify-center font-bold text-sm">🔌</div>
-                  <h4 className="font-bold text-white">Maintenance Workflow Sync</h4>
-                  <p className="text-slate-400 text-[11px] leading-relaxed">Turn critical NHTSA defect alerts directly into prioritized repair tickets and audit logs for your shop teams.</p>
+                  <div className="w-8 h-8 rounded-lg bg-cyan-500/10 text-cyan-400 flex items-center justify-center font-bold text-sm">
+                    🔌
+                  </div>
+                  <h4 className="font-bold text-white">Prioritized Class-1 Triage</h4>
+                  <p className="text-slate-400 text-[11px] leading-relaxed">
+                    Separates critical brake, steering, and fire hazards from minor notices so your shop clears high-liability units first.
+                  </p>
                 </div>
                 <div className="p-4 rounded-xl bg-slate-950 border border-slate-800/80 space-y-2">
-                  <div className="w-8 h-8 rounded-lg bg-emerald-500/10 text-emerald-400 flex items-center justify-center font-bold text-sm">💵</div>
-                  <h4 className="font-bold text-white">Lower Insurance Costs</h4>
-                  <p className="text-slate-400 text-[11px] leading-relaxed">Use Verified Remediation Certificates to prove your proactive safety culture to your broker, unlocking loss-control credits at renewal.</p>
+                  <div className="w-8 h-8 rounded-lg bg-emerald-500/10 text-emerald-400 flex items-center justify-center font-bold text-sm">
+                    💵
+                  </div>
+                  <h4 className="font-bold text-white">Up to 15% Renewal Rate Credit</h4>
+                  <p className="text-slate-400 text-[11px] leading-relaxed">
+                    Hand your broker a cryptographic Defect Defense Certificate proving zero open recalls at renewal.
+                  </p>
                 </div>
               </div>
             </div>
@@ -1061,53 +1183,24 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
       </section>
 
-      {/* SECTION 4: VISUAL CLOSED-LOOP WORKFLOW DIAGRAM */}
-      <section className="py-14 bg-slate-950/80 border-t border-slate-800/80">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-8">
-          <div className="text-center max-w-2xl mx-auto space-y-2">
-            <span className="text-xs font-mono font-bold text-cyan-400 uppercase tracking-widest">FRICTIONLESS WORKFLOW</span>
-            <h2 className="text-2xl sm:text-3xl font-bold text-white font-mono">The Closed-Loop Remediation Sequence</h2>
-          </div>
-
-          <div className="grid sm:grid-cols-2 md:grid-cols-4 gap-4 font-mono text-xs relative">
-            <div className="p-5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2 shadow-lg relative">
-              <span className="text-[10px] bg-cyan-950 text-cyan-300 border border-cyan-800 px-2 py-0.5 rounded font-bold">STEP 1</span>
-              <h3 className="font-bold text-white text-sm pt-1">Detect &amp; Sync</h3>
-              <p className="text-slate-400 text-[11px] leading-relaxed">Ingests fleet VINs via API, webhook, or CSV and continuously scans against NHTSA, CPSC, and OEM defect databases.</p>
-            </div>
-
-            <div className="p-5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2 shadow-lg relative">
-              <span className="text-[10px] bg-amber-950 text-amber-300 border border-amber-800 px-2 py-0.5 rounded font-bold">STEP 2</span>
-              <h3 className="font-bold text-white text-sm pt-1">Triage &amp; Alert</h3>
-              <p className="text-slate-400 text-[11px] leading-relaxed">Instantly flags high-severity defects and dispatches priority repair alerts into your maintenance work-order queue.</p>
-            </div>
-
-            <div className="p-5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2 shadow-lg relative">
-              <span className="text-[10px] bg-blue-950 text-blue-300 border border-blue-800 px-2 py-0.5 rounded font-bold">STEP 3</span>
-              <h3 className="font-bold text-white text-sm pt-1">Shop Remediation</h3>
-              <p className="text-slate-400 text-[11px] leading-relaxed">Maintenance teams complete repairs at authorized dealers inside standard shop service workflows.</p>
-            </div>
-
-            <div className="p-5 rounded-xl bg-slate-900/80 border border-emerald-800/80 bg-emerald-950/10 space-y-2 shadow-lg relative">
-              <span className="text-[10px] bg-emerald-950 text-emerald-300 border border-emerald-800 px-2 py-0.5 rounded font-bold">STEP 4</span>
-              <h3 className="font-bold text-white text-sm pt-1">Certify &amp; Defend</h3>
-              <p className="text-slate-400 text-[11px] leading-relaxed">Logs completed remedies and archives Verified Loss Control Certificates for underwriter renewal.</p>
-            </div>
-          </div>
-        </div>
-      </section>
-
       {/* PRICING GRID */}
       <section id="pricing" className="relative z-10 py-12 bg-slate-950 border-t border-slate-800/80">
         <div className="max-w-7xl mx-auto px-4 sm:px-6">
           <div className="text-center max-w-2xl mx-auto mb-10 space-y-1">
-            <h2 className="text-[10px] font-bold text-[#06B6D4] uppercase tracking-widest font-mono">Enterprise Deployment Tiers</h2>
-            <p className="text-xl sm:text-2xl font-extrabold text-white font-mono">Choose Your Loss Control Tier</p>
+            <h2 className="text-[10px] font-bold text-[#06B6D4] uppercase tracking-widest font-mono">
+              Self-Serve Deployment Tiers
+            </h2>
+            <p className="text-xl sm:text-2xl font-extrabold text-white font-mono">
+              Choose Your Loss Control Tier
+            </p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5 items-stretch">
             {pricingTiers.map((tier) => (
-              <div key={tier.id} className={`relative rounded-xl border p-5 flex flex-col justify-between ${tier.color}`}>
+              <div
+                key={tier.id}
+                className={`relative rounded-xl border p-5 flex flex-col justify-between ${tier.color}`}
+              >
                 {tier.popular && (
                   <div
                     className={`absolute -top-2.5 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-full font-black text-[9px] tracking-wider uppercase shadow-md font-mono whitespace-nowrap ${
@@ -1157,12 +1250,77 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
       </section>
 
-      {/* STRATEGIC RISK DEFENSE QUOTE BANNER */}
+      {/* STRATEGIC QUOTE BANNER */}
       <section className="py-12 bg-black/60 border-t border-slate-900 text-center px-4">
         <p className="font-mono text-cyan-400 text-sm sm:text-base max-w-3xl mx-auto leading-relaxed">
-          "You manage your drivers with telematics. You manage your maintenance with shop work orders. You defend your risk and underwriter rate credits with RecallLogic Continuous Risk Defense Platform."
+          &ldquo;You manage your drivers with telematics. You manage your maintenance with shop work orders. You defend your balance sheet and underwriter rate credits with RecallLogic.&rdquo;
         </p>
       </section>
+
+      {/* INLINE STRIPE CHECKOUT IDENTITY MODAL */}
+      {pendingCheckoutTier && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md font-mono">
+          <div className="bg-[#0D1322] border border-cyan-500/40 rounded-2xl p-6 max-w-md w-full shadow-2xl space-y-4">
+            <div className="flex justify-between items-center border-b border-slate-800 pb-3">
+              <h3 className="text-sm font-bold text-white uppercase">
+                Activate {pendingCheckoutTier.name} ({pendingCheckoutTier.price}/mo)
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPendingCheckoutTier(null)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Enter your work email and organization name to provision your workspace immediately upon Stripe Checkout.
+            </p>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!email.includes('@')) return;
+                executeStripeCheckout(pendingCheckoutTier, email, companyName || brokerageName);
+              }}
+              className="space-y-3 text-xs"
+            >
+              <div>
+                <label className="block text-slate-400 uppercase mb-1">Work Email *</label>
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@company.com"
+                  className="w-full bg-[#070B14] border border-slate-700 rounded-lg p-2.5 text-white focus:border-cyan-400 outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-400 uppercase mb-1">
+                  Brokerage or Fleet Company Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={companyName}
+                  onChange={(e) => setCompanyName(e.target.value)}
+                  placeholder="e.g., Brown & Brown / Vanguard Freight"
+                  className="w-full bg-[#070B14] border border-slate-700 rounded-lg p-2.5 text-white focus:border-cyan-400 outline-none"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={isRedirectingStripe}
+                className="w-full py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold cursor-pointer"
+              >
+                {isRedirectingStripe
+                  ? 'Connecting to Stripe...'
+                  : `Continue to Secure Stripe Checkout (${pendingCheckoutTier.price}/mo) →`}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* BROKER PARTNER REQUEST ACCESS MODAL */}
       {isBrokerModalOpen && (
@@ -1170,12 +1328,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div className="bg-[#0D1322] border border-cyan-500/30 rounded-2xl p-6 max-w-md w-full shadow-2xl space-y-4 font-mono relative">
             <div className="flex justify-between items-start border-b border-slate-800 pb-3">
               <div>
-                <div className="flex items-center gap-2 mb-1">
-                  <span className="bg-cyan-950 text-cyan-400 border border-cyan-800 text-[9px] px-2 py-0.5 rounded font-bold uppercase">
-                    AGENCY DISTRIBUTION PARTNER
-                  </span>
-                </div>
-                <h3 className="text-sm font-bold text-white uppercase tracking-wider">
+                <span className="bg-cyan-950 text-cyan-400 border border-cyan-800 text-[9px] px-2 py-0.5 rounded font-bold uppercase">
+                  AGENCY DISTRIBUTION PARTNER
+                </span>
+                <h3 className="text-sm font-bold text-white uppercase tracking-wider mt-1">
                   Request Co-Branded Agency Portal
                 </h3>
                 <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
@@ -1196,17 +1352,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <div className="w-12 h-12 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 flex items-center justify-center mx-auto text-xl">
                   ✓
                 </div>
-                <h4 className="text-sm font-bold text-white">Agency Access Requested!</h4>
+                <h4 className="text-sm font-bold text-white">Agency Access Provisioned!</h4>
                 <p className="text-xs text-slate-400 leading-relaxed">
-                  Our partnership team is configuring your agency's co-branded loss-control portal. We'll send your custom partner link to <span className="text-cyan-300 font-bold">{brokerEmail}</span> shortly.
+                  Your co-branded portal preview is ready for{' '}
+                  <span className="text-cyan-300 font-bold">{brokerageName}</span>.
                 </p>
-                <button
-                  type="button"
-                  onClick={() => setIsBrokerModalOpen(false)}
-                  className="px-6 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold rounded-lg transition cursor-pointer mt-2"
+                <a
+                  href={`/broker?demo=true&company=${encodeURIComponent(
+                    brokerageName
+                  )}&email=${encodeURIComponent(brokerEmail)}`}
+                  className="inline-block px-6 py-2.5 bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-bold rounded-lg transition mt-2"
                 >
-                  Close Window
-                </button>
+                  Open Co-Branded Agency Sandbox →
+                </a>
               </div>
             ) : (
               <form onSubmit={handleBrokerLeadSubmit} className="space-y-4">
@@ -1223,19 +1381,23 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs text-slate-400 mb-1 font-bold">Brokerage / Agency Name</label>
+                  <label className="block text-xs text-slate-400 mb-1 font-bold">
+                    Brokerage / Agency Name
+                  </label>
                   <input
                     type="text"
                     required
                     value={brokerageName}
                     onChange={(e) => setBrokerageName(e.target.value)}
                     className="w-full bg-[#070B14] border border-slate-800 rounded-lg p-2.5 text-xs text-white focus:outline-none focus:border-[#06B6D4] font-mono"
-                    placeholder="e.g. Apex Risk Advisors"
+                    placeholder="e.g. Brown & Brown Insurance"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs text-slate-400 mb-1 font-bold">Commercial Fleet Book Size</label>
+                  <label className="block text-xs text-slate-400 mb-1 font-bold">
+                    Commercial Fleet Book Size
+                  </label>
                   <select
                     value={portfolioSize}
                     onChange={(e) => setPortfolioSize(e.target.value)}
@@ -1254,107 +1416,97 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </div>
                 )}
 
-                <div className="pt-2">
-                  <button
-                    type="submit"
-                    disabled={isSubmittingBrokerLead}
-                    className="w-full py-2.5 bg-[#06B6D4] hover:bg-cyan-400 text-slate-950 font-bold text-xs rounded-lg transition cursor-pointer font-mono shadow-lg shadow-cyan-950"
-                  >
-                    {isSubmittingBrokerLead ? 'Configuring Agency Suite...' : 'Request Agency Portal & Demo Portfolio →'}
-                  </button>
-                </div>
-
-                <p className="text-[10px] text-slate-500 text-center font-mono pt-1">
-                  Includes free portfolio risk benchmark audit for up to 50 accounts.
-                </p>
+                <button
+                  type="submit"
+                  disabled={isSubmittingBrokerLead}
+                  className="w-full py-2.5 bg-[#06B6D4] hover:bg-cyan-400 text-slate-950 font-bold text-xs rounded-lg transition cursor-pointer font-mono shadow-lg shadow-cyan-950"
+                >
+                  {isSubmittingBrokerLead
+                    ? 'Provisioning Agency Suite...'
+                    : 'Launch Co-Branded Agency Portal →'}
+                </button>
               </form>
             )}
           </div>
         </div>
       )}
 
-      {/* DYNAMIC MODAL: CLIENT SIGN IN VS. PROSPECT LEAD CERTIFICATE CLAIM */}
+      {/* CLIENT SIGN IN / CERTIFICATE CLAIM MODAL */}
       {isAuthModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm font-mono">
           <div className="bg-[#0D1322] border border-cyan-500/30 rounded-2xl p-6 max-w-md w-full shadow-2xl space-y-4 relative">
-            
-            {/* MODAL HEADER WITH MODE TABS */}
             <div className="flex justify-between items-start border-b border-slate-800 pb-3">
               <div>
-                <div className="flex items-center gap-1.5 mb-1">
-                  {authMode === 'signin' ? (
-                    <span className="bg-cyan-950 text-cyan-300 border border-cyan-800 text-[9px] px-2 py-0.5 rounded font-bold uppercase">
-                      CLIENT ACCESS PORTAL
-                    </span>
-                  ) : (
-                    <span className="bg-emerald-950 text-emerald-300 border border-emerald-800 text-[9px] px-2 py-0.5 rounded font-bold uppercase">
-                      PREFERRED RISK CERTIFICATE
-                    </span>
-                  )}
-                </div>
-                <h3 className="text-sm font-bold text-white uppercase tracking-wider">
-                  {authMode === 'signin' ? 'Sign In to RecallLogic' : 'Claim Loss Control Certificate'}
-                </h3>
-                <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
+                <span
+                  className={`text-[9px] px-2 py-0.5 rounded font-bold uppercase border ${
+                    authMode === 'signin'
+                      ? 'bg-cyan-950 text-cyan-300 border-cyan-800'
+                      : 'bg-emerald-950 text-emerald-300 border-emerald-800'
+                  }`}
+                >
+                  {authMode === 'signin' ? 'CLIENT ACCESS PORTAL' : 'LOSS CONTROL CERTIFICATE'}
+                </span>
+                <h3 className="text-sm font-bold text-white uppercase tracking-wider mt-1">
                   {authMode === 'signin'
-                    ? 'Enter your account credentials to access your active fleet workspace.'
-                    : 'Enter your fleet details to generate your signed Loss Control Certificate PDF and connect your roster.'}
-                </p>
+                    ? 'Sign In to RecallLogic'
+                    : 'Claim Continuous Defense Workspace'}
+                </h3>
               </div>
-              <button 
-                type="button" 
-                onClick={() => setIsAuthModalOpen(false)} 
+              <button
+                type="button"
+                onClick={() => setIsAuthModalOpen(false)}
                 className="text-slate-400 hover:text-white text-sm p-1 cursor-pointer"
               >
                 ✕
               </button>
             </div>
 
-            {/* FORM BODY */}
             <form onSubmit={handleAuthSubmit} className="space-y-4">
               <div>
                 <label className="block text-xs text-slate-400 mb-1 font-bold">Work Email</label>
-                <input 
-                  type="email" 
-                  required 
-                  value={email} 
-                  onChange={(e) => setEmail(e.target.value)} 
-                  className="w-full bg-[#070B14] border border-slate-800 rounded-lg p-2.5 text-xs text-white focus:outline-none focus:border-[#06B6D4]" 
-                  placeholder={authMode === 'signin' ? "name@company.com" : "cfo@company.com"} 
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="w-full bg-[#070B14] border border-slate-800 rounded-lg p-2.5 text-xs text-white focus:outline-none focus:border-[#06B6D4]"
+                  placeholder={authMode === 'signin' ? 'name@company.com' : 'safety@fleet.com'}
                 />
               </div>
 
               {authMode === 'signin' ? (
-                /* PASSWORD INPUT FOR EXISTING CLIENT SIGN IN */
                 <div>
                   <label className="block text-xs text-slate-400 mb-1 font-bold">Password</label>
-                  <input 
-                    type="password" 
-                    required 
-                    value={password} 
-                    onChange={(e) => setPassword(e.target.value)} 
-                    className="w-full bg-[#070B14] border border-slate-800 rounded-lg p-2.5 text-xs text-white focus:outline-none focus:border-[#06B6D4]" 
-                    placeholder="••••••••" 
+                  <input
+                    type="password"
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="w-full bg-[#070B14] border border-slate-800 rounded-lg p-2.5 text-xs text-white focus:outline-none focus:border-[#06B6D4]"
+                    placeholder="••••••••"
                   />
                 </div>
               ) : (
-                /* LEAD CAPTURE FIELDS FOR NEW PROSPECTS */
                 <>
                   <div>
-                    <label className="block text-xs text-slate-400 mb-1 font-bold">Company / Fleet Name</label>
-                    <input 
-                      type="text" 
-                      required 
-                      value={companyName} 
-                      onChange={(e) => setCompanyName(e.target.value)} 
-                      className="w-full bg-[#070B14] border border-slate-800 rounded-lg p-2.5 text-xs text-white focus:outline-none focus:border-[#06B6D4]" 
-                      placeholder="e.g. Apex Freight Logistics" 
+                    <label className="block text-xs text-slate-400 mb-1 font-bold">
+                      Company / Fleet Name
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={companyName}
+                      onChange={(e) => setCompanyName(e.target.value)}
+                      className="w-full bg-[#070B14] border border-slate-800 rounded-lg p-2.5 text-xs text-white focus:outline-none focus:border-[#06B6D4]"
+                      placeholder="e.g. Vanguard Freight Lines"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-xs text-slate-400 mb-1 font-bold">Primary Roster Ingestion Method</label>
-                    <select 
+                    <label className="block text-xs text-slate-400 mb-1 font-bold">
+                      Primary Roster Ingestion Method
+                    </label>
+                    <select
                       value={selectedFeed}
                       onChange={(e) => setSelectedFeed(e.target.value)}
                       className="w-full bg-[#070B14] border border-slate-800 rounded-lg p-2.5 text-xs text-white focus:outline-none focus:border-[#06B6D4] font-mono"
@@ -1374,28 +1526,28 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </div>
               )}
 
-              <div className="pt-2">
-                <button 
-                  type="submit" 
-                  disabled={isSubmittingAuth} 
-                  className="w-full py-2.5 bg-[#06B6D4] hover:bg-cyan-400 text-slate-950 font-bold text-xs rounded-lg transition font-mono shadow-lg shadow-cyan-950 cursor-pointer"
-                >
-                  {isSubmittingAuth 
-                    ? 'Processing...' 
-                    : authMode === 'signin' 
-                    ? 'Sign In to Workspace →' 
-                    : 'Generate PDF Certificate & Connect Roster →'}
-                </button>
-              </div>
+              <button
+                type="submit"
+                disabled={isSubmittingAuth}
+                className="w-full py-2.5 bg-[#06B6D4] hover:bg-cyan-400 text-slate-950 font-bold text-xs rounded-lg transition font-mono shadow-lg shadow-cyan-950 cursor-pointer"
+              >
+                {isSubmittingAuth
+                  ? 'Processing...'
+                  : authMode === 'signin'
+                  ? 'Sign In to Workspace →'
+                  : 'Download PDF & Enter Workspace →'}
+              </button>
 
-              {/* MODE SWITCH FOOTER */}
               <div className="text-center pt-1 border-t border-slate-800/80">
                 {authMode === 'signin' ? (
                   <p className="text-[11px] text-slate-400">
                     Need a fleet risk audit certificate?{' '}
                     <button
                       type="button"
-                      onClick={() => { setAuthMode('claim'); setAuthError(''); }}
+                      onClick={() => {
+                        setAuthMode('claim');
+                        setAuthError('');
+                      }}
                       className="text-cyan-400 font-bold hover:underline cursor-pointer ml-1"
                     >
                       Claim Certificate
@@ -1406,7 +1558,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     Already an active client?{' '}
                     <button
                       type="button"
-                      onClick={() => { setAuthMode('signin'); setAuthError(''); }}
+                      onClick={() => {
+                        setAuthMode('signin');
+                        setAuthError('');
+                      }}
                       className="text-cyan-400 font-bold hover:underline cursor-pointer ml-1"
                     >
                       Sign In Here
