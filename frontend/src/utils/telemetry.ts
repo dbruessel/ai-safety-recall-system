@@ -11,6 +11,42 @@ const VISITOR_STORAGE_KEY = 'rl_visitor_id';
 const ATTRIBUTION_STORAGE_KEY = 'rl_utm_attribution';
 const LOCAL_EVENT_LOG_KEY = 'rl_telemetry_events';
 const DEBUG_FLAG_KEY = 'rl_debug_tracking';
+const SESSION_START_KEY = 'rl_session_start_ms';
+
+const HIGH_INTENT_EVENTS = new Set([
+  'vin_audit_submitted',
+  'certificate_exported',
+  'broker_lead_captured',
+  'pricing_modal_opened',
+  'claim_partner_portal_clicked',
+  'broker_client_drilled_down',
+  'sync_fleetio_modal_opened',
+  'human_verified_visit',
+]);
+
+const BOT_UA_PATTERNS = [
+  /headlesschrome/i,
+  /phantomjs/i,
+  /puppeteer/i,
+  /playwright/i,
+  /selenium/i,
+  /proofpoint/i,
+  /mimecast/i,
+  /barracuda/i,
+  /safelinks/i,
+  /urldefense/i,
+  /defender/i,
+  /bot\b/i,
+  /crawler/i,
+  /spider/i,
+  /curl\//i,
+  /wget\//i,
+  /python-requests/i,
+  /aiohttp/i,
+  /go-http-client/i,
+  /lighthouse/i,
+  /pagespeed/i,
+];
 
 function isDebugEnabled(): boolean {
   try {
@@ -22,6 +58,52 @@ function isDebugEnabled(): boolean {
     return sessionStorage.getItem(DEBUG_FLAG_KEY) === 'true';
   } catch {
     return false;
+  }
+}
+
+function getSessionDwellMs(): number {
+  try {
+    const now = Date.now();
+    const raw = sessionStorage.getItem(SESSION_START_KEY);
+    if (!raw) {
+      sessionStorage.setItem(SESSION_START_KEY, String(now));
+      return 0;
+    }
+    return Math.max(0, now - Number(raw));
+  } catch {
+    return 0;
+  }
+}
+
+function detectBotSignal(attribution: Record<string, string>): {
+  botFiltered: boolean;
+  botReason: string | null;
+} {
+  try {
+    const ua = navigator.userAgent || '';
+
+    if ((navigator as any).webdriver) {
+      return { botFiltered: true, botReason: 'navigator_webdriver' };
+    }
+
+    for (const pattern of BOT_UA_PATTERNS) {
+      if (pattern.test(ua)) {
+        return { botFiltered: true, botReason: `ua_match:${pattern.source}` };
+      }
+    }
+
+    if (window.innerWidth === 0 || window.innerHeight === 0) {
+      return { botFiltered: true, botReason: 'zero_viewport' };
+    }
+
+    // Detect ROT13 gateway-rewritten UTMs (e.g., utm_source=vafgbagyl)
+    if (attribution.utm_source === 'vafgbagyl') {
+      return { botFiltered: true, botReason: 'rot13_security_scanner' };
+    }
+
+    return { botFiltered: false, botReason: null };
+  } catch {
+    return { botFiltered: false, botReason: null };
   }
 }
 
@@ -123,6 +205,11 @@ export async function captureOutboundLead(
   defaultSourceLabel = 'Outbound Click'
 ): Promise<{ email?: string; company?: string }> {
   const attribution = getSessionAttribution();
+  const { botFiltered } = detectBotSignal(attribution);
+  if (botFiltered) {
+    return { company: attribution.prospect_company };
+  }
+
   const cleanEmail = attribution.prospect_email;
   const cleanCompany = attribution.prospect_company || `${portal.toUpperCase()} Prospect`;
 
@@ -164,6 +251,9 @@ export async function trackEvent({
   const debug = isDebugEnabled();
   const visitorId = getOrCreateVisitorId();
   const attribution = getSessionAttribution();
+  const dwellMs = getSessionDwellMs();
+  const { botFiltered, botReason } = detectBotSignal(attribution);
+  const isHighIntent = HIGH_INTENT_EVENTS.has(event) && !botFiltered;
   const timestamp = new Date().toISOString();
 
   const record = {
@@ -177,6 +267,11 @@ export async function trackEvent({
     metadata: {
       ...attribution,
       ...metadata,
+      dwell_ms: dwellMs,
+      bot_filtered: botFiltered,
+      bot_reason: botReason,
+      is_high_intent: isHighIntent,
+      visibility_state: typeof document !== 'undefined' ? document.visibilityState : 'unknown',
       user_agent: navigator.userAgent,
       screen_width: window.innerWidth,
     },
@@ -197,19 +292,31 @@ export async function trackEvent({
     console.info('[RecallLogic Telemetry] Firing event:', record);
   }
 
-  // 2. Insert into Supabase `sandbox_events` and surface any table/RLS error
+  // 2. Insert into Supabase `sandbox_events`
   try {
     const { error } = await supabase.from('sandbox_events').insert([record]);
-    if (error) {
-      if (debug) {
-        console.error('[RecallLogic Telemetry] Supabase insert error:', error.message, error);
-      }
-    } else if (debug) {
-      console.info('[RecallLogic Telemetry] Saved to Supabase sandbox_events ✓');
+    if (error && debug) {
+      console.error('[RecallLogic Telemetry] Supabase insert error:', error.message, error);
     }
   } catch (err) {
     if (debug) {
       console.error('[RecallLogic Telemetry] Unexpected insert exception:', err);
     }
+  }
+
+  // 3. For initial page opens by non-bot browsers, verify human dwell (>2.2s visible)
+  if ((event === 'sandbox_opened' || event === 'landing_opened') && !botFiltered) {
+    window.setTimeout(() => {
+      if (document.visibilityState === 'visible') {
+        trackEvent({
+          event: 'human_verified_visit',
+          portal,
+          metadata: {
+            initial_event: event,
+            verified_dwell_ms: getSessionDwellMs(),
+          },
+        });
+      }
+    }, 2200);
   }
 }
