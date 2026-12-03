@@ -18,6 +18,8 @@ import { FleetioDocs } from './components/FleetioDocs';
 import { SamsaraDocs } from './components/SamsaraDocs';
 import { PrivacyPolicy } from './components/PrivacyPolicy';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { exportLossControlPdf } from './utils/exportLossControlPdf';
+import { trackEvent } from './utils/telemetry';
 import { createClient } from '@supabase/supabase-js';
 
 // Safe inline Supabase client initialization
@@ -493,29 +495,28 @@ const MainApp: React.FC = () => {
   };
 
   const handleDownloadRiskCard = async () => {
-    try {
-      const apiBaseUrl =
-        import.meta.env.VITE_API_URL || 'https://ai-safety-recall-system.onrender.com';
-      const fleetId = auditingFleetId || userProfile?.organization_id || 'demo-fleet-001';
-      const response = await fetch(
-        `${apiBaseUrl}/api/broker/compliance-report/${fleetId}/pdf?broker_name=${encodeURIComponent(
-          companyName || 'RecallLogic Partner'
-        )}`,
-        { method: 'GET' }
-      );
-      if (!response.ok) throw new Error(`Server returned ${response.status}`);
-      const blob = await response.blob();
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `RecallLogic_Loss_Control_Certificate_${fleetId}.pdf`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      window.URL.revokeObjectURL(url);
-    } catch (err) {
-      console.error('Failed to export compliance PDF from account menu:', err);
-    }
+    const isBrokerContext = isBrokerUser || isBrokerDemoPath;
+    const brokerCoBrand = isBrokerContext
+      ? getUserOrgName()
+      : validUrlCompany ||
+        persistedProspectCompany ||
+        sessionStorage.getItem('broker_name') ||
+        undefined;
+    const targetAccount = isBrokerContext
+      ? auditingFleetId || 'Vanguard Freight Lines'
+      : getUserOrgName();
+
+    trackEvent({
+      event: 'certificate_exported',
+      portal: isBrokerContext ? 'broker' : 'fleet',
+      metadata: {
+        source: 'account_menu_download',
+        account_name: targetAccount,
+        brokerage_name: brokerCoBrand || 'direct',
+      },
+    });
+
+    await exportLossControlPdf(targetAccount, undefined, brokerCoBrand);
   };
 
   return (
