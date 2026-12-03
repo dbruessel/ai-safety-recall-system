@@ -16,11 +16,18 @@ import {
   Mail,
   CreditCard,
   Sparkles,
+  Search,
+  Loader2,
 } from "lucide-react";
 import { FleetioIntegrationModal } from "./FleetioIntegrationModal";
 import { PricingUpgradeModal } from "./PricingUpgradeModal";
 import { trackEvent } from "../utils/telemetry";
 import { supabase } from "../supabaseClient";
+import {
+  exportLossControlPdf,
+  parseVinBatch,
+  scrubVinsAndExportPdf,
+} from "../utils/exportLossControlPdf";
 
 interface ClientAccount {
   id: string;
@@ -66,6 +73,14 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
   const [leadPortfolioSize, setLeadPortfolioSize] = useState<string>("50-250");
   const [leadSubmitted, setLeadSubmitted] = useState<boolean>(false);
   const [isSubmittingLead, setIsSubmittingLead] = useState<boolean>(false);
+
+  // Instant 25-VIN Renewal Scrub Modal State
+  const [isVinScrubModalOpen, setIsVinScrubModalOpen] = useState<boolean>(false);
+  const [scrubAccountName, setScrubAccountName] = useState<string>("");
+  const [rawVinInput, setRawVinInput] = useState<string>(
+    "1FUJGLDR5MLKE1234\n1FT8W1Y85PKA54321\n5YJ3E1EA7MF987654"
+  );
+  const [isScrubbingVins, setIsScrubbingVins] = useState<boolean>(false);
 
   useEffect(() => {
     document.title = "RECALLLOGIC — Enterprise Loss Control System";
@@ -310,6 +325,8 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
   const displayBrokerageName =
     leadBrokerage && leadBrokerage !== "Independent Brokerage / MGA" ? leadBrokerage : "Apex Risk Brokers";
 
+  const parsedVinList = parseVinBatch(rawVinInput);
+
   const handleOpenIntegrationModal = (clientId: string, clientName: string) => {
     trackEvent({
       event: "sync_fleetio_modal_opened",
@@ -385,11 +402,68 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       },
     });
 
+    trackEvent({
+      event: "certificate_exported",
+      portal: "broker",
+      metadata: {
+        brokerage_name: cleanBrokerage,
+        source: "lead_modal_portfolio_pdf",
+      },
+    });
+
+    await exportLossControlPdf("Vanguard Freight Lines", undefined, cleanBrokerage);
+
     setLeadSubmitted(true);
     setTimeout(() => {
       setIsLeadModalOpen(false);
       setLeadSubmitted(false);
     }, 1800);
+  };
+
+  const handleRunInstantVinScrub = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (parsedVinList.length === 0) {
+      alert("Please enter at least one valid 17-character VIN.");
+      return;
+    }
+
+    setIsScrubbingVins(true);
+    const targetAccount = scrubAccountName.trim() || "Prospective Commercial Account";
+
+    trackEvent({
+      event: "vin_audit_submitted",
+      portal: "broker",
+      metadata: {
+        brokerage_name: displayBrokerageName,
+        account_name: targetAccount,
+        vin_count: parsedVinList.length,
+      },
+    });
+
+    try {
+      const tasks = await scrubVinsAndExportPdf({
+        vins: parsedVinList,
+        accountName: targetAccount,
+        preparedBy: displayBrokerageName,
+      });
+
+      const openCount = tasks.filter((t) => t.compliance_status === "OPEN").length;
+
+      trackEvent({
+        event: "certificate_exported",
+        portal: "broker",
+        metadata: {
+          brokerage_name: displayBrokerageName,
+          account_name: targetAccount,
+          vin_count: parsedVinList.length,
+          open_recalls: openCount,
+        },
+      });
+
+      setIsVinScrubModalOpen(false);
+    } finally {
+      setIsScrubbingVins(false);
+    }
   };
 
   const getTierBadgeDetails = (score: number, hasNuclear: boolean) => {
@@ -455,6 +529,21 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
             className="flex items-center gap-1.5 bg-slate-900 border border-cyan-500/50 hover:bg-slate-800 text-cyan-300 px-3 py-2 rounded-lg text-xs font-semibold transition shadow-sm shadow-cyan-950 cursor-pointer whitespace-nowrap"
           >
             <Plug className="w-3.5 h-3.5 text-cyan-400 shrink-0" /> Sync Fleet Data (API / CSV)
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              trackEvent({
+                event: "vin_scrub_modal_opened",
+                portal: "broker",
+                metadata: { source: "header_button" },
+              });
+              setIsVinScrubModalOpen(true);
+            }}
+            className="flex items-center gap-1.5 bg-slate-900 border border-emerald-500/50 hover:bg-slate-800 text-emerald-300 px-3 py-2 rounded-lg text-xs font-semibold transition shadow-sm cursor-pointer whitespace-nowrap"
+          >
+            <Search className="w-3.5 h-3.5 text-emerald-400 shrink-0" /> Scrub 25 VINs → PDF
           </button>
           
           {/* COMBINED ONBOARDING ACTIONS (COPY & MAILTO) */}
@@ -539,7 +628,7 @@ ${displayBrokerageName}`
         <div className="flex items-center gap-2.5 text-xs">
           <Sparkles className="w-4 h-4 text-cyan-400 shrink-0" />
           <span className="text-slate-300">
-            <strong className="text-white font-semibold">Broker Portfolio Sandbox:</strong> Click any client workspace below to inspect unit-level NHTSA defects, run a free 5-VIN renewal scrub, or unlock your white-label{' '}
+            <strong className="text-white font-semibold">Broker Portfolio Sandbox:</strong> Click any client workspace below to inspect unit-level NHTSA defects, run a free 25-VIN renewal scrub, or unlock your white-label{' '}
             <strong className="text-emerald-400 font-mono">Brokerage Practice ($995/mo — drops to $0/mo at 10 active fleets)</strong>.
           </span>
         </div>
@@ -547,10 +636,17 @@ ${displayBrokerageName}`
         <div className="flex items-center gap-2.5 self-end md:self-center shrink-0">
           <button
             type="button"
-            onClick={() => handleAuditClient("Vanguard Freight Lines", "account_card")}
+            onClick={() => {
+              trackEvent({
+                event: "vin_scrub_modal_opened",
+                portal: "broker",
+                metadata: { source: "sandbox_banner" },
+              });
+              setIsVinScrubModalOpen(true);
+            }}
             className="px-3.5 py-1.5 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/50 rounded-lg text-xs font-mono font-bold transition cursor-pointer whitespace-nowrap shrink-0"
           >
-            Run Live 3-Truck VIN Audit →
+            Run Instant 25-VIN Scrub →
           </button>
           <button
             type="button"
@@ -885,6 +981,82 @@ ${displayBrokerageName}`
         </div>
       </div>
 
+      {/* INSTANT 25-VIN RENEWAL SCRUB & CO-BRANDED PDF MODAL */}
+      {isVinScrubModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
+          <div className="bg-slate-900 border border-emerald-500/50 rounded-xl max-w-lg w-full p-6 shadow-2xl">
+            <div className="flex justify-between items-center border-b border-slate-800 pb-3 mb-4">
+              <h3 className="text-base font-bold text-white flex items-center gap-2">
+                <Search className="w-4 h-4 text-emerald-400" /> Co-Branded 25-VIN Defect Defense Audit
+              </h3>
+              <button
+                onClick={() => setIsVinScrubModalOpen(false)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleRunInstantVinScrub} className="space-y-4 text-xs">
+              <p className="text-slate-300 leading-relaxed">
+                Paste up to <strong>25 commercial VINs</strong> (one per line or comma-separated) to query live federal NHTSA vPIC &amp; ODI recall records and generate a co-branded{" "}
+                <strong className="text-emerald-400">{displayBrokerageName}</strong> Underwriter Loss-Control Certificate PDF.
+              </p>
+
+              <div>
+                <label className="block text-slate-400 font-mono uppercase mb-1">
+                  Insured / Prospect Account Name (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={scrubAccountName}
+                  onChange={(e) => setScrubAccountName(e.target.value)}
+                  placeholder="e.g., Vanguard Freight Lines (or leave blank)"
+                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white focus:border-emerald-400 outline-none"
+                />
+              </div>
+
+              <div>
+                <div className="flex justify-between items-center mb-1">
+                  <label className="text-slate-400 font-mono uppercase">
+                    Vehicle Identification Numbers (17-Char VINs) *
+                  </label>
+                  <span className="font-mono text-emerald-400 font-bold">
+                    {parsedVinList.length} / 25 valid VINs detected
+                  </span>
+                </div>
+                <textarea
+                  rows={5}
+                  required
+                  value={rawVinInput}
+                  onChange={(e) => setRawVinInput(e.target.value)}
+                  placeholder="Paste up to 25 17-character VINs here..."
+                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white font-mono text-xs focus:border-emerald-400 outline-none"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={isScrubbingVins || parsedVinList.length === 0}
+                className="w-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold py-2.5 rounded-lg transition cursor-pointer flex items-center justify-center gap-2"
+              >
+                {isScrubbingVins ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Scanning NHTSA Database &amp; Building PDF...
+                  </>
+                ) : (
+                  <>
+                    <FileText className="w-4 h-4" />
+                    Run Live NHTSA Scrub &amp; Export Certificate PDF ({parsedVinList.length} VINs)
+                  </>
+                )}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* BROKER LEAD CAPTURE & PARTNER ACTIVATION MODAL */}
       {isLeadModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
@@ -903,7 +1075,7 @@ ${displayBrokerageName}`
 
             {leadSubmitted ? (
               <div className="py-6 text-center text-emerald-400 font-semibold text-sm">
-                ✓ Co-branded Brokerage Practice workspace unlocked!
+                ✓ Co-branded Brokerage Practice workspace unlocked &amp; PDF exported!
               </div>
             ) : (
               <form onSubmit={handleSubmitBrokerLead} className="space-y-4 text-xs">
