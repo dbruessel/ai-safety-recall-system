@@ -12,13 +12,36 @@ export interface PdfVehicleTask {
   fleetio_work_order?: string;
 }
 
+const NUCLEAR_KEYWORDS = ['brake', 'steering', 'fuel', 'fire', 'axle', 'wheel', 'throttle'];
+const HIGH_KEYWORDS = ['air bag', 'airbag', 'suspension', 'tire', 'driveshaft', 'seat belt'];
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function parseVinBatch(rawInput: string): string[] {
+  const tokens = rawInput
+    .toUpperCase()
+    .split(/[\s,;|\n\r\t]+/)
+    .map((s) => s.replace(/[^A-HJ-NPR-Z0-9]/g, ''))
+    .filter((s) => s.length === 17);
+
+  return Array.from(new Set(tokens)).slice(0, 25);
+}
+
 export async function exportLossControlPdf(
   companyName: string = 'Standard Company',
-  providedTasks?: PdfVehicleTask[]
+  providedTasks?: PdfVehicleTask[],
+  preparedBy?: string
 ) {
   let tasks: PdfVehicleTask[] = providedTasks || [];
 
-  // If tasks are not provided (e.g., triggered from AccountMenu), fetch from Supabase
+  // If tasks are not provided (e.g., triggered from AccountMenu or demo portfolio), fetch from Supabase or use baseline
   if (!providedTasks || providedTasks.length === 0) {
     const defaultBaseline: PdfVehicleTask[] = [
       {
@@ -52,7 +75,9 @@ export async function exportLossControlPdf(
     ];
 
     try {
-      const { data: { user } } = await supabase.auth.getUser();
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
       if (user) {
         const { data: dbVehicles } = await supabase
           .from('monitored_vehicles')
@@ -63,13 +88,17 @@ export async function exportLossControlPdf(
           const dbTasks: PdfVehicleTask[] = dbVehicles.map((v) => ({
             unit_number: `UNIT-${v.vin.slice(-4)}`,
             vin: v.vin,
-            make_model: `${v.year || ''} ${v.make || ''} ${v.model || ''}`.toUpperCase().trim() || 'AUDITED VEHICLE UNIT',
-            campaign_number: v.vin === '1FUJGLDR5MLKE1234'
-              ? '23V-891 — STEERING AXLE DRAG LINK'
-              : 'NHTSA MONITORED • ZERO OPEN RECALLS',
-            component: v.vin === '1FUJGLDR5MLKE1234'
-              ? 'NHTSA Priority Safety Campaign • Action Required'
-              : 'Continuous Safety Ingestion Active',
+            make_model:
+              `${v.year || ''} ${v.make || ''} ${v.model || ''}`.toUpperCase().trim() ||
+              'AUDITED VEHICLE UNIT',
+            campaign_number:
+              v.vin === '1FUJGLDR5MLKE1234'
+                ? '23V-891 — STEERING AXLE DRAG LINK'
+                : 'NHTSA MONITORED • ZERO OPEN RECALLS',
+            component:
+              v.vin === '1FUJGLDR5MLKE1234'
+                ? 'NHTSA Priority Safety Campaign • Action Required'
+                : 'Continuous Safety Ingestion Active',
             severity: v.vin === '1FUJGLDR5MLKE1234' ? 'NUCLEAR' : 'LOW',
             compliance_status: v.vin === '1FUJGLDR5MLKE1234' ? 'OPEN' : 'CLEARED',
           }));
@@ -102,6 +131,7 @@ export async function exportLossControlPdf(
     }
   });
 
+  const uniqueVinCount = new Set(tasks.map((t) => t.vin)).size || tasks.length;
   const isShieldActive = exposure === 0;
   const formattedExposure = `$${exposure.toLocaleString()}`;
   const auditDate = new Date().toLocaleDateString('en-US', {
@@ -110,6 +140,9 @@ export async function exportLossControlPdf(
     day: 'numeric',
   });
   const certificateId = `RL-CERT-${Math.random().toString(36).substring(2, 9).toUpperCase()}-2026`;
+
+  const safeCompanyName = escapeHtml(companyName);
+  const safePreparedBy = preparedBy ? escapeHtml(preparedBy) : '';
 
   const printWindow = window.open('', '_blank');
   if (!printWindow) {
@@ -121,14 +154,14 @@ export async function exportLossControlPdf(
     <!DOCTYPE html>
     <html>
     <head>
-      <title>RecallLogic Underwriter Loss Control Audit - ${companyName}</title>
+      <title>RecallLogic Underwriter Loss Control Audit - ${safeCompanyName}</title>
       <style>
         @page { size: letter; margin: 20mm; }
         body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #0f172a; margin: 0; padding: 20px; font-size: 11pt; }
         .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 15px; margin-bottom: 20px; }
         .logo-area { font-family: monospace; font-size: 20pt; font-weight: 800; letter-spacing: -0.5px; }
         .logo-sub { font-size: 8pt; color: #475569; text-transform: uppercase; letter-spacing: 1px; font-weight: 600; margin-top: 2px; }
-        .cert-meta { text-align: right; font-family: monospace; font-size: 8.5pt; color: #475569; }
+        .cert-meta { text-align: right; font-family: monospace; font-size: 8.5pt; color: #475569; line-height: 1.5; }
         .cert-id { font-weight: bold; color: #0f172a; font-size: 9.5pt; }
         .kpi-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin-bottom: 24px; }
         .kpi-card { border: 1px solid #cbd5e1; border-radius: 6px; padding: 12px; background: #f8fafc; }
@@ -155,20 +188,25 @@ export async function exportLossControlPdf(
     <body>
       <div class="header">
         <div>
-          <div class="logo-area">RECALLLOGIC</div>
-          <div class="logo-sub">InsurTech Loss-Control Compliance Certificate</div>
+          <div class="logo-area">${safePreparedBy ? safePreparedBy.toUpperCase() : 'RECALLLOGIC'}</div>
+          <div class="logo-sub">${
+            safePreparedBy
+              ? 'Co-Branded Underwriter Loss-Control Certificate • Powered by RecallLogic'
+              : 'InsurTech Loss-Control Compliance Certificate'
+          }</div>
         </div>
         <div class="cert-meta">
           <div class="cert-id">${certificateId}</div>
           <div>Audit Verification Date: ${auditDate}</div>
-          <div>Insured Account: <strong>${companyName}</strong></div>
+          ${safePreparedBy ? `<div>Prepared By: <strong>${safePreparedBy}</strong></div>` : ''}
+          <div>Insured Account: <strong>${safeCompanyName}</strong></div>
         </div>
       </div>
 
       <div class="kpi-grid">
         <div class="kpi-card">
           <div class="kpi-label">Audited Power Units</div>
-          <div class="kpi-val">${tasks.length} Units</div>
+          <div class="kpi-val">${uniqueVinCount} Units</div>
           <div style="font-size: 7pt; color: #64748b; margin-top: 2px;">NHTSA Continuous Ingestion</div>
         </div>
         <div class="kpi-card">
@@ -188,7 +226,7 @@ export async function exportLossControlPdf(
       </div>
 
       <div style="font-size: 9pt; font-weight: bold; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px;">
-        Audited Fleet Asset & Safety Recall Ledger
+        Audited Fleet Asset &amp; Safety Recall Ledger
       </div>
 
       <table>
@@ -206,12 +244,18 @@ export async function exportLossControlPdf(
             .map(
               (t) => `
             <tr>
-              <td><strong>${t.unit_number}</strong></td>
-              <td style="font-family: monospace;">${t.vin}</td>
-              <td>${t.make_model}</td>
+              <td><strong>${escapeHtml(t.unit_number)}</strong></td>
+              <td style="font-family: monospace;">${escapeHtml(t.vin)}</td>
+              <td>${escapeHtml(t.make_model)}</td>
               <td>
-                <strong>${t.campaign_number}</strong>
-                ${t.fleetio_work_order ? `<br><span style="font-size: 7pt; color: #0284c7;">Work Order: ${t.fleetio_work_order}</span>` : ''}
+                <strong>${escapeHtml(t.campaign_number)}</strong>
+                ${
+                  t.fleetio_work_order
+                    ? `<br><span style="font-size: 7pt; color: #0284c7;">Work Order: ${escapeHtml(
+                        t.fleetio_work_order
+                      )}</span>`
+                    : ''
+                }
               </td>
               <td>
                 <span class="badge ${
@@ -221,7 +265,7 @@ export async function exportLossControlPdf(
                     ? 'badge-sched'
                     : 'badge-open'
                 }">
-                  ${t.compliance_status}
+                  ${escapeHtml(t.compliance_status)}
                 </span>
               </td>
             </tr>
@@ -232,13 +276,19 @@ export async function exportLossControlPdf(
       </table>
 
       <div class="legal-box">
-        <strong>UNDERWRITER & LEGAL DEFENSE ATTESTATION:</strong><br>
+        <strong>UNDERWRITER &amp; LEGAL DEFENSE ATTESTATION:</strong><br>
         This document verifies that the fleet operator maintains continuous, automated asset recall surveillance connected via NHTSA databases and partner telematics ecosystems (Fleetio, Samsara, Geotab). Operating this system establishes clear evidentiary defense against corporate negligence, willful blindness, and punitive liability claims under state mechanical defect statutes.
       </div>
 
       <div class="sig-row">
-        <div>Verified By: <strong>RecallLogic Autonomous Loss-Control Engine</strong></div>
-        <div>Cryptographic Validation Hash: <code>${Math.random().toString(36).substring(2)}${Math.random().toString(36).substring(2)}</code></div>
+        <div>Verified By: <strong>${
+          safePreparedBy
+            ? `${safePreparedBy} • Powered by RecallLogic`
+            : 'RecallLogic Autonomous Loss-Control Engine'
+        }</strong></div>
+        <div>Cryptographic Validation Hash: <code>${Math.random().toString(36).substring(2)}${Math.random()
+          .toString(36)
+          .substring(2)}</code></div>
       </div>
 
       <script>
@@ -253,4 +303,95 @@ export async function exportLossControlPdf(
   printWindow.document.open();
   printWindow.document.write(htmlContent);
   printWindow.document.close();
+}
+
+export async function scrubVinsAndExportPdf(params: {
+  vins: string[];
+  accountName: string;
+  preparedBy?: string;
+}): Promise<PdfVehicleTask[]> {
+  const { vins, accountName, preparedBy } = params;
+  const tasks: PdfVehicleTask[] = [];
+
+  for (let idx = 0; idx < vins.length; idx++) {
+    const vin = vins[idx];
+    const unitNumber = `UNIT-${vin.slice(-4)}`;
+
+    try {
+      const decodeRes = await fetch(
+        `https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/${vin}?format=json`
+      );
+      const decodeJson = await decodeRes.json();
+      const v = decodeJson?.Results?.[0] || {};
+      const year = (v.ModelYear || '').trim();
+      const make = (v.Make || '').trim();
+      const model = (v.Model || '').trim();
+      const makeModel = `${make} ${model} ${year}`.toUpperCase().trim() || 'COMMERCIAL POWER UNIT';
+
+      if (!year || !make || !model) {
+        tasks.push({
+          unit_number: unitNumber,
+          vin,
+          make_model: makeModel,
+          campaign_number: 'VIN DECODE INCOMPLETE — VERIFY REGISTRATION',
+          severity: 'LOW',
+          compliance_status: 'OPEN',
+        });
+        continue;
+      }
+
+      const recallRes = await fetch(
+        `https://api.nhtsa.gov/recalls/recallsByVehicle?make=${encodeURIComponent(
+          make
+        )}&model=${encodeURIComponent(model)}&modelYear=${encodeURIComponent(year)}`
+      );
+      const recallJson = await recallRes.json();
+      const recalls = Array.isArray(recallJson?.results) ? recallJson.results : [];
+
+      if (recalls.length === 0) {
+        tasks.push({
+          unit_number: unitNumber,
+          vin,
+          make_model: makeModel,
+          campaign_number: 'NHTSA MONITORED • ZERO OPEN RECALLS',
+          severity: 'LOW',
+          compliance_status: 'CLEARED',
+        });
+      } else {
+        recalls.forEach((r: Record<string, string>) => {
+          const campaign = r.NHTSACampaignNumber || 'NHTSA-OPEN';
+          const component = (r.Component || 'SAFETY SYSTEM').toUpperCase();
+          const summary = (r.Summary || '').toLowerCase();
+          const haystack = `${component.toLowerCase()} ${summary}`;
+
+          const severity = NUCLEAR_KEYWORDS.some((k) => haystack.includes(k))
+            ? 'NUCLEAR'
+            : HIGH_KEYWORDS.some((k) => haystack.includes(k))
+            ? 'HIGH'
+            : 'MEDIUM';
+
+          tasks.push({
+            unit_number: unitNumber,
+            vin,
+            make_model: makeModel,
+            campaign_number: `${campaign} — ${component}`,
+            severity,
+            compliance_status: 'OPEN',
+          });
+        });
+      }
+    } catch {
+      tasks.push({
+        unit_number: unitNumber,
+        vin,
+        make_model: 'COMMERCIAL POWER UNIT',
+        campaign_number: 'NHTSA API TIMEOUT — RETRY SCAN',
+        severity: 'LOW',
+        compliance_status: 'OPEN',
+      });
+    }
+  }
+
+  await exportLossControlPdf(accountName || 'Prospective Commercial Fleet', tasks, preparedBy);
+  return tasks;
 }
