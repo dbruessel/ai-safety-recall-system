@@ -8,15 +8,20 @@ import pandas as pd
 from dotenv import load_dotenv
 from supabase import create_client
 
-# 1. Load Supabase Environment Variables
-load_dotenv()
+# 1. Load Supabase Environment Variables (prefer service_role key over legacy/generic service key)
+load_dotenv(override=False)
 SUPABASE_URL = os.getenv("SUPABASE_URL")
-SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_KEY") or os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+SUPABASE_SERVICE_KEY = (
+    os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+    or os.getenv("SUPABASE_SERVICE_KEY")
+)
 
-if not SUPABASE_URL or not SUPABASE_KEY:
-    raise ValueError("Missing SUPABASE_URL or SUPABASE_SERVICE_KEY in environment variables.")
+if not SUPABASE_URL or not SUPABASE_SERVICE_KEY:
+    raise ValueError(
+        "Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY (or SUPABASE_SERVICE_KEY) in environment variables."
+    )
 
-sb = create_client(SUPABASE_URL, SUPABASE_KEY)
+sb = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
 
 # Active HTTPS endpoint for post-2010 NHTSA recalls
 NHTSA_FLAT_FILE_URL = "https://static.nhtsa.gov/odi/ffdd/rcl/FLAT_RCL_POST_2010.zip"
