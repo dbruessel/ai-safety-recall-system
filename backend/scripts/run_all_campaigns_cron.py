@@ -1,4 +1,4 @@
-﻿import argparse
+import argparse
 import os
 import re
 import time
@@ -426,7 +426,7 @@ def enrich_and_push_fleet_track(
             "mv_verified_at": datetime.now(timezone.utc).isoformat(),
             "qc_status": "approved" if is_ok else "rejected",
             "health_status": "ready_to_contact" if is_ok else "do_not_contact",
-            "campaign_status": "active" if instantly_id else "staged",
+            "campaign_status": "in_campaign" if instantly_id else "staged",
             "deal_stage": "prospect",
             "pushed_to_instantly": bool(instantly_id),
             "instantly_lead_id": instantly_id,
@@ -456,7 +456,7 @@ def build_recall_fleet_pools() -> Dict[str, List[Dict[str, Any]]]:
     for r in res.data or []:
         cv = r.get("custom_variables") or {}
         dot = str(cv.get("dot_number") or "").strip()
-        hook = str(cv.get("top_recall_hook") or "").replace("â€”", "-").replace("Ã¢â‚¬â€", "-").strip()
+        hook = str(cv.get("top_recall_hook") or "").replace("—", "-").replace("â€”", "-").strip()
         affected = int(cv.get("affected_vins_count") or 1)
         campaigns = int(cv.get("distinct_recall_campaigns") or 1)
         pu = int(cv.get("power_units") or r.get("fleet_size") or 25)
@@ -595,7 +595,7 @@ def drain_staged_intermediary_track(
                 "pushed_to_instantly": True,
                 "instantly_lead_id": instantly_id,
                 "instantly_campaign_id": campaign_id,
-                "campaign_status": "active",
+                "campaign_status": "in_campaign",
                 "first_name": first_name or None,
                 "last_name": last_name or None,
                 "company_name": company,
