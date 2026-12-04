@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { supabase } from '../supabaseClient';
+import { trackEvent } from '../utils/telemetry';
 
 export interface SingleVinScanModalProps {
   isOpen: boolean;

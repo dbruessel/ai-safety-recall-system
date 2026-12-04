@@ -15,6 +15,7 @@ const SESSION_START_KEY = 'rl_session_start_ms';
 
 const HIGH_INTENT_EVENTS = new Set([
   'vin_audit_submitted',
+  'live_vin_scanned',
   'certificate_exported',
   'broker_lead_captured',
   'pricing_modal_opened',

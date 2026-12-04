@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { trackEvent } from '../utils/telemetry';
 
 interface RecallItem {
   campaign_number: string;
@@ -57,6 +58,16 @@ export function FleetVinScanner({ isWorkspace = false }: FleetVinScannerProps) {
       if (!response.ok) throw new Error(data.detail || 'Failed to audit VIN.');
 
       setAuditResult(data);
+      trackEvent({
+        event: 'vin_audit_submitted',
+        portal: isWorkspace ? 'fleet' : 'landing',
+        metadata: {
+          vin: targetVin,
+          vin_count: 1,
+          source: 'fleet_vin_scanner',
+          recalls_found: Array.isArray(data?.recalls) ? data.recalls.length : data?.recall_count,
+        },
+      });
       
       // Only deduct trial scans if not in workspace
       if (!isWorkspace) {
