@@ -284,7 +284,7 @@ def fetch_fmcsa_segment(
 
         for r in rows:
             email = clean_email(r.get("email_address") or "")
-            dot = str("").strip()
+            dot = str(r.get("dot_number") or "").strip()
             pu = int(float(r.get("power_units") or 0))
             if not email or not dot or not (min_units <= pu <= max_units):
                 continue
@@ -502,7 +502,7 @@ def drain_staged_intermediary_track(
             supabase.table("leads")
             .select("*")
             .eq("lead_type", lt)
-            .eq("pushed_to_instantly", False)
+            .not_.eq("pushed_to_instantly", True)
             .neq("health_status", "do_not_contact")
             .limit(daily_cap * 3)
             .execute()
@@ -707,3 +707,5 @@ if __name__ == "__main__":
         cap_d=args.cap_d,
         dry_run=args.dry_run,
     )
+
+

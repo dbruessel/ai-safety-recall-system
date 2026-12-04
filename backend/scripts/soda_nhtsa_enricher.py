@@ -1,4 +1,4 @@
-import os
+﻿import os
 import re
 import time
 import requests
@@ -131,7 +131,7 @@ def fetch_inspected_vins_for_dots(dot_numbers: List[str]) -> Dict[str, List[str]
         in_list = ",".join(f"'{d}'" for d in chunk)
         inspections = soda_get("fx4q-ay7w", {
             "$select": "inspection_id,dot_number",
-            "$where": f"dot_number IN ({in_list}) AND insp_date >= '2025-01-01T00:00:00'",
+            "$where": f"dot_number IN ({in_list}) AND insp_date >= '20250101'",
             "$limit": 5000,
         })
         insp_to_dot = {
@@ -154,7 +154,7 @@ def fetch_inspected_vins_for_dots(dot_numbers: List[str]) -> Dict[str, List[str]
             for u in units:
                 vin = (u.get("insp_unit_vehicle_id_number") or "").strip().upper()
                 dot = insp_to_dot.get(str(u.get("inspection_id")))
-                if dot and len(vin) == 17 and vin.isalnum():
+                if dot and len(vin) == 17 and vin.isalnum() and len(dot_to_vins[dot]) < 40:
                     dot_to_vins[dot].add(vin)
 
     return {k: list(v) for k, v in dot_to_vins.items() if v}
@@ -226,7 +226,7 @@ if __name__ == "__main__":
         if matched_recalls:
             top_v, top_mmy, top_r = matched_recalls[0]
             top_hook = (
-                f"{top_mmy['year']} {top_mmy['make'].title()} {top_mmy['model'].title()} — "
+                f"{top_mmy['year']} {top_mmy['make'].title()} {top_mmy['model'].title()} â€” "
                 f"NHTSA {top_r['campaign_number']} ({top_r['component']})"
             )
             enriched_leads.append({
@@ -242,3 +242,4 @@ if __name__ == "__main__":
             f" - USDOT {lead['dot_number']} | {lead['company_name']} ({lead['email']}) "
             f"-> {lead['open_recall_count']} recalls | {lead['top_recall_hook']}"
         )
+
