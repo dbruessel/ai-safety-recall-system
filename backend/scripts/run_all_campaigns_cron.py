@@ -1,4 +1,4 @@
-import argparse
+﻿import argparse
 import os
 import re
 import time
@@ -243,11 +243,11 @@ def push_to_instantly_v2(
 def get_existing_supabase_keys():
     existing_emails = set()
     existing_dots = set()
-    res = supabase.table("leads").select("email,dot_number,custom_variables").execute()
+    res = supabase.table("leads").select("email,custom_variables").execute()
     for r in res.data or []:
         if r.get("email"):
             existing_emails.add(r["email"].strip().lower())
-        dot = r.get("dot_number") or (r.get("custom_variables") or {}).get("dot_number")
+        dot = (r.get("custom_variables") or {}).get("dot_number")
         if dot:
             existing_dots.add(str(dot).strip())
     return existing_emails, existing_dots
@@ -284,7 +284,7 @@ def fetch_fmcsa_segment(
 
         for r in rows:
             email = clean_email(r.get("email_address") or "")
-            dot = str(r.get("dot_number") or "").strip()
+            dot = str("").strip()
             pu = int(float(r.get("power_units") or 0))
             if not email or not dot or not (min_units <= pu <= max_units):
                 continue
@@ -456,7 +456,7 @@ def build_recall_fleet_pools() -> Dict[str, List[Dict[str, Any]]]:
     for r in res.data or []:
         cv = r.get("custom_variables") or {}
         dot = str(cv.get("dot_number") or "").strip()
-        hook = str(cv.get("top_recall_hook") or "").replace("—", "-").replace("â€”", "-").strip()
+        hook = str(cv.get("top_recall_hook") or "").replace("â€”", "-").replace("Ã¢â‚¬â€", "-").strip()
         affected = int(cv.get("affected_vins_count") or 1)
         campaigns = int(cv.get("distinct_recall_campaigns") or 1)
         pu = int(cv.get("power_units") or r.get("fleet_size") or 25)
