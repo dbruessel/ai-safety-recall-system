@@ -1,7 +1,9 @@
 import os
+import sys
 import zipfile
 import requests
 import tempfile
+from pathlib import Path
 import pandas as pd
 from dotenv import load_dotenv
 from supabase import create_client
@@ -9,7 +11,7 @@ from supabase import create_client
 # 1. Load Supabase Environment Variables
 load_dotenv()
 SUPABASE_URL = os.getenv("SUPABASE_URL")
-SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_KEY")
+SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_KEY") or os.getenv("SUPABASE_SERVICE_ROLE_KEY")
 
 if not SUPABASE_URL or not SUPABASE_KEY:
     raise ValueError("Missing SUPABASE_URL or SUPABASE_SERVICE_KEY in environment variables.")
@@ -19,6 +21,7 @@ sb = create_client(SUPABASE_URL, SUPABASE_KEY)
 # Active HTTPS endpoint for post-2010 NHTSA recalls
 NHTSA_FLAT_FILE_URL = "https://static.nhtsa.gov/odi/ffdd/rcl/FLAT_RCL_POST_2010.zip"
 
+
 def calculate_severity(summary_text: str) -> int:
     """Calculates severity score based on key risk terms."""
     summary = str(summary_text).lower()
@@ -27,6 +30,7 @@ def calculate_severity(summary_text: str) -> int:
     elif any(word in summary for word in ["label", "sticker", "lighting"]):
         return 20
     return 40
+
 
 def run_daily_ingestion():
     print("Starting optimized daily recall ingestion...")
@@ -53,15 +57,15 @@ def run_daily_ingestion():
         # 4. Read extracted file in chunks from disk
         print("Processing CSV in chunks...")
         chunks = pd.read_csv(
-            txt_path, 
-            sep='\t', 
-            encoding='latin-1', 
-            header=None, 
+            txt_path,
+            sep="\t",
+            encoding="latin-1",
+            header=None,
             low_memory=False,
-            on_bad_lines='skip',
+            on_bad_lines="skip",
             quoting=3,
             chunksize=1000,
-            usecols=[1, 2, 3, 4, 6, 20]  # Only load columns we need
+            usecols=[1, 2, 3, 4, 6, 20],  # Only load columns we need
         )
 
         total_processed = 0
@@ -85,7 +89,7 @@ def run_daily_ingestion():
                         "year": int(row[4]) if pd.notnull(row[4]) and str(row[4]).isdigit() else 0,
                         "component": str(row[6]) if pd.notnull(row[6]) else "",
                         "summary": summary_text,
-                        "severity_score": calculate_severity(summary_text)
+                        "severity_score": calculate_severity(summary_text),
                     }
                     definitions.append(definition)
                 except Exception:
@@ -98,8 +102,8 @@ def run_daily_ingestion():
 
                 try:
                     sb.table("recall_definitions").upsert(
-                        unique_definitions, 
-                        on_conflict="campaign_number"
+                        unique_definitions,
+                        on_conflict="campaign_number",
                     ).execute()
                     total_processed += len(unique_definitions)
                 except Exception as e:
@@ -109,6 +113,19 @@ def run_daily_ingestion():
                 print(f"Processed chunk {chunk_idx} (~{total_processed} records synced so far)...")
 
     print(f"SUCCESS! Daily ingestion complete. Total records processed: {total_processed}")
+
+    # 5. Run unified 4-campaign outbound sync (Campaigns A, B, C, D) after NHTSA sync completes
+    print("\nStarting 4-campaign daily outbound lead sync...")
+    try:
+        scripts_dir = Path(__file__).resolve().parents[2] / "scripts"
+        if str(scripts_dir) not in sys.path:
+            sys.path.insert(0, str(scripts_dir))
+        from run_all_campaigns_cron import run_all_campaigns
+
+        run_all_campaigns(cap_a=15, cap_b=15, cap_c=15, cap_d=20)
+    except Exception as e:
+        print(f"Warning: Outbound 4-campaign sync encountered an error: {e}")
+
 
 if __name__ == "__main__":
     run_daily_ingestion()
