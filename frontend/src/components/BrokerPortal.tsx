@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { 
   ShieldAlert, 
   Building2, 
@@ -59,6 +59,34 @@ interface BrokerPortalProps {
   onAuditClient?: (clientName: string) => void;
 }
 
+const WORKFLOW_STEPS = [
+  {
+    step: 1,
+    title: "Triage Open Recalls",
+    hint: "Spot high-risk & approaching-renewal accounts first",
+  },
+  {
+    step: 2,
+    title: "Scrub VIN Schedule",
+    hint: "Check pre-bind or renewal VINs for open defects",
+  },
+  {
+    step: 3,
+    title: "Underwriter Packet",
+    hint: "Review loss-control & rate-credit proof",
+  },
+  {
+    step: 4,
+    title: "Client Summary",
+    hint: "Share co-branded risk findings with insureds",
+  },
+  {
+    step: 5,
+    title: "Renewal Follow-Up",
+    hint: "Copy action note & track shop closeout",
+  },
+] as const;
+
 const SAMPLE_ACCOUNT_VINS: Record<
   string,
   Array<{ vin: string; unit: string; status: "OPEN" | "CLEARED"; severity: string; recall: string }>
@@ -95,6 +123,12 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     id: "vanguard-freight",
     name: "Vanguard Freight Lines",
   });
+
+  // Top 5-step workflow bar state
+  const [activeWorkflowStep, setActiveWorkflowStep] = useState<number>(1);
+  const workflowWorkspaceRef = useRef<HTMLDivElement | null>(null);
+  const triageSectionRef = useRef<HTMLDivElement | null>(null);
+  const quickVinInputRef = useRef<HTMLInputElement | null>(null);
 
   // Daily workflow triage & inspector states
   const [actionNeededOnly, setActionNeededOnly] = useState<boolean>(false);
@@ -372,6 +406,44 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     fetchBrokerPortfolio();
   }, []);
 
+  const handleSelectWorkflowStep = (stepNumber: number) => {
+    setActiveWorkflowStep(stepNumber);
+    trackEvent({
+      event: "broker_workflow_step_selected",
+      portal: "broker",
+      metadata: { step: stepNumber },
+    });
+
+    if (stepNumber === 1) {
+      setActionNeededOnly(true);
+      triageSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+
+    if (stepNumber === 2) {
+      workflowWorkspaceRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      setTimeout(() => quickVinInputRef.current?.focus(), 250);
+      return;
+    }
+
+    if (stepNumber === 3) {
+      setDeliverableTab("underwriter");
+      workflowWorkspaceRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+
+    if (stepNumber === 4) {
+      setDeliverableTab("client");
+      workflowWorkspaceRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+
+    if (stepNumber === 5) {
+      setDeliverableTab("followup");
+      workflowWorkspaceRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
+
   const totalManagedVins = clientAccounts.reduce((acc, curr) => acc + curr.totalVins, 0);
   const totalFinancialExposure = clientAccounts.reduce((acc, curr) => acc + (curr.financialExposureUsd || 0), 0);
   const nuclearAlerts = clientAccounts.filter(a => a.hasNuclearRecall);
@@ -613,11 +685,14 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     }
   };
 
+  const currentStepMeta =
+    WORKFLOW_STEPS.find((w) => w.step === activeWorkflowStep) || WORKFLOW_STEPS[0];
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 px-6 py-6 md:px-8 relative">
 
       {/* HEADER COMMAND BAR */}
-      <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 mb-6 border-b border-slate-800 pb-5">
+      <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 mb-5 border-b border-slate-800 pb-5">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
             <Building2 className="w-7 h-7 text-cyan-400 shrink-0" />
@@ -669,7 +744,6 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
             <Search className="w-3.5 h-3.5 text-emerald-400 shrink-0" /> Scrub 25 VINs → PDF
           </button>
           
-          {/* COMBINED ONBOARDING ACTIONS (COPY & MAILTO) */}
           <div className="flex items-center bg-slate-900 border border-slate-700 rounded-lg p-0.5 whitespace-nowrap">
             <button 
               type="button"
@@ -746,41 +820,67 @@ ${displayBrokerageName}`
         </div>
       </div>
 
-      {/* BROKER SANDBOX CONVERSION & PRICING STRIP */}
-      <div className="mb-8 p-3.5 rounded-xl bg-slate-900/90 border border-cyan-500/40 flex flex-col md:flex-row items-start md:items-center justify-between gap-3 shadow-md">
-        <div className="flex items-center gap-2.5 text-xs">
-          <Sparkles className="w-4 h-4 text-cyan-400 shrink-0" />
-          <span className="text-slate-300">
-            <strong className="text-white font-semibold">Broker Daily Workflow Sandbox:</strong> Triage accounts with open recalls, test a VIN scrub, preview underwriter/client deliverables, or unlock{' '}
-            <strong className="text-emerald-400 font-mono">Brokerage Practice ($995/mo — drops to $0/mo at 10 active fleets)</strong>.
+      {/* TOP 5-STEP DAILY WORKFLOW SEQUENCE BAR */}
+      <div className="mb-6 rounded-2xl bg-slate-900/90 border border-cyan-500/40 p-4 shadow-xl space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 font-mono">
+          <div className="flex items-center gap-2 text-xs">
+            <Sparkles className="w-4 h-4 text-cyan-400 shrink-0" />
+            <span className="font-bold text-white uppercase tracking-wider">
+              Daily Broker Workflow Sequence
+            </span>
+            <span className="text-slate-400 hidden md:inline">
+              — Click a step to jump straight to that task
+            </span>
+          </div>
+          <span className="text-[11px] text-cyan-300">
+            Step {currentStepMeta.step}: {currentStepMeta.hint}
           </span>
         </div>
 
-        <div className="flex items-center gap-2.5 self-end md:self-center shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              trackEvent({
-                event: "vin_scrub_modal_opened",
-                portal: "broker",
-                metadata: { source: "sandbox_banner" },
-              });
-              setIsVinScrubModalOpen(true);
-            }}
-            className="px-3.5 py-1.5 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/50 rounded-lg text-xs font-mono font-bold transition cursor-pointer whitespace-nowrap shrink-0"
-          >
-            Run Instant 25-VIN Scrub →
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              trackEvent({ event: "claim_partner_portal_clicked", portal: "broker" });
-              setIsLeadModalOpen(true);
-            }}
-            className="px-3.5 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-lg text-xs font-mono font-bold transition cursor-pointer whitespace-nowrap shrink-0"
-          >
-            Activate Partner Portal →
-          </button>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 font-mono">
+          {WORKFLOW_STEPS.map((item) => {
+            const isActive = activeWorkflowStep === item.step;
+            const isCompleted = activeWorkflowStep > item.step;
+
+            return (
+              <button
+                key={item.step}
+                type="button"
+                onClick={() => handleSelectWorkflowStep(item.step)}
+                className={`text-left p-3 rounded-xl border transition-all cursor-pointer flex flex-col justify-between gap-1 ${
+                  isActive
+                    ? "bg-cyan-950/70 border-cyan-400 shadow-[0_0_16px_rgba(6,182,212,0.2)]"
+                    : isCompleted
+                    ? "bg-slate-950/90 border-emerald-700/60 hover:border-emerald-500/80"
+                    : "bg-slate-950/60 border-slate-800 hover:border-slate-700"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`text-xs font-extrabold ${
+                      isActive
+                        ? "text-cyan-300"
+                        : isCompleted
+                        ? "text-emerald-400"
+                        : "text-slate-200"
+                    }`}
+                  >
+                    {item.step}. {item.title}
+                  </span>
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      isActive
+                        ? "bg-cyan-400"
+                        : isCompleted
+                        ? "bg-emerald-400"
+                        : "bg-slate-700"
+                    }`}
+                  />
+                </div>
+                <p className="text-[11px] text-slate-400 leading-snug">{item.hint}</p>
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -974,9 +1074,12 @@ ${displayBrokerageName}`
         </div>
       </div>
 
-      {/* DAILY BROKER WORKFLOW INSPECTOR (SCRUB + UNDERWRITER/CLIENT PACKET + FOLLOW-UP) */}
+      {/* DAILY BROKER WORKFLOW INSPECTOR (STEPS 2, 3, 4 & 5) */}
       {inspectedAccount && (
-        <div className="mb-8 bg-slate-900/90 border border-cyan-500/40 rounded-xl p-6 space-y-5">
+        <div
+          ref={workflowWorkspaceRef}
+          className="mb-8 bg-slate-900/90 border border-cyan-500/40 rounded-xl p-6 space-y-5 scroll-mt-6"
+        >
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-800 pb-4">
             <div>
               <span className="text-[11px] font-mono text-cyan-400 uppercase tracking-wider">
@@ -1001,12 +1104,12 @@ ${displayBrokerageName}`
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* LEFT: SCHEDULE SCRUB & SAMPLE VIN STATUS (WORKFLOW 1) */}
+            {/* LEFT: SCHEDULE SCRUB & SAMPLE VIN STATUS (STEP 2) */}
             <div className="lg:col-span-7 space-y-3">
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-mono font-bold text-white uppercase flex items-center gap-1.5">
                   <ClipboardList className="w-4 h-4 text-cyan-400" />
-                  1. Pre-Bind &amp; Renewal Schedule Scrub
+                  2. Scrub VIN Schedule
                 </h3>
                 <span className="text-[11px] font-mono text-slate-400">
                   Instant batch check before quoting or binding
@@ -1037,6 +1140,7 @@ ${displayBrokerageName}`
 
               <form onSubmit={handleQuickAccountScrub} className="flex flex-col sm:flex-row gap-2 pt-1">
                 <input
+                  ref={quickVinInputRef}
                   type="text"
                   value={quickVinInput}
                   onChange={(e) => setQuickVinInput(e.target.value.toUpperCase())}
@@ -1055,49 +1159,58 @@ ${displayBrokerageName}`
               )}
             </div>
 
-            {/* RIGHT: UNDERWRITER PACKET, CLIENT SUMMARY & FOLLOW-UP (WORKFLOWS 2, 3 & 5) */}
+            {/* RIGHT: UNDERWRITER PACKET, CLIENT SUMMARY & FOLLOW-UP (STEPS 3, 4 & 5) */}
             <div className="lg:col-span-5 bg-slate-950/80 border border-slate-800 rounded-xl p-4 flex flex-col justify-between space-y-4">
               <div className="space-y-3">
                 <div className="flex gap-1.5 font-mono text-[11px]">
                   <button
                     type="button"
-                    onClick={() => setDeliverableTab("underwriter")}
+                    onClick={() => {
+                      setDeliverableTab("underwriter");
+                      setActiveWorkflowStep(3);
+                    }}
                     className={`px-2.5 py-1.5 rounded font-bold cursor-pointer transition ${
                       deliverableTab === "underwriter"
                         ? "bg-cyan-500 text-slate-950"
                         : "bg-slate-900 text-slate-400 hover:text-white"
                     }`}
                   >
-                    Underwriter Packet
+                    3. Underwriter Packet
                   </button>
                   <button
                     type="button"
-                    onClick={() => setDeliverableTab("client")}
+                    onClick={() => {
+                      setDeliverableTab("client");
+                      setActiveWorkflowStep(4);
+                    }}
                     className={`px-2.5 py-1.5 rounded font-bold cursor-pointer transition ${
                       deliverableTab === "client"
                         ? "bg-cyan-500 text-slate-950"
                         : "bg-slate-900 text-slate-400 hover:text-white"
                     }`}
                   >
-                    Client Summary
+                    4. Client Summary
                   </button>
                   <button
                     type="button"
-                    onClick={() => setDeliverableTab("followup")}
+                    onClick={() => {
+                      setDeliverableTab("followup");
+                      setActiveWorkflowStep(5);
+                    }}
                     className={`px-2.5 py-1.5 rounded font-bold cursor-pointer transition ${
                       deliverableTab === "followup"
                         ? "bg-cyan-500 text-slate-950"
                         : "bg-slate-900 text-slate-400 hover:text-white"
                     }`}
                   >
-                    Follow-Up Note
+                    5. Follow-Up
                   </button>
                 </div>
 
                 {deliverableTab === "underwriter" && (
                   <div className="space-y-2 text-xs font-mono">
                     <p className="text-white font-bold">
-                      2. Carrier Submission &amp; Rate-Credit Proof
+                      Underwriter Submission &amp; Rate-Credit Proof
                     </p>
                     <p className="text-slate-300 text-[11px] leading-relaxed">
                       Shows {inspectedAccount.clearedRecalls} cleared units vs. {inspectedAccount.openRecalls} open recall(s) and documents how closed-loop shop proof unlocks up to a 15% renewal rate credit.
@@ -1111,7 +1224,7 @@ ${displayBrokerageName}`
                 {deliverableTab === "client" && (
                   <div className="space-y-2 text-xs font-mono">
                     <p className="text-white font-bold">
-                      3. Co-Branded Client Risk Summary ({displayBrokerageName})
+                      Co-Branded Client Risk Summary ({displayBrokerageName})
                     </p>
                     <p className="text-slate-300 text-[11px] leading-relaxed">
                       Share a clear, agency-branded snapshot with {inspectedAccount.name} highlighting high-severity recalls and next steps before renewal.
@@ -1125,7 +1238,7 @@ ${displayBrokerageName}`
                 {deliverableTab === "followup" && (
                   <div className="space-y-2 text-xs font-mono">
                     <p className="text-white font-bold">
-                      5. Renewal Closeout &amp; Follow-Up Note
+                      Renewal Closeout &amp; Follow-Up Note
                     </p>
                     <textarea
                       rows={4}
@@ -1172,11 +1285,11 @@ ${displayBrokerageName}`
         </div>
       )}
 
-      {/* CLIENT ACCOUNTS GRID WITH DAILY TRIAGE FILTER */}
-      <div className="mb-4">
+      {/* CLIENT ACCOUNTS GRID WITH DAILY TRIAGE FILTER (STEP 1) */}
+      <div ref={triageSectionRef} className="mb-4 scroll-mt-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
           <h2 className="text-sm font-mono text-slate-400 uppercase tracking-wider">
-            {displayBrokerageName.toUpperCase()} — CLIENT ACCOUNTS &amp; DAILY TRIAGE
+            1. {displayBrokerageName.toUpperCase()} — CLIENT ACCOUNTS &amp; DAILY TRIAGE
           </h2>
           <div className="flex items-center gap-2 font-mono text-xs">
             <button
@@ -1192,7 +1305,10 @@ ${displayBrokerageName}`
             </button>
             <button
               type="button"
-              onClick={() => setActionNeededOnly(true)}
+              onClick={() => {
+                setActionNeededOnly(true);
+                setActiveWorkflowStep(1);
+              }}
               className={`px-3 py-1.5 rounded-lg border cursor-pointer transition ${
                 actionNeededOnly
                   ? "bg-amber-400 text-slate-950 border-amber-300 font-bold"
@@ -1317,7 +1433,11 @@ ${displayBrokerageName}`
                 <div className="flex justify-between items-center mt-4 pt-3 border-t border-slate-800/60 gap-2">
                   <button
                     type="button"
-                    onClick={() => setInspectedClientId(account.id)}
+                    onClick={() => {
+                      setInspectedClientId(account.id);
+                      setActiveWorkflowStep(2);
+                      workflowWorkspaceRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                    }}
                     className="text-xs font-mono font-bold text-slate-300 hover:text-cyan-300 cursor-pointer"
                   >
                     {isInspected ? "• Inspecting Above" : "Inspect VINs & Packet"}
