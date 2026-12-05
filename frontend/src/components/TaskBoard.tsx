@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { supabase } from '../supabaseClient';
-import { Loader2, Download, CreditCard, Search, Sparkles } from 'lucide-react';
+import { Loader2, Download, CreditCard, Sparkles } from 'lucide-react';
 import { trackEvent, captureOutboundLead, getSessionAttribution } from '../utils/telemetry';
 import { PricingUpgradeModal } from './PricingUpgradeModal';
 
@@ -420,6 +420,8 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   const [riskOfficerEmail, setRiskOfficerEmail] = useState<string>('safety@vanguardfreight.com');
   const [riskOfficerPhone, setRiskOfficerPhone] = useState<string>('(214) 555-0144');
 
+  const activePersona = resolvedFleetInfo.showBrokerBackLink ? 'broker_to_fleet' : 'fleet';
+
   useEffect(() => {
     captureOutboundLead('fleet', 'Fleet Workspace Click').then(({ email }) => {
       if (email) {
@@ -431,11 +433,12 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       event: 'sandbox_opened',
       portal: 'fleet',
       metadata: {
+        persona: activePersona,
         fleet_name: resolvedFleetInfo.companyName,
         from_broker: resolvedFleetInfo.showBrokerBackLink,
       },
     });
-  }, [resolvedFleetInfo.companyName, resolvedFleetInfo.showBrokerBackLink]);
+  }, [activePersona, resolvedFleetInfo.companyName, resolvedFleetInfo.showBrokerBackLink]);
 
   useEffect(() => {
     setVehicles(resolvedFleetInfo.initialVehicles);
@@ -565,11 +568,14 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
   const handleRemediateInFleetio = () => {
     setStatusFilter('OPEN');
+    setActiveWorkflowStep(3);
     const openDefectVehicle = vehicles.find((v) => v.compliance_status === 'OPEN');
     trackEvent({
       event: 'fleetio_wo_clicked',
       portal: 'fleet',
       metadata: {
+        persona: activePersona,
+        workflow_step: 3,
         source: 'banner_cta',
         unit_number: openDefectVehicle?.unit_number || 'UNIT-101',
         work_order_id: openDefectVehicle?.work_order_id || 'WO #22',
@@ -586,7 +592,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     trackEvent({
       event: 'back_to_broker_portfolio_clicked',
       portal: 'fleet',
-      metadata: { from_fleet: resolvedFleetInfo.companyName },
+      metadata: { persona: activePersona, from_fleet: resolvedFleetInfo.companyName },
     });
     if (onNavigatePortfolio) {
       onNavigatePortfolio();
@@ -602,10 +608,13 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
   const handleSyncStatus = (vin: string) => {
     const targetVeh = vehicles.find((v) => v.vin === vin);
+    setActiveWorkflowStep(4);
     trackEvent({
       event: 'sync_status_clicked',
       portal: 'fleet',
       metadata: {
+        persona: activePersona,
+        workflow_step: 4,
         vin,
         unit_number: targetVeh?.unit_number,
         previous_status: targetVeh?.compliance_status,
@@ -646,6 +655,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     if (!cleanVin) return;
 
     setIsScanningNhtsa(true);
+    setActiveWorkflowStep(1);
     const slug = getActiveFleetioSlug();
 
     let decodedMake = 'COMMERCIAL';
@@ -746,6 +756,8 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       event: 'live_vin_scanned',
       portal: 'fleet',
       metadata: {
+        persona: activePersona,
+        workflow_step: 1,
         vin: cleanVin,
         decoded_make: decodedMake,
         decoded_model: decodedModel,
@@ -769,6 +781,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
   const handleCsvImport = () => {
     if (!csvRawText.trim()) return;
+    setActiveWorkflowStep(1);
     const slug = getActiveFleetioSlug();
     const lines = csvRawText.trim().split('\n');
     const imported: MonitoredVehicle[] = [];
@@ -808,7 +821,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       trackEvent({
         event: 'bulk_csv_imported',
         portal: 'fleet',
-        metadata: { count: imported.length },
+        metadata: { persona: activePersona, workflow_step: 1, count: imported.length },
       });
     }
     setCsvRawText('');
@@ -824,16 +837,17 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     trackEvent({
       event: 'underwriter_link_copied',
       portal: 'fleet',
-      metadata: { fleet_name: resolvedFleetInfo.companyName },
+      metadata: { persona: activePersona, workflow_step: 5, fleet_name: resolvedFleetInfo.companyName },
     });
     setTimeout(() => setCopiedLink(false), 2500);
   };
 
   const handleShareClick = () => {
+    setActiveWorkflowStep(5);
     trackEvent({
       event: 'share_underwriter_modal_opened',
       portal: 'fleet',
-      metadata: { fleet_name: resolvedFleetInfo.companyName },
+      metadata: { persona: activePersona, workflow_step: 5, fleet_name: resolvedFleetInfo.companyName },
     });
     if (onOpenShareModal) {
       onOpenShareModal();
@@ -846,13 +860,14 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     trackEvent({
       event: 'pricing_modal_opened',
       portal: 'fleet',
-      metadata: { source, fleet_name: resolvedFleetInfo.companyName },
+      metadata: { persona: activePersona, source, fleet_name: resolvedFleetInfo.companyName },
     });
     setIsPricingOpen(true);
   };
 
   const handleExportLossControlPDF = async () => {
     setIsExportingPDF(true);
+    setActiveWorkflowStep(5);
     const attr = getSessionAttribution();
     const targetFleet = resolvedFleetInfo.companyName || 'Vanguard Freight Lines';
     const broker = attr.prospect_company || sessionStorage.getItem('broker_name') || 'Apex Risk Brokers';
@@ -862,7 +877,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     trackEvent({
       event: 'pdf_exported',
       portal: 'fleet',
-      metadata: { fleet_name: targetFleet, broker_name: broker },
+      metadata: { persona: activePersona, workflow_step: 5, fleet_name: targetFleet, broker_name: broker },
     });
 
     try {
@@ -905,7 +920,11 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     trackEvent({
       event: 'fleet_workflow_step_selected',
       portal: 'fleet',
-      metadata: { step: stepNumber, fleet_name: resolvedFleetInfo.companyName },
+      metadata: {
+        persona: activePersona,
+        workflow_step: stepNumber,
+        fleet_name: resolvedFleetInfo.companyName,
+      },
     });
 
     if (stepNumber === 1) {
@@ -1077,42 +1096,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         </div>
       </div>
 
-      {/* Interactive Sandbox Action & Pricing Bar */}
-      <div className="p-3.5 rounded-xl bg-slate-900/90 border border-cyan-500/40 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-md">
-        <div className="flex items-center gap-2.5 text-xs">
-          <Sparkles className="w-4 h-4 text-cyan-400 shrink-0" />
-          <span className="text-slate-300">
-            <strong className="text-white font-semibold">Interactive Sandbox:</strong> Run a live NHTSA defect scan on your own VIN or deploy continuous{' '}
-            <strong className="text-emerald-400 font-mono">API, webhook &amp; CSV</strong> fleet monitoring.
-          </span>
-        </div>
-
-        <div className="flex items-center gap-2 self-end sm:self-center">
-          <button
-            type="button"
-            onClick={() => {
-              trackEvent({
-                event: 'scan_vin_modal_opened',
-                portal: 'fleet',
-                metadata: { source: 'sandbox_banner' },
-              });
-              setIsScanOpen(true);
-            }}
-            className="px-3 py-1.5 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/50 rounded-lg text-xs font-mono font-bold transition cursor-pointer flex items-center gap-1.5"
-          >
-            <Search className="w-3.5 h-3.5" />
-            <span>Test Your Own VIN</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => handleOpenPricing('sandbox_banner')}
-            className="px-3 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-lg text-xs font-mono font-bold transition cursor-pointer"
-          >
-            See Pricing →
-          </button>
-        </div>
-      </div>
-
       {/* Live VIN Scan Result Feedback Banner */}
       {scanFeedbackBanner && (
         <div className="p-3.5 rounded-xl bg-cyan-950/60 border border-cyan-500/60 flex items-center justify-between gap-4 text-xs font-mono text-cyan-200">
@@ -1230,7 +1213,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                     trackEvent({
                       event: 'scan_vin_modal_opened',
                       portal: 'fleet',
-                      metadata: { source: 'capacity_card' },
+                      metadata: { persona: activePersona, source: 'capacity_card' },
                     });
                     setIsScanOpen(true);
                   }}
@@ -1244,6 +1227,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                     trackEvent({
                       event: 'csv_import_modal_opened',
                       portal: 'fleet',
+                      metadata: { persona: activePersona },
                     });
                     setIsImportOpen(true);
                   }}
@@ -1311,7 +1295,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                 trackEvent({
                   event: 'terminal_filter_changed',
                   portal: 'fleet',
-                  metadata: { terminal: e.target.value },
+                  metadata: { persona: activePersona, terminal: e.target.value },
                 });
               }}
               className="bg-transparent text-xs text-cyan-400 font-bold focus:outline-none cursor-pointer pr-2"
@@ -1338,7 +1322,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                     trackEvent({
                       event: 'status_tab_clicked',
                       portal: 'fleet',
-                      metadata: { status_tab: tab },
+                      metadata: { persona: activePersona, status_tab: tab },
                     });
                   }}
                   className={`px-3 py-1.5 rounded-md transition cursor-pointer flex items-center gap-1.5 ${
@@ -1509,6 +1493,8 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                                   event: 'fleetio_wo_clicked',
                                   portal: 'fleet',
                                   metadata: {
+                                    persona: activePersona,
+                                    workflow_step: 3,
                                     source: 'table_row',
                                     unit_number: vehicle.unit_number,
                                     vin: vehicle.vin,
@@ -1759,7 +1745,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                     trackEvent({
                       event: 'live_evidence_portal_opened',
                       portal: 'fleet',
-                      metadata: { fleet_name: resolvedFleetInfo.companyName },
+                      metadata: { persona: activePersona, workflow_step: 5, fleet_name: resolvedFleetInfo.companyName },
                     });
                     window.open(
                       `https://recalllogic.ai/audit/evidence-locker?token=rl_live_${btoa(
