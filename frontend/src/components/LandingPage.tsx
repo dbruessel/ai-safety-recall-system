@@ -187,7 +187,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
   const estimatedMacroExposureUsd = Math.round(realRecallCount * 0.18 * 250000);
 
-  // Compute live summary metrics from the latest audited batch
   const auditSummary = React.useMemo(() => {
     if (!auditedTasks || auditedTasks.length === 0) return null;
     const exposureByVin = new Map<string, number>();
@@ -214,6 +213,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       totalExposure,
     };
   }, [auditedTasks]);
+
+  const jumpToPersonaAndAudit = (persona: 'broker' | 'fleet') => {
+    setActivePersona(persona);
+    document.getElementById('live-vin-audit')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   const handleBrokerLeadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -298,7 +302,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           },
         });
 
-        // Immediately export their PDF certificate if they ran an audit
         await exportLossControlPdf(
           auditAccountName.trim() || finalCompanyName,
           auditedTasks || undefined,
@@ -735,23 +738,52 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
       </nav>
 
-      {/* HERO SECTION: VALUE, DOLLAR STAKES & LIVE 25-VIN PDF ENGINE */}
+      {/* HERO SECTION: OUTCOME-FIRST VALUE, TWO-PATH CUE & LIVE 25-VIN PDF ENGINE */}
       <section className="relative pt-8 pb-10 px-4 max-w-6xl mx-auto space-y-8">
         <div className="text-center space-y-4 max-w-4xl mx-auto">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-950/80 border border-cyan-800/80 text-xs font-mono text-cyan-300 font-bold">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-950/80 border border-cyan-800/80 text-xs font-mono text-cyan-300 font-bold uppercase tracking-wider">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-            LIVE FEDERAL NHTSA vPIC &amp; ODI RECALL ENGINE
+            CONTINUOUS RISK DEFENSE PLATFORM
           </div>
 
           <h1 className="text-3xl sm:text-5xl font-extrabold text-white font-mono tracking-tight leading-tight">
-            Eliminate <span className="text-red-400">$250,000+</span> in Uninsurable Recall Liability. Unlock a{' '}
-            <span className="text-emerald-400">15%</span> Renewal Credit.
+            Reduce Mechanical Liability. Strengthen Underwriting Defense. Keep Fleets Safe.
           </h1>
 
           <p className="text-sm sm:text-base text-slate-300 max-w-3xl mx-auto leading-relaxed">
-            Operating commercial trucks with open Class-1 brake, steering, or fuel recalls voids punitive liability protection in highway litigation. RecallLogic scrubs your VIN schedule against live federal NHTSA feeds and generates a{' '}
-            <strong className="text-white">2-Page Co-Branded Underwriter Defect Defense Certificate</strong> in 15 seconds.
+            RecallLogic continuously monitors commercial vehicle VINs for open safety recalls, routes closed-loop repairs across your fleet and telematics tools, and produces audit-ready compliance proof for renewals.
           </p>
+
+          {/* TWO-PATH CUE: BROKERS/UNDERWRITERS VS. COMMERCIAL FLEET OPERATORS */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-left font-mono pt-1">
+            <button
+              type="button"
+              onClick={() => jumpToPersonaAndAudit('broker')}
+              className="p-3.5 rounded-xl bg-slate-900/70 hover:bg-slate-900 border border-slate-800 hover:border-cyan-500/60 transition text-left cursor-pointer space-y-1"
+            >
+              <div className="flex items-center justify-between text-[11px] font-bold text-cyan-400 uppercase">
+                <span>Commercial Auto Brokers &amp; Underwriters</span>
+                <span>Scrub VINs →</span>
+              </div>
+              <p className="text-xs text-slate-300 leading-snug">
+                Scrub pre-bind and renewal VIN schedules, monitor active books mid-term, and share remediation proof for underwriting and renewal rate credits.
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => jumpToPersonaAndAudit('fleet')}
+              className="p-3.5 rounded-xl bg-slate-900/70 hover:bg-slate-900 border border-slate-800 hover:border-cyan-500/60 transition text-left cursor-pointer space-y-1"
+            >
+              <div className="flex items-center justify-between text-[11px] font-bold text-emerald-400 uppercase">
+                <span>Commercial Fleet Operators</span>
+                <span>Sync &amp; Audit →</span>
+              </div>
+              <p className="text-xs text-slate-300 leading-snug">
+                Sync power-unit VINs from Samsara, Fleetio, CSVs, or APIs, triage high-severity recalls, track shop closeouts, and build audit-ready closeout records.
+              </p>
+            </button>
+          </div>
 
           {/* DIRECT SANDBOX & PARTNER ENTRY CTAS */}
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2 font-mono text-xs">
@@ -782,7 +814,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
 
         {/* LIVE 25-VIN SCRUB & 2-PAGE PDF GENERATOR CARD */}
-        <div className="rounded-2xl bg-[#0B101D] border border-cyan-500/40 p-6 shadow-2xl space-y-4 text-left backdrop-blur-xl">
+        <div
+          id="live-vin-audit"
+          className="rounded-2xl bg-[#0B101D] border border-cyan-500/40 p-6 shadow-2xl space-y-4 text-left backdrop-blur-xl scroll-mt-20"
+        >
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-3">
             <div className="flex items-center gap-2">
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
