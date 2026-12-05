@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { supabase } from '../supabaseClient';
 import { Loader2, Download, CreditCard, Search, Sparkles } from 'lucide-react';
 import { trackEvent, captureOutboundLead, getSessionAttribution } from '../utils/telemetry';
@@ -37,6 +37,34 @@ interface TaskBoardProps {
   onNavigatePortfolio?: () => void;
   onOpenShareModal?: () => void;
 }
+
+const FLEET_WORKFLOW_STEPS = [
+  {
+    step: 1,
+    title: 'Sync Fleet & VINs',
+    hint: 'Scan a live VIN or import roster',
+  },
+  {
+    step: 2,
+    title: 'Triage Critical Recalls',
+    hint: 'Isolate open & high-exposure units',
+  },
+  {
+    step: 3,
+    title: 'Route Shop Work Orders',
+    hint: 'Dispatch recalls to shop & Fleetio',
+  },
+  {
+    step: 4,
+    title: 'Verify & Sync Status',
+    hint: 'Advance scheduled & cleared closeouts',
+  },
+  {
+    step: 5,
+    title: 'Export Audit Proof',
+    hint: 'Share underwriter link or PDF cert',
+  },
+] as const;
 
 const FLEETIO_ACCOUNT_SLUG =
   import.meta.env.VITE_FLEETIO_ACCOUNT_TOKEN || '0827581100';
@@ -347,7 +375,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   onNavigatePortfolio,
   onOpenShareModal,
 }) => {
-  // Resolve requested fleet from URL (?fleet=...) or prop
   const resolvedFleetInfo = useMemo(() => {
     const params = new URLSearchParams(window.location.search);
     const urlFleet = params.get('fleet') || params.get('org');
@@ -371,6 +398,11 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   const [selectedTerminal, setSelectedTerminal] = useState<string>('ALL');
   const [syncingVin, setSyncingVin] = useState<string | null>(null);
 
+  // Top 5-step workflow bar state & anchor refs
+  const [activeWorkflowStep, setActiveWorkflowStep] = useState<number>(1);
+  const capacitySectionRef = useRef<HTMLDivElement | null>(null);
+  const rosterTableRef = useRef<HTMLDivElement | null>(null);
+
   // Modals state
   const [isScanOpen, setIsScanOpen] = useState(false);
   const [isScanningNhtsa, setIsScanningNhtsa] = useState(false);
@@ -382,7 +414,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   const [scanVinInput, setScanVinInput] = useState('');
   const [scanTerminalInput, setScanTerminalInput] = useState('');
   const [csvRawText, setCsvRawText] = useState('');
-  
+
   // PDF Export Loading State
   const [isExportingPDF, setIsExportingPDF] = useState(false);
 
@@ -392,7 +424,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   const [riskOfficerEmail, setRiskOfficerEmail] = useState<string>('safety@vanguardfreight.com');
   const [riskOfficerPhone, setRiskOfficerPhone] = useState<string>('(214) 555-0144');
 
-  // Track sandbox page open & auto-capture any direct fleet-campaign URL parameters
   useEffect(() => {
     captureOutboundLead('fleet', 'Fleet Workspace Click').then(({ email }) => {
       if (email) {
@@ -410,14 +441,12 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     });
   }, [resolvedFleetInfo.companyName, resolvedFleetInfo.showBrokerBackLink]);
 
-  // Sync vehicles when target fleet changes
   useEffect(() => {
     setVehicles(resolvedFleetInfo.initialVehicles);
     setSelectedTerminal('ALL');
     setStatusFilter('ALL');
   }, [resolvedFleetInfo]);
 
-  // Helper to resolve the active Fleetio account token (localStorage override -> env -> 0827581100)
   const getActiveFleetioSlug = () => {
     return (
       localStorage.getItem('fleetio_account_token') ||
@@ -426,7 +455,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     );
   };
 
-  // Fetch live fleet data from Supabase if connected (skipped in demo mode)
   useEffect(() => {
     const fetchMonitoredVehicles = async () => {
       try {
@@ -482,7 +510,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     fetchMonitoredVehicles();
   }, []);
 
-  // Compute available unique terminals dynamically
   const availableTerminals = useMemo(() => {
     const rawTerminals = vehicles
       .map((v) => v.terminal)
@@ -490,7 +517,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     return ['ALL', ...Array.from(new Set(rawTerminals))];
   }, [vehicles]);
 
-  // Reactive filtered vehicle list
   const filteredVehicles = useMemo(() => {
     return vehicles.filter((v) => {
       const q = searchQuery.toLowerCase().trim();
@@ -513,7 +539,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     });
   }, [vehicles, searchQuery, statusFilter, selectedTerminal]);
 
-  // Dynamic calculations scoped to current terminal & search filters
   const filteredCriticalCount = useMemo(() => {
     return filteredVehicles.filter((v) => v.compliance_status === 'OPEN').length;
   }, [filteredVehicles]);
@@ -524,7 +549,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       .reduce((sum, v) => sum + (v.punitive_exposure || 0), 0);
   }, [filteredVehicles]);
 
-  // Capacity metadata
   const normalizedTier = resolvedFleetInfo.tierName.toLowerCase();
   const vehicleLimit =
     normalizedTier === 'enterprise'
@@ -535,7 +559,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   const availableSlots = Math.max(0, vehicleLimit - vehicles.length);
   const capacityPercent = Math.min(100, Math.round((vehicles.length / vehicleLimit) * 100));
 
-  // Build dynamic Fleetio Work Order URL for any vehicle
   const getFleetioWorkOrderUrl = (vehicle?: MonitoredVehicle) => {
     const slug = getActiveFleetioSlug();
     if (vehicle?.fleetio_wo_url) {
@@ -544,7 +567,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     return `https://secure.fleetio.com/${slug}/work_orders`;
   };
 
-  // Dynamic deep-link navigation into Fleetio Work Orders
   const handleRemediateInFleetio = () => {
     setStatusFilter('OPEN');
     const openDefectVehicle = vehicles.find((v) => v.compliance_status === 'OPEN');
@@ -582,7 +604,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     }
   };
 
-  // 2-Way Fleetio sync status transition loop
   const handleSyncStatus = (vin: string) => {
     const targetVeh = vehicles.find((v) => v.vin === vin);
     trackEvent({
@@ -624,7 +645,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     }, 900);
   };
 
-  // Live NHTSA VIN Decoder & Recall Check
   const handleAddVin = async () => {
     const cleanVin = scanVinInput.trim().toUpperCase();
     if (!cleanVin) return;
@@ -641,7 +661,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     let isCriticalOpen = false;
 
     try {
-      // 1. Decode VIN via official NHTSA vPIC API
       const vpicRes = await fetch(
         `https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/${encodeURIComponent(
           cleanVin
@@ -659,7 +678,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         }
       }
 
-      // 2. Query published NHTSA safety recalls for decoded Make/Model/Year
       if (decodedMake !== 'COMMERCIAL' && decodedModel !== 'POWER UNIT' && decodedYear) {
         const recallsRes = await fetch(
           `https://api.nhtsa.gov/recalls/recallsByVehicle?make=${encodeURIComponent(
@@ -753,7 +771,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     setIsScanOpen(false);
   };
 
-  // Bulk CSV import parser
   const handleCsvImport = () => {
     if (!csvRawText.trim()) return;
     const slug = getActiveFleetioSlug();
@@ -838,7 +855,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     setIsPricingOpen(true);
   };
 
-  // Server-generated PDF export handler
   const handleExportLossControlPDF = async () => {
     setIsExportingPDF(true);
     const attr = getSessionAttribution();
@@ -887,6 +903,46 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       setIsExportingPDF(false);
     }
   };
+
+  const handleSelectWorkflowStep = (stepNumber: number) => {
+    setActiveWorkflowStep(stepNumber);
+    trackEvent({
+      event: 'fleet_workflow_step_selected',
+      portal: 'fleet',
+      metadata: { step: stepNumber, fleet_name: resolvedFleetInfo.companyName },
+    });
+
+    if (stepNumber === 1) {
+      capacitySectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      setIsScanOpen(true);
+      return;
+    }
+
+    if (stepNumber === 2) {
+      setStatusFilter('OPEN');
+      rosterTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+
+    if (stepNumber === 3) {
+      setStatusFilter('OPEN');
+      rosterTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+
+    if (stepNumber === 4) {
+      setStatusFilter('SCHEDULED');
+      rosterTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+
+    if (stepNumber === 5) {
+      handleShareClick();
+    }
+  };
+
+  const currentStepMeta =
+    FLEET_WORKFLOW_STEPS.find((w) => w.step === activeWorkflowStep) || FLEET_WORKFLOW_STEPS[0];
 
   return (
     <div className="w-full text-slate-100 font-sans space-y-6">
@@ -958,6 +1014,70 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               </>
             )}
           </button>
+        </div>
+      </div>
+
+      {/* TOP 5-STEP DAILY FLEET WORKFLOW SEQUENCE BAR */}
+      <div className="rounded-2xl bg-slate-900/90 border border-cyan-500/40 p-4 shadow-xl space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 font-mono">
+          <div className="flex items-center gap-2 text-xs">
+            <Sparkles className="w-4 h-4 text-cyan-400 shrink-0" />
+            <span className="font-bold text-white uppercase tracking-wider">
+              Daily Fleet Operator Workflow Sequence
+            </span>
+            <span className="text-slate-400 hidden md:inline">
+              — Click a step to jump straight to that task
+            </span>
+          </div>
+          <span className="text-[11px] text-cyan-300">
+            Step {currentStepMeta.step}: {currentStepMeta.hint}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 font-mono">
+          {FLEET_WORKFLOW_STEPS.map((item) => {
+            const isActive = activeWorkflowStep === item.step;
+            const isCompleted = activeWorkflowStep > item.step;
+
+            return (
+              <button
+                key={item.step}
+                type="button"
+                onClick={() => handleSelectWorkflowStep(item.step)}
+                className={`text-left p-3 rounded-xl border transition-all cursor-pointer flex flex-col justify-between gap-1 ${
+                  isActive
+                    ? 'bg-cyan-950/70 border-cyan-400 shadow-[0_0_16px_rgba(6,182,212,0.2)]'
+                    : isCompleted
+                    ? 'bg-slate-950/90 border-emerald-700/60 hover:border-emerald-500/80'
+                    : 'bg-slate-950/60 border-slate-800 hover:border-slate-700'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`text-xs font-extrabold ${
+                      isActive
+                        ? 'text-cyan-300'
+                        : isCompleted
+                        ? 'text-emerald-400'
+                        : 'text-slate-200'
+                    }`}
+                  >
+                    {item.step}. {item.title}
+                  </span>
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      isActive
+                        ? 'bg-cyan-400'
+                        : isCompleted
+                        ? 'bg-emerald-400'
+                        : 'bg-slate-700'
+                    }`}
+                  />
+                </div>
+                <p className="text-[11px] text-slate-400 leading-snug">{item.hint}</p>
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -1047,7 +1167,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       )}
 
       {/* Top Metric Cards */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div ref={capacitySectionRef} className="grid grid-cols-1 lg:grid-cols-2 gap-6 scroll-mt-6">
         {/* Card 1: Loss Control Shield */}
         <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 shadow-lg relative overflow-hidden flex flex-col justify-between">
           <div>
@@ -1149,7 +1269,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               </span>
             </div>
 
-            {/* Capacity Progress Bar */}
             <div className="w-full bg-slate-800 rounded-full h-2 mt-3 overflow-hidden">
               <div
                 className="bg-cyan-500 h-2 rounded-full transition-all duration-500"
@@ -1173,7 +1292,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
       {/* Control Bar: Search + Terminal Selector + Status Tabs */}
       <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4">
-        {/* Search Input */}
         <div className="relative flex-1">
           <span className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500 text-xs">
             🔍
@@ -1188,7 +1306,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          {/* Terminal / Division Filter Dropdown */}
           <div className="flex items-center gap-2 bg-slate-900 border border-slate-800 rounded-lg px-3 py-1.5 shadow-sm">
             <span className="text-[11px] text-slate-500 uppercase font-mono tracking-wider font-bold">
               Terminal:
@@ -1213,7 +1330,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             </select>
           </div>
 
-          {/* Status Tabs */}
           <div className="flex bg-slate-900 border border-slate-800 rounded-lg p-1 text-xs font-mono">
             {(['ALL', 'OPEN', 'SCHEDULED', 'CLEARED'] as const).map((tab) => {
               const count = vehicles.filter((v) =>
@@ -1247,7 +1363,10 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       </div>
 
       {/* Roster Evidence Locker Table */}
-      <div className="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden shadow-2xl">
+      <div
+        ref={rosterTableRef}
+        className="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden shadow-2xl scroll-mt-6"
+      >
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
             <thead>
@@ -1277,7 +1396,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                       key={vehicle.id}
                       className="hover:bg-slate-800/40 transition duration-150"
                     >
-                      {/* Vehicle / VIN & Terminal Tag */}
                       <td className="py-4 px-4 whitespace-nowrap">
                         <div className="font-bold text-white font-mono text-xs">
                           {vehicle.unit_number || 'UNIT-UNASSIGNED'}
@@ -1299,7 +1417,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                         )}
                       </td>
 
-                      {/* Make & Model */}
                       <td className="py-4 px-4 whitespace-nowrap">
                         <div className="font-bold text-slate-200 uppercase text-xs">
                           {vehicle.make}
@@ -1309,7 +1426,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                         </div>
                       </td>
 
-                      {/* Recall Details */}
                       <td className="py-4 px-4 max-w-xs">
                         <div
                           className={`font-bold font-mono text-xs ${
@@ -1331,7 +1447,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                         </div>
                       </td>
 
-                      {/* Ecosystem Feeds */}
                       <td className="py-4 px-4 whitespace-nowrap">
                         <div className="flex flex-wrap gap-1">
                           {(vehicle.ecosystem_feeds || ['FLEETIO']).map((feed) => (
@@ -1351,12 +1466,10 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                         </div>
                       </td>
 
-                      {/* Remedy Logistics */}
                       <td className="py-4 px-4 whitespace-nowrap text-xs text-slate-300">
                         {vehicle.remedy_logistics}
                       </td>
 
-                      {/* Compliance Status Pill */}
                       <td className="py-4 px-4 whitespace-nowrap">
                         {vehicle.compliance_status === 'OPEN' && (
                           <div>
@@ -1390,7 +1503,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                         )}
                       </td>
 
-                      {/* Action */}
                       <td className="py-4 px-4 whitespace-nowrap text-right">
                         <div className="flex items-center justify-end gap-2">
                           {vehicle.work_order_id && (
@@ -1566,7 +1678,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               </button>
             </div>
 
-            {/* Carrier Preset Selector */}
             <div>
               <label className="block text-xs font-mono text-slate-400 mb-1.5 uppercase font-bold">
                 Commercial Underwriting Carrier Co-Branding
@@ -1592,7 +1703,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               </div>
             </div>
 
-            {/* Risk Officer Contact Card Inputs */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs font-mono">
               <div>
                 <label className="block text-slate-400 mb-1">Designated Risk Officer</label>
@@ -1625,7 +1735,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               </div>
             </div>
 
-            {/* Bearer Token URL Box */}
             <div>
               <label className="block text-xs font-mono text-slate-400 mb-1 uppercase font-bold">
                 Immutable Read-Only Underwriter Token Link
@@ -1637,7 +1746,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               </div>
             </div>
 
-            {/* Modal Actions */}
             <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
               <span className="text-emerald-400 text-xs font-mono">
                 ✓ Co-branding &amp; 15% rate credit active
