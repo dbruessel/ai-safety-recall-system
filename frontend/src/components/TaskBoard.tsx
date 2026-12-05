@@ -398,12 +398,10 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   const [selectedTerminal, setSelectedTerminal] = useState<string>('ALL');
   const [syncingVin, setSyncingVin] = useState<string | null>(null);
 
-  // Top 5-step workflow bar state & anchor refs
   const [activeWorkflowStep, setActiveWorkflowStep] = useState<number>(1);
   const capacitySectionRef = useRef<HTMLDivElement | null>(null);
   const rosterTableRef = useRef<HTMLDivElement | null>(null);
 
-  // Modals state
   const [isScanOpen, setIsScanOpen] = useState(false);
   const [isScanningNhtsa, setIsScanningNhtsa] = useState(false);
   const [scanFeedbackBanner, setScanFeedbackBanner] = useState<string | null>(null);
@@ -415,10 +413,8 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   const [scanTerminalInput, setScanTerminalInput] = useState('');
   const [csvRawText, setCsvRawText] = useState('');
 
-  // PDF Export Loading State
   const [isExportingPDF, setIsExportingPDF] = useState(false);
 
-  // White-label configuration state
   const [selectedCarrier, setSelectedCarrier] = useState<string>(CARRIER_PRESETS[0].name);
   const [riskOfficerName, setRiskOfficerName] = useState<string>('Dennis Vance, VP Safety & Risk');
   const [riskOfficerEmail, setRiskOfficerEmail] = useState<string>('safety@vanguardfreight.com');
@@ -974,7 +970,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             </span>
           </div>
           <h1 className="text-2xl md:text-3xl font-extrabold text-white tracking-tight">
-            Underwriter Audit &amp; Remediation Workspace
+            Fleet Owner Workspace
           </h1>
         </div>
 
@@ -1168,7 +1164,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
       {/* Top Metric Cards */}
       <div ref={capacitySectionRef} className="grid grid-cols-1 lg:grid-cols-2 gap-6 scroll-mt-6">
-        {/* Card 1: Loss Control Shield */}
         <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 shadow-lg relative overflow-hidden flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-3">
@@ -1222,7 +1217,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
           </div>
         </div>
 
-        {/* Card 2: Monitored Fleet Capacity */}
         <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 shadow-lg relative overflow-hidden flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-3">
