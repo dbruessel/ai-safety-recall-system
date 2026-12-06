@@ -776,13 +776,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             )}
           </div>
 
-          <div className="shrink-0 flex items-center gap-3">
-            <a
-              href="/broker?demo=true"
-              className="hidden lg:inline-flex items-center gap-1.5 text-xs font-mono font-bold text-cyan-400 hover:text-cyan-300 transition-colors"
-            >
-              Broker Sandbox &rarr;
-            </a>
+          <div className="shrink-0 flex items-center">
             <button
               type="button"
               onClick={() => {
@@ -845,7 +839,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </button>
           </div>
 
-          {/* DIRECT PAGE & SANDBOX ENTRY CTAS */}
+          {/* DIRECT PAGE ENTRY CTAS */}
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2 font-mono text-xs">
             <a
               href="/fleet"
@@ -858,12 +852,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               className="px-5 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold transition shadow-lg shadow-cyan-950"
             >
               Explore /broker Custody →
-            </a>
-            <a
-              href="/taskboard/demo?role=fleet"
-              className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-cyan-500/40 font-bold transition"
-            >
-              Open Live Sandbox →
             </a>
           </div>
         </div>
@@ -1183,7 +1171,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
-                🛡️ /broker — Brokers &amp; Underwriters
+                /broker — Brokers &amp; Underwriters
               </button>
               <button
                 type="button"
@@ -1194,7 +1182,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
-                🚛 /fleet — Fleet &amp; Safety Operations
+                /fleet — Fleet &amp; Safety Operations
               </button>
             </div>
           </div>
