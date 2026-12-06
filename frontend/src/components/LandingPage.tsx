@@ -669,7 +669,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       {/* GLOBAL NAV BAR */}
       <nav className="border-b border-slate-800/80 bg-[#0B0F17]/90 backdrop-blur-md sticky top-0 z-40 px-4 sm:px-8 py-2.5">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
-          <div className="flex items-center gap-4 shrink-0">
+          <div className="flex items-center gap-3 shrink-0">
             <a href="/home" className="flex items-center gap-3 hover:opacity-95 transition">
               <img
                 src="/recall-logo.png"
@@ -688,27 +688,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </span>
               </div>
             </a>
-
-            <div className="hidden md:flex items-center gap-4 pl-3 border-l border-slate-800 text-xs font-mono">
-              <a
-                href="/fleet"
-                className="text-slate-300 hover:text-emerald-400 font-semibold transition-colors"
-              >
-                /fleet
-              </a>
-              <a
-                href="/broker"
-                className="text-slate-300 hover:text-cyan-400 font-semibold transition-colors"
-              >
-                /broker
-              </a>
-              <a
-                href="#pricing"
-                className="text-slate-300 hover:text-white font-semibold transition-colors"
-              >
-                Pricing
-              </a>
-            </div>
           </div>
 
           {/* DYNAMIC FINANCIAL LIABILITY TICKER */}
