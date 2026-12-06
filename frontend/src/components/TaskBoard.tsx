@@ -17,6 +17,8 @@ export interface MonitoredVehicle {
   campaign_id?: string;
   compliance_status: 'OPEN' | 'SCHEDULED' | 'CLEARED';
   punitive_exposure: number;
+  miles_since_detection?: number;
+  days_open?: number;
   work_order_id?: string;
   fleetio_wo_url?: string;
   ecosystem_feeds?: string[];
@@ -83,6 +85,8 @@ const DEFAULT_VEHICLES: MonitoredVehicle[] = [
     safety_recall_details: '23V-891 — STEERING AXLE DRAG LINK',
     compliance_status: 'OPEN',
     punitive_exposure: 250000,
+    miles_since_detection: 4820,
+    days_open: 19,
     ecosystem_feeds: ['FLEETIO', 'SAMSARA'],
     remedy_logistics: 'Exposed • Fleetio Work Order Issued',
     work_order_id: 'WO #22',
@@ -101,6 +105,8 @@ const DEFAULT_VEHICLES: MonitoredVehicle[] = [
     safety_recall_details: '24V-012 — REAR DRIVESHAFT FLEX COUPLING',
     compliance_status: 'SCHEDULED',
     punitive_exposure: 0,
+    miles_since_detection: 1290,
+    days_open: 8,
     ecosystem_feeds: ['FLEETIO'],
     remedy_logistics: 'In Shop Custody • Metro Ford (Parts Backorder)',
     work_order_id: 'WO #23',
@@ -119,6 +125,8 @@ const DEFAULT_VEHICLES: MonitoredVehicle[] = [
     safety_recall_details: '23V-838 — AIR BRAKE ACTUATOR DIAPHRAGM',
     compliance_status: 'CLEARED',
     punitive_exposure: 0,
+    miles_since_detection: 0,
+    days_open: 0,
     ecosystem_feeds: ['FLEETIO'],
     remedy_logistics: 'Custody Verified • Volvo Truck Center Completed',
     work_order_id: 'WO #24',
@@ -137,6 +145,8 @@ const DEFAULT_VEHICLES: MonitoredVehicle[] = [
     safety_recall_details: 'No Open NHTSA Defect Campaigns',
     compliance_status: 'CLEARED',
     punitive_exposure: 0,
+    miles_since_detection: 0,
+    days_open: 0,
     ecosystem_feeds: ['FLEETIO', 'SAMSARA'],
     remedy_logistics: 'Custody Verified • Zero Open Campaigns',
     work_order_id: 'WO #25',
@@ -172,6 +182,8 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         safety_recall_details: '23V-891 — STEERING AXLE DRAG LINK',
         compliance_status: 'OPEN',
         punitive_exposure: 250000,
+        miles_since_detection: 6140,
+        days_open: 22,
         ecosystem_feeds: ['FLEETIO', 'SAMSARA'],
         remedy_logistics: 'Exposed • Fleetio Work Order Issued',
         work_order_id: 'WO #22',
@@ -190,6 +202,8 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         safety_recall_details: '24V-012 — REAR DRIVESHAFT FLEX COUPLING',
         compliance_status: 'SCHEDULED',
         punitive_exposure: 0,
+        miles_since_detection: 940,
+        days_open: 5,
         ecosystem_feeds: ['FLEETIO', 'SAMSARA'],
         remedy_logistics: 'In Shop Custody • MHC Kenworth Bay Reserved',
         work_order_id: 'WO #23',
@@ -208,6 +222,8 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         safety_recall_details: 'No Open NHTSA Defect Campaigns',
         compliance_status: 'CLEARED',
         punitive_exposure: 0,
+        miles_since_detection: 0,
+        days_open: 0,
         ecosystem_feeds: ['FLEETIO'],
         remedy_logistics: 'Custody Verified • Audit Ready',
         work_order_id: 'WO #24',
@@ -232,6 +248,8 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         safety_recall_details: '23V-838 — AIR BRAKE ACTUATOR DIAPHRAGM',
         compliance_status: 'OPEN',
         punitive_exposure: 250000,
+        miles_since_detection: 3390,
+        days_open: 14,
         ecosystem_feeds: ['SAMSARA'],
         remedy_logistics: 'Exposed • Critical Brake Defect Hold',
         work_order_id: 'WO #22',
@@ -250,6 +268,8 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         safety_recall_details: '23V-838 — AIR BRAKE ACTUATOR DIAPHRAGM',
         compliance_status: 'OPEN',
         punitive_exposure: 250000,
+        miles_since_detection: 2710,
+        days_open: 11,
         ecosystem_feeds: ['SAMSARA'],
         remedy_logistics: 'Exposed • Dealer Parts Dispatched',
         work_order_id: 'WO #23',
@@ -268,6 +288,8 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         safety_recall_details: 'No Open NHTSA Defect Campaigns',
         compliance_status: 'CLEARED',
         punitive_exposure: 0,
+        miles_since_detection: 0,
+        days_open: 0,
         ecosystem_feeds: ['SAMSARA'],
         remedy_logistics: 'Custody Verified • Audit Ready',
         work_order_id: 'WO #24',
@@ -292,6 +314,8 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         safety_recall_details: 'No Open NHTSA Defect Campaigns',
         compliance_status: 'CLEARED',
         punitive_exposure: 0,
+        miles_since_detection: 0,
+        days_open: 0,
         ecosystem_feeds: ['FLEETIO'],
         remedy_logistics: 'Custody Verified • Audit Ready',
         work_order_id: 'WO #24',
@@ -310,6 +334,8 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         safety_recall_details: 'No Open NHTSA Defect Campaigns',
         compliance_status: 'CLEARED',
         punitive_exposure: 0,
+        miles_since_detection: 0,
+        days_open: 0,
         ecosystem_feeds: ['FLEETIO'],
         remedy_logistics: 'Custody Verified • Audit Ready',
         work_order_id: 'WO #25',
@@ -334,6 +360,8 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         safety_recall_details: '24V-012 — REAR DRIVESHAFT FLEX COUPLING',
         compliance_status: 'SCHEDULED',
         punitive_exposure: 0,
+        miles_since_detection: 620,
+        days_open: 4,
         ecosystem_feeds: ['FLEETIO'],
         remedy_logistics: 'In Shop Custody • Chapman Ford Confirmed',
         work_order_id: 'WO #23',
@@ -352,6 +380,8 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         safety_recall_details: 'No Open NHTSA Defect Campaigns',
         compliance_status: 'CLEARED',
         punitive_exposure: 0,
+        miles_since_detection: 0,
+        days_open: 0,
         ecosystem_feeds: ['FLEETIO'],
         remedy_logistics: 'Custody Verified • Audit Ready',
         work_order_id: 'WO #25',
@@ -455,6 +485,18 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     );
   };
 
+  const buildCustodyLockerUrl = (companyNameValue: string, printMode = false) => {
+    const encodedToken = `rl_live_${btoa(companyNameValue).replace(/=+$/, '')}`;
+    const query = new URLSearchParams({
+      view: 'evidence-locker',
+      token: encodedToken,
+    });
+    if (printMode) {
+      query.set('print', 'true');
+    }
+    return `/fleet?${query.toString()}`;
+  };
+
   useEffect(() => {
     const fetchMonitoredVehicles = async () => {
       try {
@@ -493,6 +535,8 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               | 'SCHEDULED'
               | 'CLEARED',
             punitive_exposure: idx === 0 ? 250000 : 0,
+            miles_since_detection: item.miles_since_detection ?? (idx === 0 ? 4820 : 0),
+            days_open: item.days_open ?? (idx === 0 ? 19 : 0),
             ecosystem_feeds: ['FLEETIO', 'SAMSARA'],
             remedy_logistics:
               idx === 0
@@ -602,7 +646,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     } else {
       const attr = getSessionAttribution();
       const brokerUrl = new URL('/broker', window.location.origin);
-      brokerUrl.searchParams.set('demo', 'true');
       if (attr.prospect_email) brokerUrl.searchParams.set('email', attr.prospect_email);
       if (attr.prospect_company) brokerUrl.searchParams.set('company', attr.prospect_company);
       window.location.href = brokerUrl.toString();
@@ -642,6 +685,8 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                 ...v,
                 compliance_status: 'CLEARED',
                 punitive_exposure: 0,
+                miles_since_detection: 0,
+                days_open: 0,
                 remedy_logistics: 'Custody Verified • Closeout Logged',
               };
             }
@@ -745,6 +790,8 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       safety_recall_details: topDetails,
       compliance_status: isCriticalOpen ? 'OPEN' : 'CLEARED',
       punitive_exposure: isCriticalOpen ? 250000 : 0,
+      miles_since_detection: isCriticalOpen ? 1420 : 0,
+      days_open: isCriticalOpen ? 6 : 0,
       ecosystem_feeds: ['NHTSA LIVE', 'FLEETIO'],
       remedy_logistics: isCriticalOpen
         ? 'Exposed • Route Fleetio Work Order'
@@ -811,6 +858,8 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
           safety_recall_details: 'No Open NHTSA Defect Campaigns',
           compliance_status: 'CLEARED',
           punitive_exposure: 0,
+          miles_since_detection: 0,
+          days_open: 0,
           ecosystem_feeds: ['FLEETIO'],
           remedy_logistics: 'Custody Logged • Roster Imported',
           work_order_id: 'WO #25',
@@ -832,9 +881,9 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   };
 
   const handleCopyUnderwriterLink = () => {
-    const bearerUrl = `https://recalllogic.ai/audit/evidence-locker?token=rl_live_${btoa(
+    const bearerUrl = `${window.location.origin}${buildCustodyLockerUrl(
       resolvedFleetInfo.companyName
-    ).slice(0, 16)}`;
+    )}`;
     navigator.clipboard.writeText(bearerUrl);
     setCopiedLink(true);
     trackEvent({
@@ -908,11 +957,8 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       document.body.removeChild(link);
       window.URL.revokeObjectURL(downloadUrl);
     } catch (err) {
-      console.error('Direct PDF export error, falling back to evidence locker print:', err);
-      window.open(
-        `/audit/evidence-locker?token=rl_live_${btoa(targetFleet).replace(/=+$/, '')}&print=true`,
-        '_blank'
-      );
+      console.error('Direct PDF export error, falling back to fleet custody locker print:', err);
+      window.open(buildCustodyLockerUrl(targetFleet, true), '_blank');
     } finally {
       setIsExportingPDF(false);
     }
@@ -1363,6 +1409,9 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               ) : (
                 filteredVehicles.map((vehicle) => {
                   const isSyncing = syncingVin === vehicle.vin;
+                  const hasExposureMetrics =
+                    vehicle.compliance_status !== 'CLEARED' &&
+                    ((vehicle.miles_since_detection ?? 0) > 0 || (vehicle.days_open ?? 0) > 0);
 
                   return (
                     <tr
@@ -1440,7 +1489,13 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                       </td>
 
                       <td className="py-4 px-4 whitespace-nowrap text-xs text-slate-300">
-                        {vehicle.remedy_logistics}
+                        <div>{vehicle.remedy_logistics}</div>
+                        {hasExposureMetrics && (
+                          <div className="text-[10px] font-mono text-cyan-300 mt-1">
+                            {(vehicle.miles_since_detection ?? 0).toLocaleString()} mi since detection
+                            {(vehicle.days_open ?? 0) > 0 ? ` • ${vehicle.days_open}d open` : ''}
+                          </div>
+                        )}
                       </td>
 
                       <td className="py-4 px-4 whitespace-nowrap">
@@ -1714,9 +1769,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                 Read-Only Custody Evidence Token Link
               </label>
               <div className="p-3 bg-slate-950 border border-slate-800 rounded-lg font-mono text-[11px] text-cyan-300 break-all select-all">
-                https://recalllogic.ai/audit/evidence-locker?token=rl_live_{btoa(
-                  resolvedFleetInfo.companyName
-                ).slice(0, 16)}
+                {`${window.location.origin}${buildCustodyLockerUrl(resolvedFleetInfo.companyName)}`}
               </div>
             </div>
 
@@ -1741,16 +1794,11 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                       portal: 'fleet',
                       metadata: { persona: activePersona, workflow_step: 5, fleet_name: resolvedFleetInfo.companyName },
                     });
-                    window.open(
-                      `https://recalllogic.ai/audit/evidence-locker?token=rl_live_${btoa(
-                        resolvedFleetInfo.companyName
-                      ).slice(0, 16)}`,
-                      '_blank'
-                    );
+                    window.open(buildCustodyLockerUrl(resolvedFleetInfo.companyName), '_blank');
                   }}
                   className="flex-1 sm:flex-initial px-4 py-2 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold rounded text-xs font-mono transition cursor-pointer"
                 >
-                  Open Live Portal ↗
+                  Open Custody Portal ↗
                 </button>
               </div>
             </div>
