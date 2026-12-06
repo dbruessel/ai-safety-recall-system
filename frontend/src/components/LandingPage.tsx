@@ -43,7 +43,7 @@ const CUSTODY_STAGES = [
     title: 'Recall Detected on VIN',
     system: 'NHTSA Recalls + RecallLogic',
     detail:
-      'Matches active vehicle VINs against federal recall campaigns and timestamps when open recall exposure became known.',
+      'Matches vehicle VINs against open federal recall campaigns and timestamps initial discovery for pre-bind, renewal, and fleet records.',
   },
   {
     step: '02',
@@ -51,7 +51,7 @@ const CUSTODY_STAGES = [
     title: 'Telematics & Mileage Context',
     system: 'Samsara / Fleet Telemetry',
     detail:
-      'Tracks whether affected units remain active, accumulate mileage since detection, or show related fault/safety signals.',
+      'Tracks active unit operation, mileage since detection, and safety signals so open exposure is quantified rather than guessed.',
   },
   {
     step: '03',
@@ -59,15 +59,15 @@ const CUSTODY_STAGES = [
     title: 'Maintenance & Work Order',
     system: 'Fleetio / Shop Workflow',
     detail:
-      'Carries campaign, VIN, and defect details into maintenance execution so open repairs are tracked rather than stalled.',
+      'Moves recall and VIN context into shop work orders and repair queues so remediation is scheduled and tracked to completion.',
   },
   {
     step: '04',
     stage: 'CUSTODY VERIFIED',
-    title: 'Closeout & Insurtech Record',
-    system: 'Audit Log & Certificates',
+    title: 'Closeout & Underwriting Proof',
+    system: 'Audit Trail & Certificates',
     detail:
-      'Records repair completion and ongoing status to give safety teams, brokers, and underwriters an unbroken audit trail.',
+      'Documents verified closeout and ongoing status to support underwriting submissions, loss-control reviews, and renewal rate credits.',
   },
 ];
 
@@ -495,8 +495,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
       const returnPath =
         tier.id === 'enterprise'
-          ? '/broker?demo=true'
-          : `/taskboard/demo?role=fleet&tier=${tier.id}`;
+          ? '/broker'
+          : `/fleet?tier=${tier.id}`;
       const apiBaseUrl =
         import.meta.env.VITE_API_URL || 'https://ai-safety-recall-system.onrender.com';
 
@@ -508,7 +508,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           customer_email: cleanEmail,
           tier: backendTier,
           company_name: cleanCompany,
-          success_url: `${window.location.origin}${returnPath}&checkout=success&tier=${tier.id}`,
+          success_url: `${window.location.origin}${returnPath}?checkout=success&tier=${tier.id}`,
           cancel_url: `${window.location.origin}?checkout=cancel`,
         }),
       });
@@ -739,7 +739,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </button>
                 </div>
                 <p className="text-[11px] text-slate-300 leading-relaxed mb-2">
-                  Links federal NHTSA safety recall matches to vehicle exposure timelines, maintenance closeouts, and commercial auto liability proof.
+                  Links federal NHTSA safety recall matches to vehicle exposure timelines, maintenance closeouts, and underwriting proof.
                 </p>
                 <div className="bg-slate-950 p-2.5 rounded border border-slate-800 text-[10px] space-y-1">
                   <div className="flex justify-between text-slate-400">
@@ -784,7 +784,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </h1>
 
           <p className="text-sm sm:text-base text-slate-300 max-w-3xl mx-auto leading-relaxed">
-            RecallLogic connects NHTSA recall detection, live vehicle telematics exposure, shop repair execution, and compliance verification into one unbroken timeline—so liability is clear at every handoff from road to shop to underwriting.
+            RecallLogic links NHTSA recall detection, telematics mileage exposure, shop repair closeout, and underwriting proof into one unbroken custody chain—supporting pre-bind reviews, renewal rate-credit evidence, and clear fleet accountability.
           </p>
 
           {/* TWO-PATH CUE: /BROKER VS /FLEET */}
@@ -795,11 +795,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               className="p-3.5 rounded-xl bg-slate-900/70 hover:bg-slate-900 border border-slate-800 hover:border-cyan-500/60 transition text-left cursor-pointer space-y-1"
             >
               <div className="flex items-center justify-between text-[11px] font-bold text-cyan-400 uppercase">
-                <span>/broker — Brokers, MGAs &amp; Underwriters</span>
+                <span>/broker — Pre-Bind, Renewal &amp; Rate-Credit Proof</span>
                 <span>Inspect Custody →</span>
               </div>
               <p className="text-xs text-slate-300 leading-snug">
-                Verify open vs. remediated recall custody across pre-bind and renewal VIN schedules, spot unaddressed exposure, and share clear risk documentation.
+                Scrub pre-bind and renewal VIN schedules, see open vs. verified closeout custody, and document loss-control readiness for underwriters and rate-credit reviews.
               </p>
             </button>
 
@@ -809,7 +809,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               className="p-3.5 rounded-xl bg-slate-900/70 hover:bg-slate-900 border border-slate-800 hover:border-emerald-500/60 transition text-left cursor-pointer space-y-1"
             >
               <div className="flex items-center justify-between text-[11px] font-bold text-emerald-400 uppercase">
-                <span>/fleet — Commercial Fleet &amp; Safety Teams</span>
+                <span>/fleet — Commercial Fleet &amp; Safety Operations</span>
                 <span>Trace Handoffs →</span>
               </div>
               <p className="text-xs text-slate-300 leading-snug">
@@ -1171,10 +1171,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div className="max-w-2xl space-y-2">
                   <h3 className="text-xl font-bold text-white font-mono">
-                    Clear Recall Custody Before Bind, at Renewal, and Across Claims
+                    Pre-Bind &amp; Renewal Custody Proof That Supports Underwriting &amp; Rate Credits
                   </h3>
                   <p className="text-xs text-slate-400 leading-relaxed font-mono">
-                    See which VINs carry open safety recalls, how long they have gone unaddressed, and whether remediation is documented—giving brokers and underwriters concrete risk context instead of guesswork.
+                    Turn recall exposure into clear underwriting evidence. Show underwriters which VINs carry open recalls versus verified remediation across pre-bind reviews, renewal submissions, and loss-control check-ins to support rate-credit eligibility.
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2 shrink-0">
@@ -1182,13 +1182,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     href="/broker"
                     className="px-4 py-2.5 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs font-mono rounded-xl text-center"
                   >
-                    Go to /broker →
-                  </a>
-                  <a
-                    href="/broker?demo=true"
-                    className="px-4 py-2.5 bg-slate-950 hover:bg-slate-800 text-cyan-300 border border-cyan-500/40 font-bold text-xs font-mono rounded-xl text-center"
-                  >
-                    Demo Portfolio
+                    Open /broker Workspace →
                   </a>
                 </div>
               </div>
@@ -1196,20 +1190,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <div className="grid md:grid-cols-3 gap-4 font-mono text-xs">
                 <div className="p-4 rounded-xl bg-slate-950 border border-slate-800/80 space-y-2">
                   <div className="text-xs font-bold text-amber-400 uppercase">
-                    01 • Pre-Bind &amp; Renewal Scrubs
+                    01 • Pre-Bind &amp; Renewal Reviews
                   </div>
-                  <h4 className="font-bold text-white">Spot Open Recall Exposure Early</h4>
+                  <h4 className="font-bold text-white">Clear Exposure Before Bind or Renewal</h4>
                   <p className="text-slate-400 text-[11px] leading-relaxed">
-                    Scrub VIN schedules to surface open recalls and severity tiers before quoting, binding, or renewing commercial auto policies.
+                    Scrub prospect and renewal VIN schedules to surface open recall exposure, aging, and closeout status before submitting to carriers.
                   </p>
                 </div>
                 <div className="p-4 rounded-xl bg-slate-950 border border-slate-800/80 space-y-2">
                   <div className="text-xs font-bold text-emerald-400 uppercase">
-                    02 • Verified Remediation Trail
+                    02 • Rate-Credit &amp; Submission Evidence
                   </div>
-                  <h4 className="font-bold text-white">Co-Branded Custody Certificates</h4>
+                  <h4 className="font-bold text-white">Documented Remediation for Underwriters</h4>
                   <p className="text-slate-400 text-[11px] leading-relaxed">
-                    Generate 2-page PDF certificates carrying your agency branding and documented recall status for underwriting and loss-control files.
+                    Deliver co-branded custody certificates and remediation records that substantiate loss-control discipline and renewal rate-credit requests.
                   </p>
                 </div>
                 <div className="p-4 rounded-xl bg-slate-950 border border-slate-800/80 space-y-2">
@@ -1239,13 +1233,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     href="/fleet"
                     className="px-4 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs font-mono rounded-xl text-center"
                   >
-                    Go to /fleet →
-                  </a>
-                  <a
-                    href="/taskboard/demo?role=fleet"
-                    className="px-4 py-2.5 bg-slate-950 hover:bg-slate-800 text-emerald-300 border border-emerald-500/40 font-bold text-xs font-mono rounded-xl text-center"
-                  >
-                    Demo Fleet Board
+                    Open /fleet Workspace →
                   </a>
                 </div>
               </div>
@@ -1459,12 +1447,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <span className="text-cyan-300 font-bold">{brokerageName}</span>.
                 </p>
                 <a
-                  href={`/broker?demo=true&company=${encodeURIComponent(
+                  href={`/broker?company=${encodeURIComponent(
                     brokerageName
                   )}&email=${encodeURIComponent(brokerEmail)}`}
                   className="inline-block px-6 py-2.5 bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-bold rounded-lg transition mt-2"
                 >
-                  Open Co-Branded Agency Sandbox →
+                  Open /broker Workspace →
                 </a>
               </div>
             ) : (

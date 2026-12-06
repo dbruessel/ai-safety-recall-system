@@ -83,14 +83,20 @@ const MainApp: React.FC = () => {
   const isUnderwriterPortalPath = pathname.startsWith('/portal/audit');
   const isEvidenceLockerPath = pathname.startsWith('/audit/evidence-locker');
 
-  // Track DEMO & dedicated role routes for Fleet & Broker flows
-  const isFleetDemoPath =
+  // Dedicated role routes and demo aliases for Fleet & Broker flows
+  const isFleetRoutePath =
+    pathname === '/fleet' ||
+    pathname.startsWith('/fleet/') ||
     pathname.includes('/taskboard/demo') ||
-    pathname.startsWith('/fleet') ||
     searchParams.get('role') === 'fleet';
-  const isBrokerDemoPath =
-    pathname.includes('/audit/demo') || pathname.startsWith('/broker');
-  const isDemoPath = isFleetDemoPath || isBrokerDemoPath;
+  const isBrokerRoutePath =
+    pathname === '/broker' ||
+    pathname.startsWith('/broker/') ||
+    pathname.includes('/audit/demo');
+  const isDemoPath =
+    isFleetRoutePath ||
+    isBrokerRoutePath ||
+    searchParams.get('demo') === 'true';
 
   // Check if invited client fleet or provider deep-link is present via query params
   const clientFleetParam = searchParams.get('org') || searchParams.get('fleet');
@@ -111,8 +117,8 @@ const MainApp: React.FC = () => {
   // Navigation state for active workspace view
   const [activeView, setActiveView] = useState<'workspace' | 'broker_portal'>(() => {
     if (clientFleetParam || isSamsaraInviteParam) return 'workspace';
-    if (isFleetDemoPath) return 'workspace';
-    if (isBrokerDemoPath || isBrokerUser) return 'broker_portal';
+    if (isFleetRoutePath) return 'workspace';
+    if (isBrokerRoutePath || isBrokerUser) return 'broker_portal';
     return 'workspace';
   });
 
@@ -211,10 +217,10 @@ const MainApp: React.FC = () => {
       setActiveView('workspace');
       document.title = 'RecallLogic — Samsara Telematics Sync';
       setIsSamsaraModalOpen(true);
-    } else if (isFleetDemoPath) {
+    } else if (isFleetRoutePath) {
       setActiveView('workspace');
-      document.title = 'RecallLogic — Fleet Chain of Custody Demo';
-    } else if (isBrokerDemoPath || isBrokerUser) {
+      document.title = 'RecallLogic — Fleet Chain of Custody';
+    } else if (isBrokerRoutePath || isBrokerUser) {
       setActiveView('broker_portal');
       document.title = 'RecallLogic — Broker Custody Command';
     } else {
@@ -226,8 +232,8 @@ const MainApp: React.FC = () => {
     isSamsaraDocsPath,
     isFleetioDocsPath,
     isBrokerUser,
-    isFleetDemoPath,
-    isBrokerDemoPath,
+    isFleetRoutePath,
+    isBrokerRoutePath,
   ]);
 
   // Clean URL parameters upon modal closure to avoid re-triggering modal on page reload
@@ -393,7 +399,7 @@ const MainApp: React.FC = () => {
     userProfile?.email ||
     validUrlEmail ||
     persistedProspectEmail ||
-    (isBrokerDemoPath ? 'demo-broker@recalllogic.ai' : 'demo-fleet@recalllogic.ai');
+    (isBrokerRoutePath ? 'demo-broker@recalllogic.ai' : 'demo-fleet@recalllogic.ai');
   const effectiveTier =
     isDemoPath || isClientInvitePath
       ? 'professional'
@@ -403,7 +409,7 @@ const MainApp: React.FC = () => {
     if (auditingFleetId) {
       return auditingFleetId;
     }
-    if (isBrokerUser || isBrokerDemoPath) {
+    if (isBrokerUser || isBrokerRoutePath) {
       return (
         validUrlCompany ||
         persistedProspectCompany ||
@@ -494,7 +500,7 @@ const MainApp: React.FC = () => {
   };
 
   const handleDownloadRiskCard = async () => {
-    const isBrokerContext = isBrokerUser || isBrokerDemoPath;
+    const isBrokerContext = isBrokerUser || isBrokerRoutePath;
     const brokerCoBrand = isBrokerContext
       ? getUserOrgName()
       : validUrlCompany ||
@@ -551,17 +557,17 @@ const MainApp: React.FC = () => {
               </a>
               <span className="hidden md:inline-block text-slate-700 mx-1">|</span>
               <span className="hidden md:inline-block text-slate-400 font-mono text-xs">
-                {isBrokerDemoPath
-                  ? 'BROKER CUSTODY DEMO MODE'
-                  : isFleetDemoPath
-                  ? 'FLEET CUSTODY DEMO MODE'
+                {isBrokerRoutePath
+                  ? 'BROKER CUSTODY WORKSPACE'
+                  : isFleetRoutePath
+                  ? 'FLEET CUSTODY WORKSPACE'
                   : 'Single Chain of Custody'}
               </span>
             </div>
 
             {/* UNIFIED ROLE-BASED HEADER INDICATOR & ACCOUNT MENU */}
             <div className="flex items-center gap-3">
-              {isBrokerUser || isBrokerDemoPath ? (
+              {isBrokerUser || isBrokerRoutePath ? (
                 <AccountMenu
                   userEmail={currentEmail}
                   orgName={getUserOrgName()}
@@ -638,7 +644,7 @@ const MainApp: React.FC = () => {
                   </button>
                 )}
 
-                {(isBrokerUser || isBrokerDemoPath) && (
+                {(isBrokerUser || isBrokerRoutePath) && (
                   <button
                     onClick={() => {
                       window.history.pushState({}, '', window.location.pathname.split('?')[0]);
@@ -673,7 +679,7 @@ const MainApp: React.FC = () => {
                 userTier={auditingFleetId ? 'enterprise' : (effectiveTier as any)}
                 onOpenShareModal={handleCopyUnderwriterLink}
                 onNavigatePortfolio={
-                  isBrokerUser || isBrokerDemoPath || auditingFleetId
+                  isBrokerUser || isBrokerRoutePath || auditingFleetId
                     ? () => {
                         window.history.pushState(
                           {},
@@ -739,7 +745,7 @@ const MainApp: React.FC = () => {
 
       {/* SHARE / UNDERWRITER LINK MODAL */}
       {isShareModalOpen &&
-        (isBrokerUser || isBrokerDemoPath ? (
+        (isBrokerUser || isBrokerRoutePath ? (
           <BrokerShareModal
             isOpen={isShareModalOpen}
             shareUrl={window.location.href}
