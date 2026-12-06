@@ -38,31 +38,31 @@ interface TaskBoardProps {
   onOpenShareModal?: () => void;
 }
 
-const FLEET_WORKFLOW_STEPS = [
+const FLEET_CUSTODY_STEPS = [
   {
     step: 1,
-    title: 'Sync Fleet & VINs',
-    hint: 'Scan a live VIN or import roster',
+    title: 'Custody Created (VIN Match)',
+    hint: 'Scan a VIN or import roster',
   },
   {
     step: 2,
-    title: 'Triage Critical Recalls',
-    hint: 'Isolate open & high-exposure units',
+    title: 'Exposure & Risk Triage',
+    hint: 'Isolate open recalls & active risk',
   },
   {
     step: 3,
-    title: 'Route Shop Work Orders',
-    hint: 'Dispatch recalls to shop & Fleetio',
+    title: 'Maintenance Handoff',
+    hint: 'Route shop & Fleetio work orders',
   },
   {
     step: 4,
-    title: 'Verify & Sync Status',
-    hint: 'Advance scheduled & cleared closeouts',
+    title: 'Closeout & Sync Status',
+    hint: 'Advance scheduled & verified units',
   },
   {
     step: 5,
-    title: 'Export Audit Proof',
-    hint: 'Share underwriter link or PDF cert',
+    title: 'Custody Audit Proof',
+    hint: 'Export PDF or share evidence locker',
   },
 ] as const;
 
@@ -84,7 +84,7 @@ const DEFAULT_VEHICLES: MonitoredVehicle[] = [
     compliance_status: 'OPEN',
     punitive_exposure: 250000,
     ecosystem_feeds: ['FLEETIO', 'SAMSARA'],
-    remedy_logistics: 'Fleetio Work Order Issued',
+    remedy_logistics: 'Exposed • Fleetio Work Order Issued',
     work_order_id: 'WO #22',
     fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/22`,
   },
@@ -102,7 +102,7 @@ const DEFAULT_VEHICLES: MonitoredVehicle[] = [
     compliance_status: 'SCHEDULED',
     punitive_exposure: 0,
     ecosystem_feeds: ['FLEETIO'],
-    remedy_logistics: 'Metro Ford Commercial (Parts Backorder)',
+    remedy_logistics: 'In Shop Custody • Metro Ford (Parts Backorder)',
     work_order_id: 'WO #23',
     fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/23`,
   },
@@ -120,7 +120,7 @@ const DEFAULT_VEHICLES: MonitoredVehicle[] = [
     compliance_status: 'CLEARED',
     punitive_exposure: 0,
     ecosystem_feeds: ['FLEETIO'],
-    remedy_logistics: 'Volvo Truck Center (Recall Completed)',
+    remedy_logistics: 'Custody Verified • Volvo Truck Center Completed',
     work_order_id: 'WO #24',
     fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/24`,
   },
@@ -137,8 +137,8 @@ const DEFAULT_VEHICLES: MonitoredVehicle[] = [
     safety_recall_details: 'No Open NHTSA Defect Campaigns',
     compliance_status: 'CLEARED',
     punitive_exposure: 0,
-    ecosystem_feeds: ['FLEETIO', 'GEOTAB'],
-    remedy_logistics: 'Inspected & Underwriter Cleared',
+    ecosystem_feeds: ['FLEETIO', 'SAMSARA'],
+    remedy_logistics: 'Custody Verified • Zero Open Campaigns',
     work_order_id: 'WO #25',
     fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/25`,
   },
@@ -173,7 +173,7 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         compliance_status: 'OPEN',
         punitive_exposure: 250000,
         ecosystem_feeds: ['FLEETIO', 'SAMSARA'],
-        remedy_logistics: 'Fleetio Work Order Issued',
+        remedy_logistics: 'Exposed • Fleetio Work Order Issued',
         work_order_id: 'WO #22',
         fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/22`,
       },
@@ -191,7 +191,7 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         compliance_status: 'SCHEDULED',
         punitive_exposure: 0,
         ecosystem_feeds: ['FLEETIO', 'SAMSARA'],
-        remedy_logistics: 'MHC Kenworth (Bay Reserved)',
+        remedy_logistics: 'In Shop Custody • MHC Kenworth Bay Reserved',
         work_order_id: 'WO #23',
         fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/23`,
       },
@@ -209,7 +209,7 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         compliance_status: 'CLEARED',
         punitive_exposure: 0,
         ecosystem_feeds: ['FLEETIO'],
-        remedy_logistics: 'Inspected & Underwriter Cleared',
+        remedy_logistics: 'Custody Verified • Audit Ready',
         work_order_id: 'WO #24',
         fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/24`,
       },
@@ -232,8 +232,8 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         safety_recall_details: '23V-838 — AIR BRAKE ACTUATOR DIAPHRAGM',
         compliance_status: 'OPEN',
         punitive_exposure: 250000,
-        ecosystem_feeds: ['GEOTAB'],
-        remedy_logistics: 'Critical Brake Defect — Immediate Bay Hold',
+        ecosystem_feeds: ['SAMSARA'],
+        remedy_logistics: 'Exposed • Critical Brake Defect Hold',
         work_order_id: 'WO #22',
         fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/22`,
       },
@@ -250,8 +250,8 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         safety_recall_details: '23V-838 — AIR BRAKE ACTUATOR DIAPHRAGM',
         compliance_status: 'OPEN',
         punitive_exposure: 250000,
-        ecosystem_feeds: ['GEOTAB'],
-        remedy_logistics: 'Dealer Parts Dispatched',
+        ecosystem_feeds: ['SAMSARA'],
+        remedy_logistics: 'Exposed • Dealer Parts Dispatched',
         work_order_id: 'WO #23',
         fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/23`,
       },
@@ -268,8 +268,8 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         safety_recall_details: 'No Open NHTSA Defect Campaigns',
         compliance_status: 'CLEARED',
         punitive_exposure: 0,
-        ecosystem_feeds: ['GEOTAB'],
-        remedy_logistics: 'Inspected & Underwriter Cleared',
+        ecosystem_feeds: ['SAMSARA'],
+        remedy_logistics: 'Custody Verified • Audit Ready',
         work_order_id: 'WO #24',
         fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/24`,
       },
@@ -293,7 +293,7 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         compliance_status: 'CLEARED',
         punitive_exposure: 0,
         ecosystem_feeds: ['FLEETIO'],
-        remedy_logistics: 'Inspected & Underwriter Cleared',
+        remedy_logistics: 'Custody Verified • Audit Ready',
         work_order_id: 'WO #24',
         fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/24`,
       },
@@ -311,7 +311,7 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         compliance_status: 'CLEARED',
         punitive_exposure: 0,
         ecosystem_feeds: ['FLEETIO'],
-        remedy_logistics: 'Inspected & Underwriter Cleared',
+        remedy_logistics: 'Custody Verified • Audit Ready',
         work_order_id: 'WO #25',
         fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/25`,
       },
@@ -335,7 +335,7 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         compliance_status: 'SCHEDULED',
         punitive_exposure: 0,
         ecosystem_feeds: ['FLEETIO'],
-        remedy_logistics: 'Chapman Ford Commercial (Appointment Confirmed)',
+        remedy_logistics: 'In Shop Custody • Chapman Ford Confirmed',
         work_order_id: 'WO #23',
         fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/23`,
       },
@@ -353,7 +353,7 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         compliance_status: 'CLEARED',
         punitive_exposure: 0,
         ecosystem_feeds: ['FLEETIO'],
-        remedy_logistics: 'Inspected & Underwriter Cleared',
+        remedy_logistics: 'Custody Verified • Audit Ready',
         work_order_id: 'WO #25',
         fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/25`,
       },
@@ -362,10 +362,10 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
 };
 
 const CARRIER_PRESETS = [
-  { id: 'travelers', name: 'Travelers Commercial Auto', badge: '🛡️ Travelers' },
-  { id: 'acrisure', name: 'Acrisure Risk Solutions', badge: '🔷 Acrisure' },
-  { id: 'great_american', name: 'Great American Trucking', badge: '🦅 Great American' },
-  { id: 'cottingham', name: 'Cottingham & Butler', badge: '🏛️ Cottingham' },
+  { id: 'travelers', name: 'Travelers Commercial Auto', badge: 'Travelers' },
+  { id: 'acrisure', name: 'Acrisure Risk Solutions', badge: 'Acrisure' },
+  { id: 'great_american', name: 'Great American Trucking', badge: 'Great American' },
+  { id: 'cottingham', name: 'Cottingham & Butler', badge: 'Cottingham' },
 ];
 
 export const TaskBoard: React.FC<TaskBoardProps> = ({
@@ -436,6 +436,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         persona: activePersona,
         fleet_name: resolvedFleetInfo.companyName,
         from_broker: resolvedFleetInfo.showBrokerBackLink,
+        framing: 'single_chain_of_custody',
       },
     });
   }, [activePersona, resolvedFleetInfo.companyName, resolvedFleetInfo.showBrokerBackLink]);
@@ -494,7 +495,9 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             punitive_exposure: idx === 0 ? 250000 : 0,
             ecosystem_feeds: ['FLEETIO', 'SAMSARA'],
             remedy_logistics:
-              idx === 0 ? 'Fleetio Work Order Issued' : 'Inspected & Underwriter Cleared',
+              idx === 0
+                ? 'Exposed • Fleetio Work Order Issued'
+                : 'Custody Verified • Audit Ready',
             work_order_id: item.work_order_id || `WO #${22 + idx}`,
             fleetio_wo_url:
               item.fleetio_wo_url || `https://secure.fleetio.com/${slug}/work_orders/${22 + idx}`,
@@ -561,7 +564,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   const getFleetioWorkOrderUrl = (vehicle?: MonitoredVehicle) => {
     const slug = getActiveFleetioSlug();
     if (vehicle?.fleetio_wo_url) {
-      return vehicle.fleetio_wo_url.replace('52f335f6cd', slug);
+      return vehicle.fleetio_wo_url;
     }
     return `https://secure.fleetio.com/${slug}/work_orders`;
   };
@@ -598,7 +601,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       onNavigatePortfolio();
     } else {
       const attr = getSessionAttribution();
-      const brokerUrl = new URL('/portal/broker', window.location.origin);
+      const brokerUrl = new URL('/broker', window.location.origin);
       brokerUrl.searchParams.set('demo', 'true');
       if (attr.prospect_email) brokerUrl.searchParams.set('email', attr.prospect_email);
       if (attr.prospect_company) brokerUrl.searchParams.set('company', attr.prospect_company);
@@ -631,7 +634,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                 ...v,
                 compliance_status: 'SCHEDULED',
                 punitive_exposure: 0,
-                remedy_logistics: 'Parts Sourced — Dealership Bay Reserved',
+                remedy_logistics: 'In Shop Custody • Bay Reserved',
               };
             }
             if (v.compliance_status === 'SCHEDULED') {
@@ -639,7 +642,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                 ...v,
                 compliance_status: 'CLEARED',
                 punitive_exposure: 0,
-                remedy_logistics: 'Remediation Verified by Underwriter Telematics',
+                remedy_logistics: 'Custody Verified • Closeout Logged',
               };
             }
           }
@@ -737,15 +740,15 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       terminal:
         scanTerminalInput.trim() ||
         (selectedTerminal !== 'ALL' ? selectedTerminal : 'Dallas Hub (TX)'),
-      division: 'Live NHTSA Audit',
+      division: 'Live NHTSA Custody Check',
       campaign_id: topCampaign,
       safety_recall_details: topDetails,
       compliance_status: isCriticalOpen ? 'OPEN' : 'CLEARED',
       punitive_exposure: isCriticalOpen ? 250000 : 0,
       ecosystem_feeds: ['NHTSA LIVE', 'FLEETIO'],
       remedy_logistics: isCriticalOpen
-        ? 'NHTSA Live Match: Issue Fleetio Work Order'
-        : 'NHTSA Live Scan: Zero Open Recalls',
+        ? 'Exposed • Route Fleetio Work Order'
+        : 'Custody Verified • Zero Open Recalls',
       work_order_id: isCriticalOpen ? 'WO #22' : 'WO #25',
       fleetio_wo_url: isCriticalOpen
         ? `https://secure.fleetio.com/${slug}/work_orders/22`
@@ -770,8 +773,8 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     setVehicles((prev) => [newEntry, ...prev]);
     setScanFeedbackBanner(
       isCriticalOpen
-        ? `⚠️ NHTSA Live Scan: ${decodedYear} ${decodedMake} ${decodedModel} (${cleanVin}) matched ${recallCount} safety recall(s) — $250,000 punitive exposure flagged.`
-        : `✓ NHTSA Live Scan: ${decodedYear} ${decodedMake} ${decodedModel} (${cleanVin}) verified with 0 open safety recalls.`
+        ? `Custody Created: ${decodedYear} ${decodedMake} ${decodedModel} (${cleanVin}) matched ${recallCount} open recall(s) — $250,000 exposure flagged.`
+        : `Custody Checked: ${decodedYear} ${decodedMake} ${decodedModel} (${cleanVin}) shows 0 open NHTSA recalls.`
     );
     setIsScanningNhtsa(false);
     setScanVinInput('');
@@ -809,7 +812,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
           compliance_status: 'CLEARED',
           punitive_exposure: 0,
           ecosystem_feeds: ['FLEETIO'],
-          remedy_logistics: 'Batch Ingestion Verified',
+          remedy_logistics: 'Custody Logged • Roster Imported',
           work_order_id: 'WO #25',
           fleetio_wo_url: `https://secure.fleetio.com/${slug}/work_orders/25`,
         });
@@ -896,7 +899,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       const downloadUrl = window.URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = downloadUrl;
-      link.download = `RecallLogic_Loss_Control_Certificate_${targetFleet.replace(
+      link.download = `RecallLogic_Custody_Certificate_${targetFleet.replace(
         /\s+/g,
         '_'
       )}.pdf`;
@@ -933,13 +936,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       return;
     }
 
-    if (stepNumber === 2) {
-      setStatusFilter('OPEN');
-      rosterTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      return;
-    }
-
-    if (stepNumber === 3) {
+    if (stepNumber === 2 || stepNumber === 3) {
       setStatusFilter('OPEN');
       rosterTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       return;
@@ -957,7 +954,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   };
 
   const currentStepMeta =
-    FLEET_WORKFLOW_STEPS.find((w) => w.step === activeWorkflowStep) || FLEET_WORKFLOW_STEPS[0];
+    FLEET_CUSTODY_STEPS.find((w) => w.step === activeWorkflowStep) || FLEET_CUSTODY_STEPS[0];
 
   return (
     <div className="w-full text-slate-100 font-sans space-y-6">
@@ -982,14 +979,14 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               Role: {userRole}
             </span>
             <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-cyan-950/80 text-cyan-300 border border-cyan-800/80 uppercase">
-              Continuous Risk Defense Active
+              Single Chain of Custody
             </span>
             <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-950/80 text-emerald-400 border border-emerald-800/80 uppercase">
-              Verified Evidence Locker
+              Verified Audit Trail
             </span>
           </div>
           <h1 className="text-2xl md:text-3xl font-extrabold text-white tracking-tight">
-            Fleet Owner Workspace
+            Fleet Custody &amp; Remediation Workspace
           </h1>
         </div>
 
@@ -1001,7 +998,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             className="flex items-center gap-2 px-4 py-2 bg-emerald-950/80 hover:bg-emerald-900/90 border border-emerald-600/70 rounded-lg text-xs font-bold text-emerald-300 transition cursor-pointer shadow-sm font-mono"
           >
             <CreditCard className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Deployment Tiers &amp; Pricing</span>
+            <span>Custody Plans &amp; Pricing</span>
           </button>
 
           <button
@@ -1009,7 +1006,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             onClick={handleShareClick}
             className="flex items-center gap-2 px-4 py-2 bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-slate-600 rounded-lg text-xs font-semibold text-slate-200 transition cursor-pointer shadow-sm"
           >
-            <span>🔗</span> Share Live Underwriter Link
+            <span>Share Custody Link</span>
           </button>
 
           <button
@@ -1025,32 +1022,32 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             ) : (
               <>
                 <Download className="w-3.5 h-3.5" />
-                <span>Export Loss Control PDF</span>
+                <span>Export Custody PDF</span>
               </>
             )}
           </button>
         </div>
       </div>
 
-      {/* TOP 5-STEP DAILY FLEET WORKFLOW SEQUENCE BAR */}
+      {/* TOP 5-STEP CHAIN OF CUSTODY WORKFLOW BAR */}
       <div className="rounded-2xl bg-slate-900/90 border border-cyan-500/40 p-4 shadow-xl space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 font-mono">
           <div className="flex items-center gap-2 text-xs">
             <Sparkles className="w-4 h-4 text-cyan-400 shrink-0" />
             <span className="font-bold text-white uppercase tracking-wider">
-              Daily Fleet Operator Workflow Sequence
+              Fleet Chain of Custody Sequence
             </span>
             <span className="text-slate-400 hidden md:inline">
-              — Click a step to jump straight to that task
+              — Click a stage to jump to that handoff
             </span>
           </div>
           <span className="text-[11px] text-cyan-300">
-            Step {currentStepMeta.step}: {currentStepMeta.hint}
+            Stage {currentStepMeta.step}: {currentStepMeta.hint}
           </span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 font-mono">
-          {FLEET_WORKFLOW_STEPS.map((item) => {
+          {FLEET_CUSTODY_STEPS.map((item) => {
             const isActive = activeWorkflowStep === item.step;
             const isCompleted = activeWorkflowStep > item.step;
 
@@ -1114,22 +1111,21 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       {filteredCriticalCount > 0 && (
         <div className="p-4 rounded-xl bg-gradient-to-r from-red-950/60 via-red-900/30 to-slate-900/80 border border-red-800/70 shadow-lg flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
-            <span className="text-2xl mt-0.5">⚠️</span>
+            <span className="text-xl mt-0.5 font-mono font-bold text-red-400">!</span>
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-bold text-sm text-red-200 font-mono tracking-wide">
-                  {filteredCriticalCount} CRITICAL DEFECT ALERT(S) DETECTED
+                  {filteredCriticalCount} OPEN RECALL EXPOSURE ALERT(S)
                 </span>
                 <span className="px-2 py-0.5 text-[10px] font-bold uppercase bg-red-950 text-red-400 border border-red-700/80 rounded">
-                  Critical Hazard
+                  Active Liability
                 </span>
                 <span className="px-2 py-0.5 text-[10px] font-bold uppercase bg-red-950 text-red-300 border border-red-700/80 rounded font-mono">
-                  ${filteredExposure.toLocaleString()} Uninsurable Punitive Exposure
+                  ${filteredExposure.toLocaleString()} Open Exposure Flagged
                 </span>
               </div>
               <p className="text-xs text-slate-300 mt-1">
-                Vehicles operating with unaddressed, critical safety recalls (Brakes/Steering).
-                Standard commercial policies exclude punitive damages under Negligent Maintenance doctrines.
+                Units with open safety recalls carry active compliance and liability exposure until routed to maintenance, repaired, and verified in the custody log.
               </p>
             </div>
           </div>
@@ -1140,7 +1136,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             className="whitespace-nowrap px-4 py-2 bg-red-600 hover:bg-red-500 text-white rounded-lg text-xs font-bold transition shadow cursor-pointer font-mono"
             title="Open remediation work order in Fleetio"
           >
-            Remediate in Fleetio ↗
+            Route to Fleetio Work Order ↗
           </button>
         </div>
       )}
@@ -1151,21 +1147,23 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
           <div>
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-2 text-xs font-mono font-bold text-slate-400 uppercase tracking-wider">
-                <span>🛡️</span> CONTINUOUS LOSS CONTROL SHIELD
+                <span>OPEN RECALL EXPOSURE</span>
               </div>
               {filteredCriticalCount > 0 ? (
                 <span className="px-2 py-0.5 text-[10px] font-bold uppercase bg-red-950/80 text-red-400 border border-red-800 rounded">
-                  {filteredCriticalCount} Critical Breach
+                  {filteredCriticalCount} Open Unit(s)
                 </span>
               ) : (
                 <span className="px-2 py-0.5 text-[10px] font-bold uppercase bg-emerald-950/80 text-emerald-400 border border-emerald-800 rounded">
-                  Shield Active • 15% Credit
+                  Custody Clear
                 </span>
               )}
             </div>
 
             <h3 className="text-sm font-semibold text-slate-200">
-              {filteredCriticalCount > 0 ? 'Punitive Exposure Breach' : 'Loss Control Rate Defense'}
+              {filteredCriticalCount > 0
+                ? 'Unremediated Recall Exposure'
+                : 'Verified Fleet Custody Posture'}
             </h3>
 
             <div className="mt-3 flex items-baseline gap-2">
@@ -1177,7 +1175,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                 ${filteredExposure.toLocaleString()}
               </span>
               <span className="text-xs text-slate-500 uppercase font-mono">
-                {filteredExposure > 0 ? 'Total Uninsurable Liability' : 'Punitive Liability Defended'}
+                {filteredExposure > 0 ? 'Active Recall Liability' : 'No Open Recall Exposure'}
               </span>
             </div>
           </div>
@@ -1185,8 +1183,8 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
           <div className="mt-4 pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs">
             <span className="text-slate-400">
               {selectedTerminal === 'ALL'
-                ? 'Portfolio Aggregate Liability'
-                : `Filtered Scope: ${selectedTerminal}`}
+                ? 'Scoped Fleet Custody View'
+                : `Filtered Hub: ${selectedTerminal}`}
             </span>
             <button
               type="button"
@@ -1194,8 +1192,8 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               className="text-cyan-400 hover:text-cyan-300 font-medium cursor-pointer transition bg-transparent border-0 p-0 text-xs"
             >
               {filteredExposure > 0
-                ? 'Remediate in Fleetio to defend loss ratio ↗'
-                : 'Underwriter audit certified ✓'}
+                ? 'Advance work order in Fleetio ↗'
+                : 'Audit trail up to date ✓'}
             </button>
           </div>
         </div>
@@ -1204,7 +1202,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
           <div>
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-2 text-xs font-mono font-bold text-slate-400 uppercase tracking-wider">
-                <span>🚚</span> MONITORED FLEET CAPACITY
+                <span>MONITORED VIN CUSTODY POOL</span>
               </div>
               <div className="flex items-center gap-2">
                 <button
@@ -1219,7 +1217,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                   }}
                   className="px-2.5 py-1 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 text-xs font-bold font-mono rounded border border-cyan-500/50 transition cursor-pointer"
                 >
-                  + Live VIN Check
+                  + Scan VIN
                 </button>
                 <button
                   type="button"
@@ -1256,7 +1254,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
           </div>
 
           <div className="mt-4 pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400 font-mono">
-            <span>Continuous NHTSA &amp; Telematics Sync</span>
+            <span>NHTSA + Telematics + Maintenance Trail</span>
             <button
               type="button"
               onClick={() => handleOpenPricing('capacity_card_upgrade')}
@@ -1271,15 +1269,12 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       {/* Control Bar: Search + Terminal Selector + Status Tabs */}
       <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4">
         <div className="relative flex-1">
-          <span className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500 text-xs">
-            🔍
-          </span>
           <input
             type="text"
             placeholder="Search Unit #, VIN, Make, Model, or Campaign..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-9 pr-4 py-2.5 bg-slate-900 border border-slate-800 focus:border-cyan-500 rounded-lg text-xs text-slate-100 placeholder-slate-500 font-mono transition focus:outline-none"
+            className="w-full px-4 py-2.5 bg-slate-900 border border-slate-800 focus:border-cyan-500 rounded-lg text-xs text-slate-100 placeholder-slate-500 font-mono transition focus:outline-none"
           />
         </div>
 
@@ -1340,7 +1335,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         </div>
       </div>
 
-      {/* Roster Evidence Locker Table */}
+      {/* Custody & Roster Evidence Locker Table */}
       <div
         ref={rosterTableRef}
         className="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden shadow-2xl scroll-mt-6"
@@ -1351,10 +1346,10 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               <tr className="bg-slate-950/80 border-b border-slate-800 text-[10px] uppercase font-mono tracking-wider text-slate-400">
                 <th className="py-3.5 px-4 font-bold">Vehicle / VIN</th>
                 <th className="py-3.5 px-4 font-bold">Make &amp; Model</th>
-                <th className="py-3.5 px-4 font-bold">Safety Recall Details</th>
-                <th className="py-3.5 px-4 font-bold">Ecosystem Feeds</th>
-                <th className="py-3.5 px-4 font-bold">Remedy Logistics</th>
-                <th className="py-3.5 px-4 font-bold">Compliance Status</th>
+                <th className="py-3.5 px-4 font-bold">Recall &amp; Custody Match</th>
+                <th className="py-3.5 px-4 font-bold">Custody Feeds</th>
+                <th className="py-3.5 px-4 font-bold">Custody &amp; Remedy Trail</th>
+                <th className="py-3.5 px-4 font-bold">Custody State</th>
                 <th className="py-3.5 px-4 font-bold text-right">Action</th>
               </tr>
             </thead>
@@ -1384,7 +1379,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                         {vehicle.terminal && (
                           <div className="mt-1 flex items-center gap-1">
                             <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-mono bg-slate-800 text-cyan-300 border border-slate-700">
-                              <span>📍</span> {vehicle.terminal}
+                              {vehicle.terminal}
                             </span>
                             {vehicle.division && (
                               <span className="text-[9px] text-slate-500 font-mono hidden md:inline">
@@ -1418,10 +1413,10 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                         </div>
                         <div className="text-[10px] text-slate-500 mt-0.5">
                           {vehicle.compliance_status === 'OPEN'
-                            ? 'NHTSA Priority Safety • Action Required'
+                            ? 'Open Custody • Remediation Required'
                             : vehicle.compliance_status === 'SCHEDULED'
-                            ? 'Parts Backordered / Appointment Booked'
-                            : 'NHTSA Safety Certified Defect-Free'}
+                            ? 'Maintenance Handoff Active'
+                            : 'Custody Verified • No Open Defect'}
                         </div>
                       </td>
 
@@ -1452,7 +1447,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                         {vehicle.compliance_status === 'OPEN' && (
                           <div>
                             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-bold font-mono bg-red-950/80 text-red-400 border border-red-800">
-                              ! OPEN
+                              ! EXPOSED
                             </span>
                             <div className="text-[10px] font-bold font-mono text-red-400 mt-1">
                               +${(vehicle.punitive_exposure / 1000).toFixed(0)}k Exposure
@@ -1462,20 +1457,20 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                         {vehicle.compliance_status === 'SCHEDULED' && (
                           <div>
                             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-bold font-mono bg-amber-950/80 text-amber-300 border border-amber-800">
-                              ⏱ SCHEDULED
+                              SCHEDULED
                             </span>
                             <div className="text-[10px] font-mono text-slate-400 mt-1">
-                              Remediation Queued
+                              In Shop Custody
                             </div>
                           </div>
                         )}
                         {vehicle.compliance_status === 'CLEARED' && (
                           <div>
                             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-bold font-mono bg-emerald-950/80 text-emerald-300 border border-emerald-800">
-                              ✓ CLEARED
+                              VERIFIED
                             </span>
                             <div className="text-[10px] font-mono text-emerald-400/80 mt-1">
-                              Certified Clean
+                              Custody Closed
                             </div>
                           </div>
                         )}
@@ -1518,8 +1513,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                                 : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700'
                             }`}
                           >
-                            <span>{isSyncing ? '⏳' : '🔄'}</span>
-                            <span>{isSyncing ? 'Syncing...' : 'Sync Status'}</span>
+                            <span>{isSyncing ? 'Syncing...' : 'Advance Custody'}</span>
                           </button>
                         </div>
                       </td>
@@ -1536,9 +1530,9 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       {isScanOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
           <div className="bg-slate-900 border border-cyan-500/40 rounded-xl max-w-md w-full p-6 shadow-2xl">
-            <h3 className="text-lg font-bold text-white mb-1">Live NHTSA VIN Defect Scanner</h3>
+            <h3 className="text-lg font-bold text-white mb-1">Live NHTSA VIN Custody Check</h3>
             <p className="text-xs text-slate-400 mb-4">
-              Decodes real vehicle specs via NHTSA vPIC and checks active federal safety recall campaigns in real time.
+              Decodes vehicle specs via NHTSA vPIC and checks active federal safety recall campaigns to start or verify custody.
             </p>
 
             <div className="space-y-3 font-mono text-xs">
@@ -1598,7 +1592,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       {isImportOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
           <div className="bg-slate-900 border border-slate-800 rounded-xl max-w-lg w-full p-6 shadow-2xl">
-            <h3 className="text-lg font-bold text-white mb-2">Enterprise CSV Bulk Import</h3>
+            <h3 className="text-lg font-bold text-white mb-2">Bulk CSV VIN Roster Import</h3>
             <p className="text-xs text-slate-400 mb-4">
               Paste rows formatted as: <code className="text-cyan-400">VIN, Unit#, Terminal, Division</code>
             </p>
@@ -1613,7 +1607,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
             <div className="flex items-center justify-between mt-4">
               <span className="text-[11px] text-slate-500 font-mono">
-                Enterprise capacity: {availableSlots.toLocaleString()} remaining
+                Remaining capacity: {availableSlots.toLocaleString()} units
               </span>
               <div className="flex gap-2">
                 <button
@@ -1636,17 +1630,17 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         </div>
       )}
 
-      {/* Modal 3: White-Label Co-Branded Underwriter Evidence Portal */}
+      {/* Modal 3: Co-Branded Custody Evidence Locker */}
       {isInternalShareOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4">
           <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-xl w-full p-6 shadow-2xl space-y-5">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <div>
                 <span className="text-[10px] font-mono uppercase text-cyan-400 font-bold tracking-wider">
-                  Continuous Risk Defense Platform
+                  Single Chain of Custody
                 </span>
                 <h3 className="text-lg font-extrabold text-white">
-                  Co-Branded Underwriter Evidence Locker
+                  Co-Branded Custody Evidence Locker
                 </h3>
               </div>
               <button
@@ -1717,7 +1711,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
             <div>
               <label className="block text-xs font-mono text-slate-400 mb-1 uppercase font-bold">
-                Immutable Read-Only Underwriter Token Link
+                Read-Only Custody Evidence Token Link
               </label>
               <div className="p-3 bg-slate-950 border border-slate-800 rounded-lg font-mono text-[11px] text-cyan-300 break-all select-all">
                 https://recalllogic.ai/audit/evidence-locker?token=rl_live_{btoa(
@@ -1728,7 +1722,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
             <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
               <span className="text-emerald-400 text-xs font-mono">
-                ✓ Co-branding &amp; 15% rate credit active
+                Custody audit trail &amp; co-branding active
               </span>
 
               <div className="flex items-center gap-2 w-full sm:w-auto">
@@ -1737,7 +1731,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                   onClick={handleCopyUnderwriterLink}
                   className="flex-1 sm:flex-initial px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded text-xs font-mono transition cursor-pointer"
                 >
-                  {copiedLink ? 'Copied! ✓' : 'Copy Link'}
+                  {copiedLink ? 'Copied!' : 'Copy Link'}
                 </button>
                 <button
                   type="button"
