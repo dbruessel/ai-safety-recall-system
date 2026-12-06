@@ -83,11 +83,13 @@ const MainApp: React.FC = () => {
   const isUnderwriterPortalPath = pathname.startsWith('/portal/audit');
   const isEvidenceLockerPath = pathname.startsWith('/audit/evidence-locker');
 
-  // Track DEMO routes for Fleet & Broker outreach
+  // Track DEMO & dedicated role routes for Fleet & Broker flows
   const isFleetDemoPath =
-    pathname.includes('/taskboard/demo') || searchParams.get('role') === 'fleet';
+    pathname.includes('/taskboard/demo') ||
+    pathname.startsWith('/fleet') ||
+    searchParams.get('role') === 'fleet';
   const isBrokerDemoPath =
-    pathname.includes('/audit/demo') || pathname.includes('/broker');
+    pathname.includes('/audit/demo') || pathname.startsWith('/broker');
   const isDemoPath = isFleetDemoPath || isBrokerDemoPath;
 
   // Check if invited client fleet or provider deep-link is present via query params
@@ -198,7 +200,7 @@ const MainApp: React.FC = () => {
       setAuditingFleetId(auditedOrg);
       setActiveView('workspace');
       sessionStorage.setItem('current_fleet_name', auditedOrg);
-      document.title = `RecallLogic — ${auditedOrg} Loss Control`;
+      document.title = `RecallLogic — ${auditedOrg} Chain of Custody`;
       if (shouldConnectFleetio) {
         setIsFleetioModalOpen(true);
       }
@@ -211,13 +213,13 @@ const MainApp: React.FC = () => {
       setIsSamsaraModalOpen(true);
     } else if (isFleetDemoPath) {
       setActiveView('workspace');
-      document.title = 'RecallLogic — Fleet Audit Demo';
+      document.title = 'RecallLogic — Fleet Chain of Custody Demo';
     } else if (isBrokerDemoPath || isBrokerUser) {
       setActiveView('broker_portal');
-      document.title = 'RecallLogic — Enterprise Loss Control System';
+      document.title = 'RecallLogic — Broker Custody Command';
     } else {
       setActiveView('workspace');
-      document.title = 'RecallLogic — Continuous Risk Defense Platform';
+      document.title = 'RecallLogic — Single Chain of Custody';
     }
   }, [
     isPrivacyPath,
@@ -300,7 +302,6 @@ const MainApp: React.FC = () => {
               .toUpperCase()} Fleet Co.`;
             const finalOrgName = companyName || fallbackName;
 
-            // 1. Upsert Organization Tier in Supabase
             await supabase.from('organizations').upsert(
               {
                 name: finalOrgName,
@@ -309,16 +310,15 @@ const MainApp: React.FC = () => {
               { onConflict: 'name' }
             );
 
-            // 2. Update Profile Record
             await supabase
               .from('profiles')
               .update({ company_name: finalOrgName })
               .eq('email', userEmail);
 
-            console.log('✅ Supabase organization and profile provisioned post-checkout.');
+            console.log('Supabase organization and profile provisioned post-checkout.');
           }
         } catch (err) {
-          console.error('⚠️ Post-checkout Supabase sync failed:', err);
+          console.error('Post-checkout Supabase sync failed:', err);
         } finally {
           window.history.replaceState({}, document.title, window.location.pathname);
         }
@@ -347,7 +347,6 @@ const MainApp: React.FC = () => {
     if (token.startsWith('rl_live_')) {
       try {
         let base64Str = token.replace('rl_live_', '');
-        // Restore base64 padding if stripped
         while (base64Str.length % 4 !== 0) {
           base64Str += '=';
         }
@@ -532,10 +531,10 @@ const MainApp: React.FC = () => {
           {/* TOP GLOBAL HEADER WITH BRAND LOGO */}
           <header className="border-b border-slate-800/80 bg-[#070B14]/95 backdrop-blur-md sticky top-0 z-30 px-4 lg:px-8 py-2.5 flex items-center justify-between">
             <div className="flex items-center gap-3">
-              <a href="/" className="flex items-center gap-3 hover:opacity-95 transition">
+              <a href="/home" className="flex items-center gap-3 hover:opacity-95 transition">
                 <img
                   src="/recall-logo.png"
-                  alt="RecallLogic Continuous Risk Defense"
+                  alt="RecallLogic Single Chain of Custody"
                   className="h-9 w-auto object-contain"
                   onError={(e) => {
                     (e.target as HTMLElement).style.display = 'none';
@@ -546,17 +545,17 @@ const MainApp: React.FC = () => {
                     RecallLogic
                   </span>
                   <span className="text-[10px] text-slate-400 font-mono tracking-widest uppercase mt-0.5">
-                    Continuous Risk Defense Platform
+                    Single Chain of Custody
                   </span>
                 </div>
               </a>
               <span className="hidden md:inline-block text-slate-700 mx-1">|</span>
               <span className="hidden md:inline-block text-slate-400 font-mono text-xs">
                 {isBrokerDemoPath
-                  ? 'BROKER AUDIT DEMO MODE'
+                  ? 'BROKER CUSTODY DEMO MODE'
                   : isFleetDemoPath
-                  ? 'FLEET AUDIT DEMO MODE'
-                  : 'Enterprise Loss Control System'}
+                  ? 'FLEET CUSTODY DEMO MODE'
+                  : 'Single Chain of Custody'}
               </span>
             </div>
 
@@ -596,18 +595,17 @@ const MainApp: React.FC = () => {
           {auditingFleetId && (
             <div className="bg-cyan-950/40 border-b border-cyan-500/30 px-6 py-2.5 flex items-center justify-between text-xs font-mono text-cyan-300">
               <div className="flex items-center gap-2">
-                <span>🏛️ Portfolio Command &gt;</span>
+                <span>Portfolio Custody Command &gt;</span>
                 <span className="font-bold text-white">
-                  🚚 Auditing: {auditingFleetId} [Read-Only Mode]
+                  Auditing Custody: {auditingFleetId} [Read-Only Mode]
                 </span>
               </div>
               <div className="flex items-center gap-2">
-                {/* Dynamic Fleetio Connection Status Badge */}
                 {isFleetioConnected ? (
                   <button
                     onClick={() => setIsFleetioModalOpen(true)}
                     className="px-3 py-1 bg-emerald-950/80 border border-emerald-500/50 hover:border-emerald-400 text-emerald-300 rounded-lg cursor-pointer transition text-[11px] flex items-center gap-1.5 shadow-sm shadow-emerald-950"
-                    title="Fleetio 2-Way API sync active. Click to manage settings."
+                    title="Fleetio maintenance sync active. Click to manage settings."
                   >
                     <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
                     <span>Fleetio Synced</span>
@@ -617,16 +615,15 @@ const MainApp: React.FC = () => {
                     onClick={() => setIsFleetioModalOpen(true)}
                     className="px-3 py-1 bg-cyan-600 hover:bg-cyan-500 text-slate-950 font-bold rounded-lg cursor-pointer transition text-[11px] flex items-center gap-1.5 shadow-sm shadow-cyan-950"
                   >
-                    <span>🔌 Connect Fleetio</span>
+                    <span>Connect Fleetio</span>
                   </button>
                 )}
 
-                {/* Dynamic Samsara Telematics Connection Status Badge */}
                 {isSamsaraConnected ? (
                   <button
                     onClick={() => setIsSamsaraModalOpen(true)}
                     className="px-3 py-1 bg-emerald-950/80 border border-emerald-500/50 hover:border-emerald-400 text-emerald-300 rounded-lg cursor-pointer transition text-[11px] flex items-center gap-1.5 shadow-sm shadow-emerald-950"
-                    title="Samsara Telematics & DVIR sync active. Click to manage settings."
+                    title="Samsara telematics sync active. Click to manage settings."
                   >
                     <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
                     <span>Samsara Synced</span>
@@ -635,9 +632,9 @@ const MainApp: React.FC = () => {
                   <button
                     onClick={() => setIsSamsaraModalOpen(true)}
                     className="px-3 py-1 bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-cyan-500/40 font-semibold rounded-lg cursor-pointer transition text-[11px] flex items-center gap-1.5"
-                    title="Connect Samsara Enterprise Telematics & DVIR sync"
+                    title="Connect Samsara telematics & exposure sync"
                   >
-                    <span>📡 Connect Samsara</span>
+                    <span>Connect Samsara</span>
                   </button>
                 )}
 

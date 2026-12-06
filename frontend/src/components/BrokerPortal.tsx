@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useRef } from "react";
-import { 
-  ShieldAlert, 
-  Building2, 
-  FileText, 
-  Share2, 
+import {
+  ShieldAlert,
+  Building2,
+  FileText,
+  Share2,
   ChevronRight,
   TrendingUp,
   DollarSign,
@@ -62,28 +62,28 @@ interface BrokerPortalProps {
 const WORKFLOW_STEPS = [
   {
     step: 1,
-    title: "Triage Open Recalls",
-    hint: "Spot high-risk & approaching-renewal accounts first",
+    title: "Triage Custody Gaps",
+    hint: "Spot open recalls & approaching renewals first",
   },
   {
     step: 2,
-    title: "Scrub VIN Schedule",
+    title: "Scrub VIN Custody",
     hint: "Check pre-bind or renewal VINs for open defects",
   },
   {
     step: 3,
-    title: "Underwriter Packet",
-    hint: "Review loss-control & rate-credit proof",
+    title: "Underwriter Record",
+    hint: "Review custody & rate-credit proof",
   },
   {
     step: 4,
-    title: "Client Summary",
-    hint: "Share co-branded risk findings with insureds",
+    title: "Client Custody Brief",
+    hint: "Share agency-branded findings with insureds",
   },
   {
     step: 5,
-    title: "Renewal Follow-Up",
-    hint: "Copy action note & track shop closeout",
+    title: "Closeout Follow-Up",
+    hint: "Copy action note & track shop verification",
   },
 ] as const;
 
@@ -92,23 +92,23 @@ const SAMPLE_ACCOUNT_VINS: Record<
   Array<{ vin: string; unit: string; status: "OPEN" | "CLEARED"; severity: string; recall: string }>
 > = {
   "vanguard-freight": [
-    { vin: "1FUJGLDR5MLKE1234", unit: "Unit #104 · '21 Freightliner Cascadia", status: "OPEN", severity: "NUCLEAR ($250k)", recall: "#23V-891 Steering Drag Link" },
-    { vin: "1FT8W1Y85PKA54321", unit: "Unit #219 · '23 Ford F-550", status: "OPEN", severity: "HIGH ($50k)", recall: "#24V-112 Brake Line Routing" },
-    { vin: "4V4NC9EH5LN248192", unit: "Unit #088 · '20 Volvo VNL 860", status: "CLEARED", severity: "VERIFIED CLEAN", recall: "No Open NHTSA Recalls" },
+    { vin: "1FUJGLDR5MLKE1234", unit: "Unit #104 · '21 Freightliner Cascadia", status: "OPEN", severity: "OPEN CUSTODY ($250k)", recall: "#23V-891 Steering Drag Link" },
+    { vin: "1FT8W1Y85PKA54321", unit: "Unit #219 · '23 Ford F-550", status: "OPEN", severity: "OPEN CUSTODY ($50k)", recall: "#24V-112 Brake Line Routing" },
+    { vin: "4V4NC9EH5LN248192", unit: "Unit #088 · '20 Volvo VNL 860", status: "CLEARED", severity: "CUSTODY VERIFIED", recall: "No Open NHTSA Recalls" },
   ],
   "apex-logistics": [
-    { vin: "3AKJHHDR8NSLM4410", unit: "Unit #302 · '22 Freightliner Cascadia", status: "OPEN", severity: "NUCLEAR ($250k)", recall: "#23V-891 Steering Drag Link" },
-    { vin: "1XPWD49X1ND778912", unit: "Unit #315 · '22 Peterbilt 579", status: "CLEARED", severity: "VERIFIED CLEAN", recall: "Remedy #23V-402 Closed" },
+    { vin: "3AKJHHDR8NSLM4410", unit: "Unit #302 · '22 Freightliner Cascadia", status: "OPEN", severity: "OPEN CUSTODY ($250k)", recall: "#23V-891 Steering Drag Link" },
+    { vin: "1XPWD49X1ND778912", unit: "Unit #315 · '22 Peterbilt 579", status: "CLEARED", severity: "CUSTODY VERIFIED", recall: "Remedy #23V-402 Closed" },
   ],
   "titan-hauling": [
-    { vin: "1XKDD49X5PJ901234", unit: "Unit #501 · '23 Kenworth T680", status: "OPEN", severity: "NUCLEAR ($250k)", recall: "#23V-838 Air Brake Diaphragm" },
-    { vin: "2NKHHM6X7PM883412", unit: "Unit #518 · '23 Peterbilt 567", status: "OPEN", severity: "NUCLEAR ($250k)", recall: "#23V-838 Air Brake Diaphragm" },
+    { vin: "1XKDD49X5PJ901234", unit: "Unit #501 · '23 Kenworth T680", status: "OPEN", severity: "OPEN CUSTODY ($250k)", recall: "#23V-838 Air Brake Diaphragm" },
+    { vin: "2NKHHM6X7PM883412", unit: "Unit #518 · '23 Peterbilt 567", status: "OPEN", severity: "OPEN CUSTODY ($250k)", recall: "#23V-838 Air Brake Diaphragm" },
   ],
   "summit-regional": [
-    { vin: "1FUJHHDR6PLNB6651", unit: "Unit #701 · '23 Freightliner M2", status: "CLEARED", severity: "VERIFIED CLEAN", recall: "0 Open Recalls · Cert Ready" },
+    { vin: "1FUJHHDR6PLNB6651", unit: "Unit #701 · '23 Freightliner M2", status: "CLEARED", severity: "CUSTODY VERIFIED", recall: "0 Open Recalls · Cert Ready" },
   ],
   "metro-delivery": [
-    { vin: "1F66F5KY4N0A11920", unit: "Unit #12 · '22 Ford Strip Chassis", status: "OPEN", severity: "LOW ($10k)", recall: "#24E-019 Instrument Cluster" },
+    { vin: "1F66F5KY4N0A11920", unit: "Unit #12 · '22 Ford Strip Chassis", status: "OPEN", severity: "OPEN CUSTODY ($10k)", recall: "#24E-019 Instrument Cluster" },
   ],
 };
 
@@ -155,11 +155,12 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
   const [isScrubbingVins, setIsScrubbingVins] = useState<boolean>(false);
 
   useEffect(() => {
-    document.title = "RECALLLOGIC — Enterprise Loss Control System";
+    document.title = "RECALLLOGIC — Single Chain of Custody Broker Command";
 
     trackEvent({
       event: "sandbox_opened",
       portal: "broker",
+      metadata: { framing: "single_chain_of_custody" },
     });
 
     const rawSearch = window.location.search.replace(/&;/g, "&").replace(/\]\(https?:.*$/i, "");
@@ -218,7 +219,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
 
     const fetchBrokerPortfolio = async () => {
       const API_BASE_URL = import.meta.env.VITE_API_URL || "https://recalllogic-api.onrender.com";
-      
+
       const mockClients = [
         { id: "vanguard-freight", name: "Vanguard Freight Lines", tier: "ENTERPRISE TIER" },
         { id: "apex-logistics", name: "Apex Logistics & Freight", tier: "ENTERPRISE TIER" },
@@ -273,10 +274,10 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
             : 98,
         riskTier:
           client.id === "titan-hauling"
-            ? "HIGH RISK / NUCLEAR EXPOSURE"
+            ? "OPEN EXPOSURE • HIGH PRIORITY"
             : client.id === "vanguard-freight" || client.id === "apex-logistics"
-            ? "STANDARD"
-            : "PREFERRED",
+            ? "STANDARD CUSTODY"
+            : "VERIFIED CUSTODY",
         nuclearLiabilityCount:
           client.id === "vanguard-freight" ||
           client.id === "apex-logistics" ||
@@ -295,8 +296,8 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
           client.id === "vanguard-freight" ||
           client.id === "apex-logistics" ||
           client.id === "titan-hauling"
-            ? "Locked — Resolve Recalls to Unlock 15% Credit"
-            : "15% Optimal Credit",
+            ? "Pending Closeout Proof for 15% Credit"
+            : "15% Credit Evidence Ready",
         hasNuclearRecall:
           client.id === "vanguard-freight" ||
           client.id === "apex-logistics" ||
@@ -338,7 +339,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
             : client.id === "apex-logistics"
             ? ["fleetio", "samsara"]
             : client.id === "titan-hauling"
-            ? ["geotab"]
+            ? ["samsara"]
             : ["fleetio"],
         renewalDays:
           client.id === "vanguard-freight"
@@ -352,12 +353,12 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
             : 62,
         remediationStage:
           client.id === "titan-hauling"
-            ? "Urgent Shop Closeout Needed"
+            ? "Open Custody • Shop Closeout Needed"
             : client.id === "vanguard-freight" || client.id === "apex-logistics"
-            ? "Dealer Remedy Scheduled"
+            ? "Custody In Shop • Remedy Scheduled"
             : client.id === "metro-delivery"
             ? "Minor Notice Queued"
-            : "Renewal Packet Ready",
+            : "Custody Verified • Renewal Ready",
       });
 
       if (urlParams.get("demo") === "true") {
@@ -380,19 +381,19 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
               openRecalls: data.open_recalls ?? (client.id === "vanguard-freight" ? 2 : 0),
               clearedRecalls: Math.max(0, (data.total_vins || 100) - (data.open_recalls || 0)),
               safetyScore: data.safety_score ?? (client.id === "vanguard-freight" ? 82 : 85),
-              riskTier: data.risk_tier || (client.id === "vanguard-freight" ? "NUCLEAR RISK" : "PREFERRED"),
+              riskTier: data.risk_tier || (client.id === "vanguard-freight" ? "OPEN EXPOSURE" : "VERIFIED CUSTODY"),
               nuclearLiabilityCount: data.nuclear_liability_count ?? (client.id === "vanguard-freight" ? 1 : 0),
               financialExposureUsd: data.financial_exposure_usd ?? (client.id === "vanguard-freight" ? 250000 : 0),
-              underwriterDiscount: data.underwriter_discount_eligibility || (client.id === "vanguard-freight" ? "Locked — Resolve Recalls for 15% Credit" : "Standard Rates"),
+              underwriterDiscount: data.underwriter_discount_eligibility || (client.id === "vanguard-freight" ? "Pending Closeout Proof for 15% Credit" : "Standard Underwriting"),
               hasNuclearRecall: (data.nuclear_liability_count ?? (client.id === "vanguard-freight" ? 1 : 0)) > 0,
               nuclearCampaign: (data.nuclear_liability_count || client.id === "vanguard-freight") ? "Campaign #23V-891" : undefined,
               nuclearComponent: (data.nuclear_liability_count || client.id === "vanguard-freight") ? "STEERING AXLE DRAG LINK" : undefined,
               recallPenalty: data.breakdown?.recall_penalty ?? 11,
               maintenancePenalty: data.breakdown?.maintenance_penalty ?? 7,
               telematicsPenalty: data.breakdown?.telematics_penalty ?? 0,
-              connectedProviders: client.id === "vanguard-freight" ? ["fleetio", "samsara"] : client.id === "apex-logistics" ? ["fleetio", "samsara"] : client.id === "titan-hauling" ? ["geotab"] : ["fleetio"],
+              connectedProviders: client.id === "vanguard-freight" ? ["fleetio", "samsara"] : client.id === "apex-logistics" ? ["fleetio", "samsara"] : client.id === "titan-hauling" ? ["samsara"] : ["fleetio"],
               renewalDays: 30,
-              remediationStage: "Active Monitoring",
+              remediationStage: "Custody Monitoring Active",
             };
           } catch {
             return getFallbackAccount(client);
@@ -411,7 +412,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     trackEvent({
       event: "broker_workflow_step_selected",
       portal: "broker",
-      metadata: { step: stepNumber },
+      metadata: { step: stepNumber, framing: "single_chain_of_custody" },
     });
 
     if (stepNumber === 1) {
@@ -467,7 +468,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     SAMPLE_ACCOUNT_VINS["vanguard-freight"];
 
   const followUpDraft = inspectedAccount
-    ? `Hi ${inspectedAccount.name} Team — ahead of your renewal (${inspectedAccount.renewalDays ?? 30} days out), ${displayBrokerageName} ran a live NHTSA safety recall check across your ${inspectedAccount.totalVins} monitored VINs. We flagged ${inspectedAccount.openRecalls} open recall item(s)${inspectedAccount.nuclearCampaign ? ` (including ${inspectedAccount.nuclearCampaign})` : ""}. Once shop closeout is logged, we can attach your Defect Defense Certificate to support underwriting and renewal rate-credit review.`
+    ? `Hi ${inspectedAccount.name} Team — ahead of your renewal (${inspectedAccount.renewalDays ?? 30} days out), ${displayBrokerageName} reviewed the recall chain of custody across your ${inspectedAccount.totalVins} monitored VINs. We flagged ${inspectedAccount.openRecalls} open recall item(s)${inspectedAccount.nuclearCampaign ? ` (including ${inspectedAccount.nuclearCampaign})` : ""}. Once shop closeout and verification are logged, we can attach your Custody Certificate to support underwriting and renewal rate-credit review.`
     : "";
 
   const parsedVinList = parseVinBatch(rawVinInput);
@@ -495,7 +496,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     if (onAuditClient) {
       onAuditClient(clientName);
     } else {
-      const fleetUrl = new URL("/portal/fleet", window.location.origin);
+      const fleetUrl = new URL("/fleet", window.location.origin);
       fleetUrl.searchParams.set("demo", "true");
       fleetUrl.searchParams.set("fleet", clientName);
       fleetUrl.searchParams.set("from", "broker");
@@ -531,7 +532,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     });
     const openCount = tasks.filter((t) => t.compliance_status === "OPEN").length;
     setQuickScrubNote(
-      `Scrubbed ${vinsToCheck.length} VIN(s) for ${inspectedAccount.name}: ${openCount} open recall(s) found. Certificate preview exported.`
+      `Scrubbed ${vinsToCheck.length} VIN(s) for ${inspectedAccount.name}: ${openCount} open recall(s) found. Custody certificate preview exported.`
     );
   };
 
@@ -664,22 +665,22 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
   const getTierBadgeDetails = (score: number, hasNuclear: boolean) => {
     if (hasNuclear || score < 60) {
       return {
-        label: "NUCLEAR RISK • High Lawsuit Vulnerability",
+        label: "OPEN CUSTODY EXPOSURE • High Priority Review",
         colorClass: "bg-red-950 text-red-300 border-red-700/80"
       };
     } else if (score >= 85) {
       return {
-        label: "PREFERRED RISK • Eligible for 15% Rate Credit",
+        label: "VERIFIED CUSTODY • Eligible for 15% Credit",
         colorClass: "bg-emerald-950 text-emerald-300 border-emerald-700/80"
       };
     } else if (score >= 70) {
       return {
-        label: "STANDARD RISK • Baseline Renewal Rate",
+        label: "PARTIAL CUSTODY • Baseline Underwriting",
         colorClass: "bg-amber-950 text-amber-300 border-amber-700/80"
       };
     } else {
       return {
-        label: "ELEVATED EXPOSURE • Subject to Carrier Audit",
+        label: "ELEVATED EXPOSURE • Closeout Tracking Needed",
         colorClass: "bg-orange-950 text-orange-300 border-orange-700/80"
       };
     }
@@ -700,7 +701,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
               {displayBrokerageName}
             </h1>
             <span className="bg-cyan-950 text-cyan-400 text-[11px] px-2.5 py-0.5 rounded-full border border-cyan-800 font-mono">
-              PORTFOLIO COMMAND
+              SINGLE CHAIN OF CUSTODY • /BROKER
             </span>
             <span className="inline-flex items-center gap-1.5 text-emerald-400 text-[11px] font-mono bg-emerald-950/50 border border-emerald-800/60 px-2.5 py-0.5 rounded-full">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
@@ -708,7 +709,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
             </span>
           </div>
           <p className="text-slate-400 text-sm mt-1">
-            Pre-bind VIN scrubs, mid-term recall triage, underwriter packets, and renewal follow-ups for {displayBrokerageName}.
+            Pre-bind VIN scrubs, mid-term recall custody triage, underwriter packets, and renewal follow-ups for {displayBrokerageName}.
           </p>
         </div>
 
@@ -722,7 +723,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
             <span>Partner &amp; Fleet Plans</span>
           </button>
 
-          <button 
+          <button
             onClick={() => handleOpenIntegrationModal("vanguard-freight", "Vanguard Freight Lines")}
             className="flex items-center gap-1.5 bg-slate-900 border border-cyan-500/50 hover:bg-slate-800 text-cyan-300 px-3 py-2 rounded-lg text-xs font-semibold transition shadow-sm shadow-cyan-950 cursor-pointer whitespace-nowrap"
           >
@@ -743,9 +744,9 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
           >
             <Search className="w-3.5 h-3.5 text-emerald-400 shrink-0" /> Scrub 25 VINs → PDF
           </button>
-          
+
           <div className="flex items-center bg-slate-900 border border-slate-700 rounded-lg p-0.5 whitespace-nowrap">
-            <button 
+            <button
               type="button"
               onClick={async () => {
                 const onboardingLink = `${window.location.origin}/signup?broker=apex-risk&broker_name=${encodeURIComponent(displayBrokerageName)}`;
@@ -765,7 +766,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
               title="Copy client onboarding URL to clipboard"
             >
               <Share2 className={`w-3.5 h-3.5 ${isCopied ? "text-emerald-400" : "text-cyan-400"}`} />
-              <span>{isCopied ? "✓ Copied" : "Share Link"}</span>
+              <span>{isCopied ? "Copied" : "Share Link"}</span>
             </button>
 
             <span className="text-slate-700">|</span>
@@ -778,18 +779,14 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
                   portal: "broker",
                 });
                 const onboardingLink = `${window.location.origin}/signup?broker=apex-risk&broker_name=${encodeURIComponent(displayBrokerageName)}`;
-                const subject = encodeURIComponent("Action Required: Loss-Control Audit & Pre-Renewal Rate Credit");
+                const subject = encodeURIComponent("Recall Chain of Custody Review & Pre-Renewal Readiness");
                 const body = encodeURIComponent(
 `Hi Team,
 
-In preparation for upcoming commercial auto renewal negotiations with underwriters, ${displayBrokerageName} has provisioned an Underwriter Loss-Control Audit for your fleet.
+Ahead of upcoming commercial auto renewal negotiations, ${displayBrokerageName} has prepared a Recall Chain of Custody review for your fleet.
 
-Operating power units with open NHTSA safety recalls exposes your business to uninsurable punitive liability in highway litigation and triggers carrier rate surcharges.
-
-Please claim your fleet workspace to verify your units and defend up to a 15% rate credit at renewal:
-👉 ${onboardingLink}
-
-You can connect via API/webhook or upload your active VIN roster in under 60 seconds to certify zero open safety defects.
+Unaddressed safety recalls and unverified shop closeouts create clear operational and underwriting exposure. Please review your fleet workspace to verify open vs. closed recall status and support your renewal packet:
+${onboardingLink}
 
 Best regards,
 Commercial Transportation Risk Division
@@ -804,8 +801,8 @@ ${displayBrokerageName}`
               <span>Invite Client ↗</span>
             </button>
           </div>
-          
-          <button 
+
+          <button
             onClick={() => {
               trackEvent({
                 event: "portfolio_pdf_exported",
@@ -815,7 +812,7 @@ ${displayBrokerageName}`
             }}
             className="flex items-center gap-1.5 bg-cyan-600 hover:bg-cyan-500 text-white px-3.5 py-2 rounded-lg text-xs font-semibold shadow-lg shadow-cyan-900/40 transition cursor-pointer whitespace-nowrap"
           >
-            <FileText className="w-3.5 h-3.5 shrink-0" /> Export Portfolio Audit PDF
+            <FileText className="w-3.5 h-3.5 shrink-0" /> Export Portfolio Custody PDF
           </button>
         </div>
       </div>
@@ -826,7 +823,7 @@ ${displayBrokerageName}`
           <div className="flex items-center gap-2 text-xs">
             <Sparkles className="w-4 h-4 text-cyan-400 shrink-0" />
             <span className="font-bold text-white uppercase tracking-wider">
-              Daily Broker Workflow Sequence
+              Daily Broker Custody Workflow Sequence
             </span>
             <span className="text-slate-400 hidden md:inline">
               — Click a step to jump straight to that task
@@ -884,7 +881,7 @@ ${displayBrokerageName}`
         </div>
       </div>
 
-      {/* CRITICAL NUCLEAR LIABILITY ALERT BANNER */}
+      {/* CRITICAL CUSTODY EXPOSURE ALERT BANNER */}
       {nuclearAlerts.length > 0 && (
         <div className="mb-8 bg-red-950/60 border border-red-600/60 rounded-xl p-5 backdrop-blur-md">
           <div className="flex items-start gap-4">
@@ -892,14 +889,14 @@ ${displayBrokerageName}`
             <div className="flex-1">
               <div className="flex flex-wrap justify-between items-center gap-2">
                 <h3 className="text-lg font-bold text-red-200">
-                  ⚠️ {nuclearAlerts.length} High Liability Exposure Alert(s) Detected in Portfolio
+                  {nuclearAlerts.length} Open Recall Custody Alert(s) Detected in Portfolio
                 </h3>
                 <span className="bg-red-900/80 text-red-200 text-xs px-3 py-1 rounded font-mono font-semibold uppercase tracking-wider">
-                  UNDERWRITER RISK FLAG
+                  CUSTODY &amp; UNDERWRITING FLAG
                 </span>
               </div>
               <p className="text-red-300/80 text-sm mt-1">
-                Commercial policyholders in your book are operating vehicles with unaddressed, critical safety recalls (Brakes/Steering).
+                Accounts in your book have open safety recalls on safety-critical components without verified closeout in the custody log.
               </p>
 
               <div className="mt-4 space-y-2">
@@ -908,14 +905,14 @@ ${displayBrokerageName}`
                     <span className="font-semibold text-red-200">
                       {account.name}: <span className="font-mono text-red-300">{account.nuclearCampaign || "Campaign #23V-891"}</span> ({account.nuclearComponent || "CRITICAL SAFETY COMPONENT"})
                     </span>
-                    <button 
+                    <button
                       onClick={() => {
                         setInspectedClientId(account.id);
                         handleAuditClient(account.name, "alert_banner");
                       }}
                       className="text-xs bg-red-600 hover:bg-red-500 text-white px-3 py-1.5 rounded font-medium transition cursor-pointer whitespace-nowrap shrink-0"
                     >
-                      Audit Client Workspace →
+                      Audit Fleet Custody →
                     </button>
                   </div>
                 ))}
@@ -936,11 +933,11 @@ ${displayBrokerageName}`
           <p className="text-3xl font-bold text-white mt-2">{totalManagedVins}</p>
         </div>
 
-        {/* BOOK SAFETY SCORE */}
+        {/* BOOK CUSTODY SCORE */}
         <div className="bg-slate-900/80 border border-slate-800 p-5 rounded-xl relative">
           <div className="flex items-center justify-between">
-            <span className="text-slate-400 text-xs font-mono uppercase tracking-wider">BOOK SAFETY SCORE</span>
-            <button 
+            <span className="text-slate-400 text-xs font-mono uppercase tracking-wider">BOOK CUSTODY SCORE</span>
+            <button
               onClick={() => {
                 const next = !showScoreTooltip;
                 setShowScoreTooltip(next);
@@ -949,12 +946,12 @@ ${displayBrokerageName}`
                 }
               }}
               className="text-slate-400 hover:text-cyan-400 p-1 transition cursor-pointer"
-              title="Click to view actuarial calculation breakdown"
+              title="Click to view custody score breakdown"
             >
               <Info className="w-4 h-4" />
             </button>
           </div>
-          
+
           <div className="flex items-baseline gap-2 mt-2">
             <p className="text-3xl font-bold text-emerald-400">82</p>
             <span className="text-slate-500 text-sm font-mono">/ 100</span>
@@ -964,7 +961,7 @@ ${displayBrokerageName}`
             <div className="absolute top-16 left-0 right-0 z-50 p-5 bg-slate-900 border border-cyan-500/60 rounded-xl shadow-2xl shadow-cyan-950/80 text-xs w-[320px] md:w-[380px] backdrop-blur-lg">
               <div className="flex justify-between items-center border-b border-slate-800 pb-2 mb-3">
                 <span className="font-bold text-cyan-400 flex items-center gap-1.5 text-sm">
-                  <Info className="w-4 h-4" /> Actuarial Score Breakdown
+                  <Info className="w-4 h-4" /> Custody Score Breakdown
                 </span>
                 <button onClick={() => setShowScoreTooltip(false)} className="text-slate-400 hover:text-white cursor-pointer">
                   <X className="w-4 h-4" />
@@ -972,44 +969,44 @@ ${displayBrokerageName}`
               </div>
 
               <p className="text-slate-300 mb-3 leading-relaxed">
-                Measures portfolio-wide loss control compliance (<strong>NOT</strong> crash probability). 100 represents zero unaddressed recalls or maintenance defects.
+                Reflects portfolio recall custody completeness across detection, shop remediation, and verified closeout (<strong>NOT</strong> crash probability).
               </p>
 
               <div className="space-y-2 font-mono text-[11px] bg-slate-950 p-3 rounded-lg border border-slate-800">
                 <div className="flex justify-between text-slate-400 border-b border-slate-800 pb-1">
-                  <span>BASE COMPLIANCE SCORE:</span>
+                  <span>BASELINE CUSTODY SCORE:</span>
                   <span className="text-emerald-400 font-bold">100 PTS</span>
                 </div>
                 <div className="flex justify-between text-red-400">
-                  <span className="flex items-center gap-1"><ShieldAlert className="w-3 h-3" /> Recall Penalty (40% Wt):</span>
+                  <span className="flex items-center gap-1"><ShieldAlert className="w-3 h-3" /> Open Recall Exposure (40% Wt):</span>
                   <span>-{avgRecallDeduction} PTS</span>
                 </div>
                 <div className="flex justify-between text-amber-400">
-                  <span className="flex items-center gap-1"><Wrench className="w-3 h-3" /> Maint. Backlog (35% Wt):</span>
+                  <span className="flex items-center gap-1"><Wrench className="w-3 h-3" /> Pending Shop Closeout (35% Wt):</span>
                   <span>-{avgMaintDeduction} PTS</span>
                 </div>
                 <div className="flex justify-between text-slate-400">
-                  <span className="flex items-center gap-1"><Radio className="w-3 h-3" /> Telematics Style (25% Wt):</span>
+                  <span className="flex items-center gap-1"><Radio className="w-3 h-3" /> Telematics Alignment (25% Wt):</span>
                   <span>-0 PTS</span>
                 </div>
                 <div className="flex justify-between text-cyan-300 border-t border-slate-800 pt-1 font-bold">
-                  <span>CURRENT RATING:</span>
-                  <span>STANDARD RISK (82/100)</span>
+                  <span>CURRENT POSTURE:</span>
+                  <span>STANDARD CUSTODY (82/100)</span>
                 </div>
               </div>
 
               <div className="mt-3 p-2 bg-cyan-950/50 border border-cyan-800/60 rounded text-[11px] text-cyan-200">
-                💡 <strong>Underwriter Tip:</strong> Resolve active nuclear recalls to elevate this book to <strong>Preferred Tier (92/100)</strong>.
+                <strong>Underwriter Tip:</strong> Closing and verifying open recalls moves accounts toward <strong>Preferred Custody (92/100)</strong>.
               </div>
             </div>
           )}
         </div>
 
-        {/* PUNITIVE LIABILITY EXPOSURE */}
+        {/* OPEN LIABILITY EXPOSURE */}
         <div className="bg-slate-900/80 border border-slate-800 p-5 rounded-xl relative">
           <div className="flex items-center justify-between">
-            <span className="text-slate-400 text-xs font-mono uppercase tracking-wider">PUNITIVE LIABILITY EXPOSURE</span>
-            <button 
+            <span className="text-slate-400 text-xs font-mono uppercase tracking-wider">OPEN LIABILITY EXPOSURE</span>
+            <button
               onClick={() => {
                 const next = !showLiabilityTooltip;
                 setShowLiabilityTooltip(next);
@@ -1018,12 +1015,12 @@ ${displayBrokerageName}`
                 }
               }}
               className="text-slate-400 hover:text-red-400 p-1 transition cursor-pointer"
-              title="Click to view legal exposure calculation breakdown"
+              title="Click to view liability exposure breakdown"
             >
               <Info className="w-4 h-4" />
             </button>
           </div>
-          
+
           <p className="text-3xl font-bold text-red-400 mt-2">
             ${totalFinancialExposure.toLocaleString()}
           </p>
@@ -1032,7 +1029,7 @@ ${displayBrokerageName}`
             <div className="absolute top-16 right-0 z-50 p-5 bg-slate-900 border border-red-500/60 rounded-xl shadow-2xl shadow-red-950/90 text-xs w-[320px] md:w-[380px] backdrop-blur-lg">
               <div className="flex justify-between items-center border-b border-slate-800 pb-2 mb-3">
                 <span className="font-bold text-red-400 flex items-center gap-1.5 text-sm">
-                  <ShieldAlert className="w-4 h-4 text-red-500" /> Uninsurable Legal Exposure
+                  <ShieldAlert className="w-4 h-4 text-red-500" /> Unverified Recall Exposure
                 </span>
                 <button onClick={() => setShowLiabilityTooltip(false)} className="text-slate-400 hover:text-white cursor-pointer">
                   <X className="w-4 h-4" />
@@ -1040,12 +1037,12 @@ ${displayBrokerageName}`
               </div>
 
               <p className="text-slate-300 mb-3 leading-relaxed">
-                Estimated <strong>out-of-pocket court damages</strong> awarded in gross-negligence lawsuits when crashes involve unaddressed critical safety recalls. Standard insurance policies <strong>DO NOT</strong> cover punitive penalties.
+                Estimated exposure tied to safety-critical recalls that remain open or lack verified shop closeout in the custody chain.
               </p>
 
               <div className="space-y-2 font-mono text-[11px] bg-slate-950 p-3 rounded-lg border border-slate-800">
                 <div className="flex justify-between text-slate-400 border-b border-slate-800 pb-1">
-                  <span>PORTFOLIO NUCLEAR RECALLS:</span>
+                  <span>ACCOUNTS WITH OPEN ALERTS:</span>
                   <span className="text-red-400 font-bold">{nuclearAlerts.length} ACTIVE</span>
                 </div>
                 <div className="flex justify-between text-slate-300">
@@ -1061,20 +1058,20 @@ ${displayBrokerageName}`
                   <span className="text-red-400 font-bold">$500,000</span>
                 </div>
                 <div className="flex justify-between text-red-400 border-t border-slate-800 pt-1 font-bold">
-                  <span>TOTAL UNINSURABLE RISK:</span>
+                  <span>TOTAL OPEN EXPOSURE:</span>
                   <span>${totalFinancialExposure.toLocaleString()} USD</span>
                 </div>
               </div>
 
               <div className="mt-3 p-2 bg-red-950/60 border border-red-800/80 rounded text-[11px] text-red-200">
-                ⚖️ <strong>Legal Impact:</strong> Automated maintenance &amp; work-order tracking logs recall remediation to shops, proving due diligence and eliminating punitive lawsuit liability.
+                <strong>Custody Impact:</strong> Linking recall detection to maintenance work orders and verified completion creates an auditable record of remediation.
               </div>
             </div>
           )}
         </div>
       </div>
 
-      {/* DAILY BROKER WORKFLOW INSPECTOR (STEPS 2, 3, 4 & 5) */}
+      {/* DAILY BROKER CUSTODY INSPECTOR (STEPS 2, 3, 4 & 5) */}
       {inspectedAccount && (
         <div
           ref={workflowWorkspaceRef}
@@ -1083,7 +1080,7 @@ ${displayBrokerageName}`
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-800 pb-4">
             <div>
               <span className="text-[11px] font-mono text-cyan-400 uppercase tracking-wider">
-                ACTIVE ACCOUNT WORKFLOW · {inspectedAccount.remediationStage || "Active Monitoring"}
+                ACTIVE ACCOUNT CUSTODY · {inspectedAccount.remediationStage || "Custody Monitoring Active"}
               </span>
               <h2 className="text-xl font-bold text-white mt-0.5">
                 {inspectedAccount.name}{" "}
@@ -1098,7 +1095,7 @@ ${displayBrokerageName}`
                 onClick={() => handleAuditClient(inspectedAccount.name, "account_card")}
                 className="px-3.5 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold transition cursor-pointer"
               >
-                Open Full Fleet Workspace →
+                Open Fleet Custody View →
               </button>
             </div>
           </div>
@@ -1109,10 +1106,10 @@ ${displayBrokerageName}`
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-mono font-bold text-white uppercase flex items-center gap-1.5">
                   <ClipboardList className="w-4 h-4 text-cyan-400" />
-                  2. Scrub VIN Schedule
+                  2. Scrub VIN Custody Schedule
                 </h3>
                 <span className="text-[11px] font-mono text-slate-400">
-                  Instant batch check before quoting or binding
+                  Check pre-bind or renewal VINs
                 </span>
               </div>
 
@@ -1144,7 +1141,7 @@ ${displayBrokerageName}`
                   type="text"
                   value={quickVinInput}
                   onChange={(e) => setQuickVinInput(e.target.value.toUpperCase())}
-                  placeholder="Paste additional VIN(s) to scrub for this client..."
+                  placeholder="Paste additional VIN(s) to scrub for this account..."
                   className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-slate-500 focus:border-cyan-400 outline-none"
                 />
                 <button
@@ -1159,7 +1156,7 @@ ${displayBrokerageName}`
               )}
             </div>
 
-            {/* RIGHT: UNDERWRITER PACKET, CLIENT SUMMARY & FOLLOW-UP (STEPS 3, 4 & 5) */}
+            {/* RIGHT: UNDERWRITER RECORD, CLIENT BRIEF & FOLLOW-UP (STEPS 3, 4 & 5) */}
             <div className="lg:col-span-5 bg-slate-950/80 border border-slate-800 rounded-xl p-4 flex flex-col justify-between space-y-4">
               <div className="space-y-3">
                 <div className="flex gap-1.5 font-mono text-[11px]">
@@ -1175,7 +1172,7 @@ ${displayBrokerageName}`
                         : "bg-slate-900 text-slate-400 hover:text-white"
                     }`}
                   >
-                    3. Underwriter Packet
+                    3. Underwriter Record
                   </button>
                   <button
                     type="button"
@@ -1189,7 +1186,7 @@ ${displayBrokerageName}`
                         : "bg-slate-900 text-slate-400 hover:text-white"
                     }`}
                   >
-                    4. Client Summary
+                    4. Client Brief
                   </button>
                   <button
                     type="button"
@@ -1210,10 +1207,10 @@ ${displayBrokerageName}`
                 {deliverableTab === "underwriter" && (
                   <div className="space-y-2 text-xs font-mono">
                     <p className="text-white font-bold">
-                      Underwriter Submission &amp; Rate-Credit Proof
+                      Underwriter Submission &amp; Custody Proof
                     </p>
                     <p className="text-slate-300 text-[11px] leading-relaxed">
-                      Shows {inspectedAccount.clearedRecalls} cleared units vs. {inspectedAccount.openRecalls} open recall(s) and documents how closed-loop shop proof unlocks up to a 15% renewal rate credit.
+                      Shows {inspectedAccount.clearedRecalls} cleared units vs. {inspectedAccount.openRecalls} open recall(s) and tracks verified remediation readiness for underwriting and renewal credits.
                     </p>
                     <div className="p-2.5 rounded bg-slate-900 border border-slate-800 text-[11px] text-cyan-300">
                       Status: {inspectedAccount.underwriterDiscount || "Standard Underwriting Review"}
@@ -1224,13 +1221,13 @@ ${displayBrokerageName}`
                 {deliverableTab === "client" && (
                   <div className="space-y-2 text-xs font-mono">
                     <p className="text-white font-bold">
-                      Co-Branded Client Risk Summary ({displayBrokerageName})
+                      Co-Branded Client Custody Brief ({displayBrokerageName})
                     </p>
                     <p className="text-slate-300 text-[11px] leading-relaxed">
-                      Share a clear, agency-branded snapshot with {inspectedAccount.name} highlighting high-severity recalls and next steps before renewal.
+                      Share an agency-branded custody summary with {inspectedAccount.name} highlighting open recall items, shop handoff status, and renewal readiness.
                     </p>
                     <div className="p-2.5 rounded bg-slate-900 border border-slate-800 text-[11px] text-emerald-300">
-                      Prepared by {displayBrokerageName} · Safety Score {inspectedAccount.safetyScore}/100
+                      Prepared by {displayBrokerageName} · Custody Score {inspectedAccount.safetyScore}/100
                     </div>
                   </div>
                 )}
@@ -1289,7 +1286,7 @@ ${displayBrokerageName}`
       <div ref={triageSectionRef} className="mb-4 scroll-mt-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
           <h2 className="text-sm font-mono text-slate-400 uppercase tracking-wider">
-            1. {displayBrokerageName.toUpperCase()} — CLIENT ACCOUNTS &amp; DAILY TRIAGE
+            1. {displayBrokerageName.toUpperCase()} — CLIENT ACCOUNTS &amp; CUSTODY TRIAGE
           </h2>
           <div className="flex items-center gap-2 font-mono text-xs">
             <button
@@ -1326,13 +1323,13 @@ ${displayBrokerageName}`
             const isInspected = account.id === inspectedAccount?.id;
 
             return (
-              <div 
-                key={account.id} 
+              <div
+                key={account.id}
                 className={`bg-slate-900/90 border rounded-xl p-6 transition-all ${
                   isInspected
                     ? "border-cyan-400 ring-1 ring-cyan-500/40"
-                    : account.hasNuclearRecall 
-                    ? "border-red-600/70 shadow-lg shadow-red-950/30" 
+                    : account.hasNuclearRecall
+                    ? "border-red-600/70 shadow-lg shadow-red-950/30"
                     : "border-slate-800 hover:border-slate-700"
                 }`}
               >
@@ -1348,21 +1345,21 @@ ${displayBrokerageName}`
                       )}
                       {account.connectedProviders && account.connectedProviders.map(p => (
                         <span key={p} className="bg-cyan-950/80 border border-cyan-800 text-cyan-300 text-[10px] font-mono px-1.5 py-0.2 rounded uppercase">
-                          🔌 {p}
+                          {p}
                         </span>
                       ))}
                     </div>
                   </div>
-                  
+
                   <div className="text-right">
                     <span className={`text-xs font-bold px-3 py-1 rounded-full border whitespace-nowrap ${
                       account.safetyScore >= 85 && !account.hasNuclearRecall
-                        ? "bg-emerald-950 text-emerald-400 border-emerald-800" 
+                        ? "bg-emerald-950 text-emerald-400 border-emerald-800"
                         : account.safetyScore >= 70 && !account.hasNuclearRecall
                         ? "bg-amber-950 text-amber-400 border-amber-800"
                         : "bg-red-950 text-red-400 border-red-800"
                     }`}>
-                      Safety Score: {account.safetyScore}/100
+                      Custody Score: {account.safetyScore}/100
                     </span>
                   </div>
                 </div>
@@ -1376,7 +1373,7 @@ ${displayBrokerageName}`
                 <div className="my-4 p-3.5 bg-slate-950 rounded-lg border border-slate-800/80 space-y-2">
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-slate-400 flex items-center gap-1.5">
-                      <DollarSign className="w-4 h-4 text-red-400" /> Punitive Liability Exposure:
+                      <DollarSign className="w-4 h-4 text-red-400" /> Open Recall Exposure:
                     </span>
                     <span className={`font-mono font-bold ${
                       (account.financialExposureUsd || 0) > 0 ? "text-red-400" : "text-emerald-400"
@@ -1387,14 +1384,12 @@ ${displayBrokerageName}`
 
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-slate-400 flex items-center gap-1.5">
-                      <TrendingUp className="w-4 h-4 text-emerald-400" /> Underwriter Rate Credit:
+                      <TrendingUp className="w-4 h-4 text-emerald-400" /> Underwriter Custody Status:
                     </span>
                     <span className={`font-mono font-medium ${
                       account.hasNuclearRecall ? "text-amber-400" : "text-emerald-400"
                     }`}>
-                      {account.hasNuclearRecall 
-                        ? "Locked — Resolve Recalls to Unlock 15% Credit" 
-                        : account.underwriterDiscount}
+                      {account.underwriterDiscount}
                     </span>
                   </div>
                 </div>
@@ -1404,9 +1399,9 @@ ${displayBrokerageName}`
                     <div className="flex items-start gap-2">
                       <CheckCircle2 className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
                       <div>
-                        <span className="font-bold text-cyan-300">Actionable Underwriter ROI:</span>
+                        <span className="font-bold text-cyan-300">Custody &amp; Renewal Action:</span>
                         <p className="text-slate-300 mt-0.5 leading-normal">
-                          Clearing <strong className="text-white font-mono">{account.nuclearCampaign || "active recall"}</strong> will remove <strong className="text-red-300">${(account.financialExposureUsd || 0).toLocaleString()}</strong> in punitive exposure, raising fleet score to <strong className="text-emerald-300">92/100</strong> and unlocking a <strong className="text-emerald-300">15% renewal premium credit</strong>.
+                          Completing and verifying <strong className="text-white font-mono">{account.nuclearCampaign || "active recall"}</strong> closes <strong className="text-red-300">${(account.financialExposureUsd || 0).toLocaleString()}</strong> in open recall exposure and strengthens renewal readiness.
                         </p>
                       </div>
                     </div>
@@ -1443,17 +1438,17 @@ ${displayBrokerageName}`
                     {isInspected ? "• Inspecting Above" : "Inspect VINs & Packet"}
                   </button>
                   <div className="flex gap-2">
-                    <button 
+                    <button
                       onClick={() => handleOpenIntegrationModal(account.id, account.name)}
                       className="text-xs font-medium text-slate-400 hover:text-cyan-300 border border-slate-800 px-2.5 py-1 rounded transition flex items-center gap-1 cursor-pointer whitespace-nowrap"
                     >
                       <Plug className="w-3 h-3 text-cyan-400" /> Sync Fleet Data
                     </button>
-                    <button 
+                    <button
                       onClick={() => handleAuditClient(account.name, "account_card")}
                       className="text-xs font-medium text-cyan-400 hover:text-cyan-300 flex items-center gap-1 transition cursor-pointer whitespace-nowrap"
                     >
-                      Audit Client Workspace <ChevronRight className="w-3.5 h-3.5" />
+                      Audit Fleet Custody <ChevronRight className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 </div>
@@ -1469,7 +1464,7 @@ ${displayBrokerageName}`
           <div className="bg-slate-900 border border-emerald-500/50 rounded-xl max-w-lg w-full p-6 shadow-2xl">
             <div className="flex justify-between items-center border-b border-slate-800 pb-3 mb-4">
               <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <Search className="w-4 h-4 text-emerald-400" /> Co-Branded 25-VIN Defect Defense Audit
+                <Search className="w-4 h-4 text-emerald-400" /> Co-Branded 25-VIN Custody Audit
               </h3>
               <button
                 onClick={() => setIsVinScrubModalOpen(false)}
@@ -1481,8 +1476,8 @@ ${displayBrokerageName}`
 
             <form onSubmit={handleRunInstantVinScrub} className="space-y-4 text-xs">
               <p className="text-slate-300 leading-relaxed">
-                Paste up to <strong>25 commercial VINs</strong> (one per line or comma-separated) to query live federal NHTSA vPIC &amp; ODI recall records and generate a co-branded{" "}
-                <strong className="text-emerald-400">{displayBrokerageName}</strong> Underwriter Loss-Control Certificate PDF.
+                Paste up to <strong>25 commercial VINs</strong> (one per line or comma-separated) to check federal NHTSA recall records and generate a co-branded{" "}
+                <strong className="text-emerald-400">{displayBrokerageName}</strong> Custody Certificate PDF.
               </p>
 
               <div>
@@ -1545,7 +1540,7 @@ ${displayBrokerageName}`
           <div className="bg-slate-900 border border-cyan-500/50 rounded-xl max-w-md w-full p-6 shadow-2xl">
             <div className="flex justify-between items-center border-b border-slate-800 pb-3 mb-4">
               <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <FileText className="w-4 h-4 text-cyan-400" /> Activate Brokerage Practice &amp; Audit PDF
+                <FileText className="w-4 h-4 text-cyan-400" /> Activate Brokerage Practice &amp; Custody PDF
               </h3>
               <button
                 onClick={() => setIsLeadModalOpen(false)}
@@ -1557,12 +1552,12 @@ ${displayBrokerageName}`
 
             {leadSubmitted ? (
               <div className="py-6 text-center text-emerald-400 font-semibold text-sm">
-                ✓ Co-branded Brokerage Practice workspace unlocked &amp; PDF exported!
+                Co-branded Brokerage Practice workspace unlocked &amp; PDF exported!
               </div>
             ) : (
               <form onSubmit={handleSubmitBrokerLead} className="space-y-4 text-xs">
                 <p className="text-slate-300 leading-relaxed">
-                  Enter your brokerage details to generate a co-branded Underwriter Loss Control PDF and provision your{" "}
+                  Enter your brokerage details to generate a co-branded Custody PDF and provision your{" "}
                   <strong className="text-emerald-400">Brokerage Practice ($995/mo — $100/mo credit per active fleet, $0/mo at 10 fleets)</strong> workspace.
                 </p>
                 <div>
