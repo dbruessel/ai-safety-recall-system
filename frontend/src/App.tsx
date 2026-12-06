@@ -92,6 +92,8 @@ const MainApp: React.FC = () => {
   const isBrokerRoutePath =
     pathname === '/broker' ||
     pathname.startsWith('/broker/') ||
+    pathname === '/portal/broker' ||
+    pathname.startsWith('/portal/broker/') ||
     pathname.includes('/audit/demo');
   const isDemoPath =
     isFleetRoutePath ||
@@ -117,8 +119,8 @@ const MainApp: React.FC = () => {
   // Navigation state for active workspace view
   const [activeView, setActiveView] = useState<'workspace' | 'broker_portal'>(() => {
     if (clientFleetParam || isSamsaraInviteParam) return 'workspace';
-    if (isFleetRoutePath) return 'workspace';
     if (isBrokerRoutePath || isBrokerUser) return 'broker_portal';
+    if (isFleetRoutePath) return 'workspace';
     return 'workspace';
   });
 
@@ -217,12 +219,12 @@ const MainApp: React.FC = () => {
       setActiveView('workspace');
       document.title = 'RecallLogic — Samsara Telematics Sync';
       setIsSamsaraModalOpen(true);
-    } else if (isFleetRoutePath) {
-      setActiveView('workspace');
-      document.title = 'RecallLogic — Fleet Chain of Custody';
     } else if (isBrokerRoutePath || isBrokerUser) {
       setActiveView('broker_portal');
       document.title = 'RecallLogic — Broker Custody Command';
+    } else if (isFleetRoutePath) {
+      setActiveView('workspace');
+      document.title = 'RecallLogic — Fleet Chain of Custody';
     } else {
       setActiveView('workspace');
       document.title = 'RecallLogic — Single Chain of Custody';

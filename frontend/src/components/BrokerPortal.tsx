@@ -59,6 +59,9 @@ interface BrokerPortalProps {
   onAuditClient?: (clientName: string) => void;
 }
 
+const API_BASE_URL =
+  import.meta.env.VITE_API_URL || "https://ai-safety-recall-system.onrender.com";
+
 const WORKFLOW_STEPS = [
   {
     step: 1,
@@ -92,23 +95,23 @@ const SAMPLE_ACCOUNT_VINS: Record<
   Array<{ vin: string; unit: string; status: "OPEN" | "CLEARED"; severity: string; recall: string }>
 > = {
   "vanguard-freight": [
-    { vin: "1FUJGLDR5MLKE1234", unit: "Unit #104 · '21 Freightliner Cascadia", status: "OPEN", severity: "OPEN CUSTODY ($250k)", recall: "#23V-891 Steering Drag Link" },
-    { vin: "1FT8W1Y85PKA54321", unit: "Unit #219 · '23 Ford F-550", status: "OPEN", severity: "OPEN CUSTODY ($50k)", recall: "#24V-112 Brake Line Routing" },
-    { vin: "4V4NC9EH5LN248192", unit: "Unit #088 · '20 Volvo VNL 860", status: "CLEARED", severity: "CUSTODY VERIFIED", recall: "No Open NHTSA Recalls" },
+    { vin: "1FUJGLDR5MLKE1234", unit: "Unit #104 · '21 Freightliner Cascadia", status: "OPEN", severity: "EXPOSED ($250k)", recall: "#23V-891 Steering Drag Link" },
+    { vin: "1FT8W1Y85PKA54321", unit: "Unit #219 · '23 Ford F-550", status: "OPEN", severity: "EXPOSED ($50k)", recall: "#24V-112 Brake Line Routing" },
+    { vin: "4V4NC9EH5LN248192", unit: "Unit #088 · '20 Volvo VNL 860", status: "CLEARED", severity: "VERIFIED", recall: "No Open NHTSA Recalls" },
   ],
   "apex-logistics": [
-    { vin: "3AKJHHDR8NSLM4410", unit: "Unit #302 · '22 Freightliner Cascadia", status: "OPEN", severity: "OPEN CUSTODY ($250k)", recall: "#23V-891 Steering Drag Link" },
-    { vin: "1XPWD49X1ND778912", unit: "Unit #315 · '22 Peterbilt 579", status: "CLEARED", severity: "CUSTODY VERIFIED", recall: "Remedy #23V-402 Closed" },
+    { vin: "3AKJHHDR8NSLM4410", unit: "Unit #302 · '22 Freightliner Cascadia", status: "OPEN", severity: "EXPOSED ($250k)", recall: "#23V-891 Steering Drag Link" },
+    { vin: "1XPWD49X1ND778912", unit: "Unit #315 · '22 Peterbilt 579", status: "CLEARED", severity: "VERIFIED", recall: "Remedy #23V-402 Closed" },
   ],
   "titan-hauling": [
-    { vin: "1XKDD49X5PJ901234", unit: "Unit #501 · '23 Kenworth T680", status: "OPEN", severity: "OPEN CUSTODY ($250k)", recall: "#23V-838 Air Brake Diaphragm" },
-    { vin: "2NKHHM6X7PM883412", unit: "Unit #518 · '23 Peterbilt 567", status: "OPEN", severity: "OPEN CUSTODY ($250k)", recall: "#23V-838 Air Brake Diaphragm" },
+    { vin: "1XKDD49X5PJ901234", unit: "Unit #501 · '23 Kenworth T680", status: "OPEN", severity: "EXPOSED ($250k)", recall: "#23V-838 Air Brake Diaphragm" },
+    { vin: "2NKHHM6X7PM883412", unit: "Unit #518 · '23 Peterbilt 567", status: "OPEN", severity: "EXPOSED ($250k)", recall: "#23V-838 Air Brake Diaphragm" },
   ],
   "summit-regional": [
-    { vin: "1FUJHHDR6PLNB6651", unit: "Unit #701 · '23 Freightliner M2", status: "CLEARED", severity: "CUSTODY VERIFIED", recall: "0 Open Recalls · Cert Ready" },
+    { vin: "1FUJHHDR6PLNB6651", unit: "Unit #701 · '23 Freightliner M2", status: "CLEARED", severity: "VERIFIED", recall: "0 Open Recalls · Cert Ready" },
   ],
   "metro-delivery": [
-    { vin: "1F66F5KY4N0A11920", unit: "Unit #12 · '22 Ford Strip Chassis", status: "OPEN", severity: "OPEN CUSTODY ($10k)", recall: "#24E-019 Instrument Cluster" },
+    { vin: "1F66F5KY4N0A11920", unit: "Unit #12 · '22 Ford Strip Chassis", status: "OPEN", severity: "EXPOSED ($10k)", recall: "#24E-019 Instrument Cluster" },
   ],
 };
 
@@ -184,13 +187,24 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       sanitizedCompany.includes("{{") ||
       sanitizedCompany.includes("}}");
 
+    const sessionCompany = (sessionStorage.getItem("rl_prospect_company") || "").trim();
+    const sessionEmail = (sessionStorage.getItem("rl_prospect_email") || "").trim().toLowerCase();
+
     if (!isUnreplacedTemplateVar) {
       setLeadBrokerage(sanitizedCompany);
+    } else if (sessionCompany && !sessionCompany.includes("{{")) {
+      setLeadBrokerage(sessionCompany);
+    }
+
+    if (sessionEmail && sessionEmail.includes("@")) {
+      setLeadEmail(sessionEmail);
     }
 
     if (paramEmail && paramEmail.includes("@") && !paramEmail.includes("{{")) {
       const cleanEmail = paramEmail.replace(/[\]\)]+$/g, "").trim().toLowerCase();
-      const cleanCompany = !isUnreplacedTemplateVar ? sanitizedCompany : "Independent Brokerage / MGA";
+      const cleanCompany = !isUnreplacedTemplateVar
+        ? sanitizedCompany
+        : sessionCompany || "Independent Brokerage / MGA";
       setLeadEmail(cleanEmail);
       setLeadBrokerage(cleanCompany);
 
@@ -218,8 +232,6 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     }
 
     const fetchBrokerPortfolio = async () => {
-      const API_BASE_URL = import.meta.env.VITE_API_URL || "https://recalllogic-api.onrender.com";
-
       const mockClients = [
         { id: "vanguard-freight", name: "Vanguard Freight Lines", tier: "ENTERPRISE TIER" },
         { id: "apex-logistics", name: "Apex Logistics & Freight", tier: "ENTERPRISE TIER" },
@@ -456,6 +468,18 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
   const displayBrokerageName =
     leadBrokerage && leadBrokerage !== "Independent Brokerage / MGA" ? leadBrokerage : "Apex Risk Brokers";
 
+  const brokerSlug = displayBrokerageName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "") || "broker-partner";
+
+  const buildBrokerInviteUrl = () => {
+    const inviteUrl = new URL("/signup", window.location.origin);
+    inviteUrl.searchParams.set("broker", brokerSlug);
+    inviteUrl.searchParams.set("broker_name", displayBrokerageName);
+    return inviteUrl.toString();
+  };
+
   const visibleAccounts = actionNeededOnly
     ? clientAccounts.filter((a) => a.openRecalls > 0 || a.hasNuclearRecall)
     : clientAccounts;
@@ -498,7 +522,8 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     } else {
       const fleetUrl = new URL("/fleet", window.location.origin);
       fleetUrl.searchParams.set("demo", "true");
-      fleetUrl.searchParams.set("fleet", clientName);
+      fleetUrl.searchParams.set("org", clientName);
+      fleetUrl.searchParams.set("company", displayBrokerageName);
       fleetUrl.searchParams.set("from", "broker");
       window.location.href = fleetUrl.toString();
     }
@@ -749,10 +774,11 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
             <button
               type="button"
               onClick={async () => {
-                const onboardingLink = `${window.location.origin}/signup?broker=apex-risk&broker_name=${encodeURIComponent(displayBrokerageName)}`;
+                const onboardingLink = buildBrokerInviteUrl();
                 trackEvent({
                   event: "broker_onboarding_link_copied",
                   portal: "broker",
+                  metadata: { brokerage_name: displayBrokerageName },
                 });
                 try {
                   await navigator.clipboard.writeText(onboardingLink);
@@ -777,8 +803,9 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
                 trackEvent({
                   event: "broker_email_draft_opened",
                   portal: "broker",
+                  metadata: { brokerage_name: displayBrokerageName },
                 });
-                const onboardingLink = `${window.location.origin}/signup?broker=apex-risk&broker_name=${encodeURIComponent(displayBrokerageName)}`;
+                const onboardingLink = buildBrokerInviteUrl();
                 const subject = encodeURIComponent("Recall Chain of Custody Review & Pre-Renewal Readiness");
                 const body = encodeURIComponent(
 `Hi Team,
