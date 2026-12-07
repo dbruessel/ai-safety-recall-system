@@ -50,7 +50,6 @@ interface ClientAccount {
   recallPenalty?: number;
   maintenancePenalty?: number;
   telematicsPenalty?: number;
-  connectedProviders?: string[];
   renewalDays?: number;
   remediationStage?: string;
 }
@@ -95,23 +94,23 @@ const SAMPLE_ACCOUNT_VINS: Record<
   Array<{ vin: string; unit: string; status: "OPEN" | "CLEARED"; severity: string; recall: string }>
 > = {
   "vanguard-freight": [
-    { vin: "1FUJGLDR5MLKE1234", unit: "Unit #104 · '21 Freightliner Cascadia", status: "OPEN", severity: "EXPOSED ($250k)", recall: "#23V-891 Steering Drag Link" },
-    { vin: "1FT8W1Y85PKA54321", unit: "Unit #219 · '23 Ford F-550", status: "OPEN", severity: "EXPOSED ($50k)", recall: "#24V-112 Brake Line Routing" },
-    { vin: "4V4NC9EH5LN248192", unit: "Unit #088 · '20 Volvo VNL 860", status: "CLEARED", severity: "VERIFIED", recall: "No Open NHTSA Recalls" },
+    { vin: "1FUJGLDR5MLKE1234", unit: "Unit #104 · \x2721 Freightliner Cascadia", status: "OPEN", severity: "EXPOSED ($250k)", recall: "#23V-891 Steering Drag Link" },
+    { vin: "1FT8W1Y85PKA54321", unit: "Unit #219 · \x2723 Ford F-550", status: "OPEN", severity: "EXPOSED ($50k)", recall: "#24V-112 Brake Line Routing" },
+    { vin: "4V4NC9EH5LN248192", unit: "Unit #088 · \x2720 Volvo VNL 860", status: "CLEARED", severity: "VERIFIED", recall: "No Open NHTSA Recalls" },
   ],
   "apex-logistics": [
-    { vin: "3AKJHHDR8NSLM4410", unit: "Unit #302 · '22 Freightliner Cascadia", status: "OPEN", severity: "EXPOSED ($250k)", recall: "#23V-891 Steering Drag Link" },
-    { vin: "1XPWD49X1ND778912", unit: "Unit #315 · '22 Peterbilt 579", status: "CLEARED", severity: "VERIFIED", recall: "Remedy #23V-402 Closed" },
+    { vin: "3AKJHHDR8NSLM4410", unit: "Unit #302 · \x2722 Freightliner Cascadia", status: "OPEN", severity: "EXPOSED ($250k)", recall: "#23V-891 Steering Drag Link" },
+    { vin: "1XPWD49X1ND778912", unit: "Unit #315 · \x2722 Peterbilt 579", status: "CLEARED", severity: "VERIFIED", recall: "Remedy #23V-402 Closed" },
   ],
   "titan-hauling": [
-    { vin: "1XKDD49X5PJ901234", unit: "Unit #501 · '23 Kenworth T680", status: "OPEN", severity: "EXPOSED ($250k)", recall: "#23V-838 Air Brake Diaphragm" },
-    { vin: "2NKHHM6X7PM883412", unit: "Unit #518 · '23 Peterbilt 567", status: "OPEN", severity: "EXPOSED ($250k)", recall: "#23V-838 Air Brake Diaphragm" },
+    { vin: "1XKDD49X5PJ901234", unit: "Unit #501 · \x2723 Kenworth T680", status: "OPEN", severity: "EXPOSED ($250k)", recall: "#23V-838 Air Brake Diaphragm" },
+    { vin: "2NKHHM6X7PM883412", unit: "Unit #518 · \x2723 Peterbilt 567", status: "OPEN", severity: "EXPOSED ($250k)", recall: "#23V-838 Air Brake Diaphragm" },
   ],
   "summit-regional": [
-    { vin: "1FUJHHDR6PLNB6651", unit: "Unit #701 · '23 Freightliner M2", status: "CLEARED", severity: "VERIFIED", recall: "0 Open Recalls · Cert Ready" },
+    { vin: "1FUJHHDR6PLNB6651", unit: "Unit #701 · \x2723 Freightliner M2", status: "CLEARED", severity: "VERIFIED", recall: "0 Open Recalls · Cert Ready" },
   ],
   "metro-delivery": [
-    { vin: "1F66F5KY4N0A11920", unit: "Unit #12 · '22 Ford Strip Chassis", status: "OPEN", severity: "EXPOSED ($10k)", recall: "#24E-019 Instrument Cluster" },
+    { vin: "1F66F5KY4N0A11920", unit: "Unit #12 · \x2722 Ford Strip Chassis", status: "OPEN", severity: "EXPOSED ($10k)", recall: "#24E-019 Instrument Cluster" },
   ],
 };
 
@@ -345,14 +344,6 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
             ? 14
             : 0,
         telematicsPenalty: 0,
-        connectedProviders:
-          client.id === "vanguard-freight"
-            ? ["fleetio", "samsara"]
-            : client.id === "apex-logistics"
-            ? ["fleetio", "samsara"]
-            : client.id === "titan-hauling"
-            ? ["samsara"]
-            : ["fleetio"],
         renewalDays:
           client.id === "vanguard-freight"
             ? 24
@@ -403,7 +394,6 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
               recallPenalty: data.breakdown?.recall_penalty ?? 11,
               maintenancePenalty: data.breakdown?.maintenance_penalty ?? 7,
               telematicsPenalty: data.breakdown?.telematics_penalty ?? 0,
-              connectedProviders: client.id === "vanguard-freight" ? ["fleetio", "samsara"] : client.id === "apex-logistics" ? ["fleetio", "samsara"] : client.id === "titan-hauling" ? ["samsara"] : ["fleetio"],
               renewalDays: 30,
               remediationStage: "Custody Monitoring Active",
             };
@@ -730,11 +720,11 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
             </span>
             <span className="inline-flex items-center gap-1.5 text-emerald-400 text-[11px] font-mono bg-emerald-950/50 border border-emerald-800/60 px-2.5 py-0.5 rounded-full">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-              NHTSA Sync Active
+              NHTSA Custody Active
             </span>
           </div>
           <p className="text-slate-400 text-sm mt-1">
-            Pre-bind VIN scrubs, mid-term recall custody triage, underwriter packets, and renewal follow-ups for {displayBrokerageName}.
+            Renewal &amp; BOR VIN scrubs, open recall custody triage, underwriter packets, and client follow-ups for {displayBrokerageName}.
           </p>
         </div>
 
@@ -742,17 +732,17 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
           <button
             type="button"
             onClick={() => handleOpenPricing("header_button")}
-            className="flex items-center gap-1.5 bg-emerald-950/80 border border-emerald-600/70 hover:bg-emerald-900/90 text-emerald-300 px-3 py-2 rounded-lg text-xs font-bold transition shadow-sm cursor-pointer font-mono whitespace-nowrap"
+            className="flex items-center gap-1.5 bg-amber-500/15 border border-amber-400/70 hover:bg-amber-500/25 text-amber-300 px-3 py-2 rounded-lg text-xs font-bold transition shadow-sm cursor-pointer font-mono whitespace-nowrap"
           >
-            <CreditCard className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-            <span>Partner &amp; Fleet Plans</span>
+            <CreditCard className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            <span>Brokerage Plan ($995/mo)</span>
           </button>
 
           <button
             onClick={() => handleOpenIntegrationModal("vanguard-freight", "Vanguard Freight Lines")}
             className="flex items-center gap-1.5 bg-slate-900 border border-cyan-500/50 hover:bg-slate-800 text-cyan-300 px-3 py-2 rounded-lg text-xs font-semibold transition shadow-sm shadow-cyan-950 cursor-pointer whitespace-nowrap"
           >
-            <Plug className="w-3.5 h-3.5 text-cyan-400 shrink-0" /> Sync Fleet Data (API / CSV)
+            <Plug className="w-3.5 h-3.5 text-cyan-400 shrink-0" /> Upload Roster (CSV / API)
           </button>
 
           <button
@@ -806,13 +796,13 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
                   metadata: { brokerage_name: displayBrokerageName },
                 });
                 const onboardingLink = buildBrokerInviteUrl();
-                const subject = encodeURIComponent("Recall Chain of Custody Review & Pre-Renewal Readiness");
+                const subject = encodeURIComponent("Single Chain of Custody Review & Renewal Readiness");
                 const body = encodeURIComponent(
 `Hi Team,
 
-Ahead of upcoming commercial auto renewal negotiations, ${displayBrokerageName} has prepared a Recall Chain of Custody review for your fleet.
+Ahead of upcoming commercial auto renewal and BOR discussions, ${displayBrokerageName} has prepared a Single Chain of Custody recall review for your fleet.
 
-Unaddressed safety recalls and unverified shop closeouts create clear operational and underwriting exposure. Please review your fleet workspace to verify open vs. closed recall status and support your renewal packet:
+Unaddressed safety recalls and unverified shop closeouts create clear renewal and underwriting friction. Please review your fleet custody workspace to verify open vs. closed recall status and support your renewal packet:
 ${onboardingLink}
 
 Best regards,
@@ -1013,7 +1003,7 @@ ${displayBrokerageName}`
                   <span>-{avgMaintDeduction} PTS</span>
                 </div>
                 <div className="flex justify-between text-slate-400">
-                  <span className="flex items-center gap-1"><Radio className="w-3 h-3" /> Telematics Alignment (25% Wt):</span>
+                  <span className="flex items-center gap-1"><Radio className="w-3 h-3" /> Roster &amp; Audit Alignment (25% Wt):</span>
                   <span>-0 PTS</span>
                 </div>
                 <div className="flex justify-between text-cyan-300 border-t border-slate-800 pt-1 font-bold">
@@ -1119,12 +1109,45 @@ ${displayBrokerageName}`
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
+                onClick={() => handleOpenPricing("inspector_brokerage_plan")}
+                className="px-3.5 py-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/60 text-amber-300 text-xs font-mono font-bold transition cursor-pointer"
+              >
+                Brokerage Practice ($995/mo)
+              </button>
+              <button
+                type="button"
                 onClick={() => handleAuditClient(inspectedAccount.name, "account_card")}
                 className="px-3.5 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold transition cursor-pointer"
               >
                 Open Fleet Custody View →
               </button>
             </div>
+          </div>
+
+          {/* BROKERAGE PRACTICE CONVERSION STRIP */}
+          <div className="rounded-xl bg-amber-500/10 border border-amber-500/35 p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3 font-mono text-xs">
+            <div>
+              <p className="text-amber-200 font-bold">
+                Brokerage Practice: $995/mo — $100/mo credit per active client fleet ($0/mo net at 10 fleets)
+              </p>
+              <p className="text-[11px] text-slate-300 mt-0.5">
+                Use {displayBrokerageName} custody scrubs and certificates on renewals and BOR pitches to onboard active commercial fleets.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                trackEvent({
+                  event: "portfolio_pdf_exported",
+                  portal: "broker",
+                  metadata: { source: "inspector_tier_strip", account_name: inspectedAccount.name },
+                });
+                setIsLeadModalOpen(true);
+              }}
+              className="px-3.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs cursor-pointer shrink-0"
+            >
+              Launch Brokerage Custody →
+            </button>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -1370,11 +1393,6 @@ ${displayBrokerageName}`
                           Renews in {account.renewalDays}d
                         </span>
                       )}
-                      {account.connectedProviders && account.connectedProviders.map(p => (
-                        <span key={p} className="bg-cyan-950/80 border border-cyan-800 text-cyan-300 text-[10px] font-mono px-1.5 py-0.2 rounded uppercase">
-                          {p}
-                        </span>
-                      ))}
                     </div>
                   </div>
 
@@ -1469,7 +1487,7 @@ ${displayBrokerageName}`
                       onClick={() => handleOpenIntegrationModal(account.id, account.name)}
                       className="text-xs font-medium text-slate-400 hover:text-cyan-300 border border-slate-800 px-2.5 py-1 rounded transition flex items-center gap-1 cursor-pointer whitespace-nowrap"
                     >
-                      <Plug className="w-3 h-3 text-cyan-400" /> Sync Fleet Data
+                      <Plug className="w-3 h-3 text-cyan-400" /> Roster / CSV
                     </button>
                     <button
                       onClick={() => handleAuditClient(account.name, "account_card")}

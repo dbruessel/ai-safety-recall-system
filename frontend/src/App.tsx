@@ -100,8 +100,8 @@ const MainApp: React.FC = () => {
     isBrokerRoutePath ||
     searchParams.get('demo') === 'true';
 
-  // Check if invited client fleet or provider deep-link is present via query params
-  const clientFleetParam = searchParams.get('org') || searchParams.get('fleet');
+  // Check if invited client fleet or optional integration deep-link is present via query params
+  const clientFleetParam = searchParams.get('org') || paramsOrNull(searchParams, 'fleet');
   const rawProviderParam = (searchParams.get('provider') || '')
     .replace(/\]\(https?:.*$/i, '')
     .replace(/[\]\)]+$/g, '')
@@ -135,29 +135,23 @@ const MainApp: React.FC = () => {
   const [isSamsaraModalOpen, setIsSamsaraModalOpen] = useState(false);
   const [activeAdminModal, setActiveAdminModal] = useState<'team' | 'billing' | null>(null);
 
-  // Dynamic Fleetio Connection State (persisted per fleet, Dennis Enterprise Fleet pre-wired)
+  // Optional Fleetio Connection State (persisted per fleet)
   const [isFleetioConnected, setIsFleetioConnected] = useState<boolean>(() => {
-    const currentOrg = clientFleetParam || 'Dennis Enterprise Fleet';
-    const stored = localStorage.getItem(`fleetio_connected_${currentOrg}`);
-    const isDemo =
-      currentOrg.toLowerCase().includes('dennis') || currentOrg.toLowerCase().includes('demo');
-    return stored === 'true' || isDemo;
+    const currentOrg = clientFleetParam || 'Vanguard Freight Lines';
+    return localStorage.getItem(`fleetio_connected_${currentOrg}`) === 'true';
   });
 
-  // Dynamic Samsara Connection State (persisted per fleet)
+  // Optional Samsara Connection State (persisted per fleet)
   const [isSamsaraConnected, setIsSamsaraConnected] = useState<boolean>(() => {
-    const currentOrg = clientFleetParam || 'Dennis Enterprise Fleet';
+    const currentOrg = clientFleetParam || 'Vanguard Freight Lines';
     return localStorage.getItem(`samsara_connected_${currentOrg}`) === 'true';
   });
 
-  // Keep connection states synchronized whenever auditing fleet changes
+  // Keep optional integration states synchronized whenever auditing fleet changes
   useEffect(() => {
     const currentOrg = auditingFleetId || clientFleetParam || '';
     if (currentOrg) {
-      const storedFleetio = localStorage.getItem(`fleetio_connected_${currentOrg}`);
-      const isDemo =
-        currentOrg.toLowerCase().includes('dennis') || currentOrg.toLowerCase().includes('demo');
-      setIsFleetioConnected(storedFleetio === 'true' || isDemo);
+      setIsFleetioConnected(localStorage.getItem(`fleetio_connected_${currentOrg}`) === 'true');
       setIsSamsaraConnected(localStorage.getItem(`samsara_connected_${currentOrg}`) === 'true');
     }
   }, [auditingFleetId, clientFleetParam]);
@@ -201,14 +195,14 @@ const MainApp: React.FC = () => {
     if (isPrivacyPath) {
       document.title = 'RecallLogic — Privacy Policy';
     } else if (isSamsaraDocsPath) {
-      document.title = 'RecallLogic — Samsara Integration Docs';
+      document.title = 'RecallLogic — Optional Telematics Docs';
     } else if (isFleetioDocsPath) {
-      document.title = 'RecallLogic — Fleetio Integration Docs';
+      document.title = 'RecallLogic — Optional Maintenance Docs';
     } else if (auditedOrg) {
       setAuditingFleetId(auditedOrg);
       setActiveView('workspace');
       sessionStorage.setItem('current_fleet_name', auditedOrg);
-      document.title = `RecallLogic — ${auditedOrg} Chain of Custody`;
+      document.title = `RecallLogic — ${auditedOrg} Single Chain of Custody`;
       if (shouldConnectFleetio) {
         setIsFleetioModalOpen(true);
       }
@@ -217,14 +211,14 @@ const MainApp: React.FC = () => {
       }
     } else if (shouldConnectSamsara) {
       setActiveView('workspace');
-      document.title = 'RecallLogic — Samsara Telematics Sync';
+      document.title = 'RecallLogic — Single Chain of Custody';
       setIsSamsaraModalOpen(true);
     } else if (isBrokerRoutePath || isBrokerUser) {
       setActiveView('broker_portal');
       document.title = 'RecallLogic — Broker Custody Command';
     } else if (isFleetRoutePath) {
       setActiveView('workspace');
-      document.title = 'RecallLogic — Fleet Chain of Custody';
+      document.title = 'RecallLogic — Fleet Custody Workspace';
     } else {
       setActiveView('workspace');
       document.title = 'RecallLogic — Single Chain of Custody';
@@ -351,7 +345,7 @@ const MainApp: React.FC = () => {
 
   // UNRESTRICTED PUBLIC ACCESS: WHITE-LABELED UNDERWRITER EVIDENCE LOCKER
   if (isEvidenceLockerPath) {
-    let decodedFleetName = 'Dennis Enterprise Fleet';
+    let decodedFleetName = 'Vanguard Freight Lines';
     if (token.startsWith('rl_live_')) {
       try {
         let base64Str = token.replace('rl_live_', '');
@@ -360,7 +354,7 @@ const MainApp: React.FC = () => {
         }
         decodedFleetName = atob(base64Str);
       } catch {
-        decodedFleetName = 'Dennis Enterprise Fleet';
+        decodedFleetName = 'Vanguard Freight Lines';
       }
     }
 
@@ -433,7 +427,7 @@ const MainApp: React.FC = () => {
       const prefix = currentEmail.split('@')[0];
       return `${prefix.replace('.', ' ').replace('_', ' ').toUpperCase()} Fleet Co.`;
     }
-    return 'Dennis Enterprise Fleet';
+    return 'Vanguard Freight Lines';
   };
 
   const handleCheckout = async (
@@ -442,9 +436,9 @@ const MainApp: React.FC = () => {
     customCompany?: string
   ) => {
     const targetEmail = (customEmail || currentEmail || '').trim();
-    const rawCompany = customCompany || companyName || 'My Fleet Co.';
+    const rawCompany = customCompany || companyName || 'Vanguard Freight Lines';
     const targetCompany =
-      typeof rawCompany === 'string' ? rawCompany.trim() : 'My Fleet Co.';
+      typeof rawCompany === 'string' ? rawCompany.trim() : 'Vanguard Freight Lines';
 
     const brokerId =
       sessionStorage.getItem('broker_id') ||
@@ -459,6 +453,9 @@ const MainApp: React.FC = () => {
       console.error('Checkout blocked: User email missing.');
       return;
     }
+
+    const postCheckoutPath =
+      tierId === 'enterprise' ? '/broker' : `/fleet?tier=${encodeURIComponent(tierId)}`;
 
     try {
       const apiBaseUrl =
@@ -475,7 +472,9 @@ const MainApp: React.FC = () => {
           company_name: targetCompany,
           broker_id: brokerId,
           broker_name: brokerName,
-          success_url: `${window.location.origin}?checkout=success`,
+          success_url: `${window.location.origin}${postCheckoutPath}${
+            postCheckoutPath.includes('?') ? '&' : '?'
+          }checkout=success`,
           cancel_url: `${window.location.origin}?checkout=cancel`,
         }),
       });
@@ -563,7 +562,7 @@ const MainApp: React.FC = () => {
                   ? 'BROKER CUSTODY WORKSPACE'
                   : isFleetRoutePath
                   ? 'FLEET CUSTODY WORKSPACE'
-                  : 'Single Chain of Custody'}
+                  : 'SINGLE CHAIN OF CUSTODY'}
               </span>
             </div>
 
@@ -601,19 +600,19 @@ const MainApp: React.FC = () => {
 
           {/* ACTIVE CLIENT AUDIT BREADCRUMB BANNER */}
           {auditingFleetId && (
-            <div className="bg-cyan-950/40 border-b border-cyan-500/30 px-6 py-2.5 flex items-center justify-between text-xs font-mono text-cyan-300">
+            <div className="bg-cyan-950/40 border-b border-cyan-500/30 px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-cyan-300">
               <div className="flex items-center gap-2">
                 <span>Portfolio Custody Command &gt;</span>
                 <span className="font-bold text-white">
                   Auditing Custody: {auditingFleetId} [Read-Only Mode]
                 </span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {isFleetioConnected ? (
                   <button
                     onClick={() => setIsFleetioModalOpen(true)}
                     className="px-3 py-1 bg-emerald-950/80 border border-emerald-500/50 hover:border-emerald-400 text-emerald-300 rounded-lg cursor-pointer transition text-[11px] flex items-center gap-1.5 shadow-sm shadow-emerald-950"
-                    title="Fleetio maintenance sync active. Click to manage settings."
+                    title="Optional Fleetio sync active. Click to manage settings."
                   >
                     <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
                     <span>Fleetio Synced</span>
@@ -621,9 +620,10 @@ const MainApp: React.FC = () => {
                 ) : (
                   <button
                     onClick={() => setIsFleetioModalOpen(true)}
-                    className="px-3 py-1 bg-cyan-600 hover:bg-cyan-500 text-slate-950 font-bold rounded-lg cursor-pointer transition text-[11px] flex items-center gap-1.5 shadow-sm shadow-cyan-950"
+                    className="px-3 py-1 bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-cyan-500/40 font-semibold rounded-lg cursor-pointer transition text-[11px] flex items-center gap-1.5"
+                    title="Optional Fleetio work-order sync"
                   >
-                    <span>Connect Fleetio</span>
+                    <span>Optional: Fleetio</span>
                   </button>
                 )}
 
@@ -631,7 +631,7 @@ const MainApp: React.FC = () => {
                   <button
                     onClick={() => setIsSamsaraModalOpen(true)}
                     className="px-3 py-1 bg-emerald-950/80 border border-emerald-500/50 hover:border-emerald-400 text-emerald-300 rounded-lg cursor-pointer transition text-[11px] flex items-center gap-1.5 shadow-sm shadow-emerald-950"
-                    title="Samsara telematics sync active. Click to manage settings."
+                    title="Optional Samsara sync active. Click to manage settings."
                   >
                     <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
                     <span>Samsara Synced</span>
@@ -639,10 +639,10 @@ const MainApp: React.FC = () => {
                 ) : (
                   <button
                     onClick={() => setIsSamsaraModalOpen(true)}
-                    className="px-3 py-1 bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-cyan-500/40 font-semibold rounded-lg cursor-pointer transition text-[11px] flex items-center gap-1.5"
-                    title="Connect Samsara telematics & exposure sync"
+                    className="px-3 py-1 bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 font-semibold rounded-lg cursor-pointer transition text-[11px] flex items-center gap-1.5"
+                    title="Optional Samsara telemetry sync"
                   >
-                    <span>Connect Samsara</span>
+                    <span>Optional: Samsara</span>
                   </button>
                 )}
 
@@ -702,7 +702,7 @@ const MainApp: React.FC = () => {
       {/* UNIVERSAL SITE FOOTER */}
       <Footer />
 
-      {/* FLEETIO INTEGRATION MODAL */}
+      {/* OPTIONAL FLEETIO INTEGRATION MODAL */}
       {isFleetioModalOpen && (
         <FleetioIntegrationModal
           isOpen={isFleetioModalOpen}
@@ -713,7 +713,7 @@ const MainApp: React.FC = () => {
         />
       )}
 
-      {/* SAMSARA TELEMATICS INTEGRATION MODAL */}
+      {/* OPTIONAL SAMSARA TELEMATICS INTEGRATION MODAL */}
       {isSamsaraModalOpen && (
         <SamsaraIntegrationModal
           isOpen={isSamsaraModalOpen}
@@ -770,6 +770,10 @@ const MainApp: React.FC = () => {
     </div>
   );
 };
+
+function paramsOrNull(params: URLSearchParams, key: string): string | null {
+  return params.get(key);
+}
 
 export const App: React.FC = () => {
   return (

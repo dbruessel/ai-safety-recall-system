@@ -40,34 +40,34 @@ const CUSTODY_STAGES = [
   {
     step: '01',
     stage: 'CUSTODY CREATED',
-    title: 'Recall Detected on VIN',
+    title: 'Recall & VIN Match',
     system: 'NHTSA Recalls + RecallLogic',
     detail:
-      'Matches vehicle VINs against open federal recall campaigns and timestamps initial discovery for pre-bind, renewal, and fleet records.',
+      'Matches active VINs against federal NHTSA recall campaigns and timestamps initial discovery for pre-bind, renewal, and fleet custody records.',
   },
   {
     step: '02',
     stage: 'LIVE EXPOSURE TRACKED',
-    title: 'Telematics & Mileage Context',
-    system: 'Samsara / Fleet Telemetry',
+    title: 'Exposure & Mileage Context',
+    system: 'VIN Roster + Optional Telemetry',
     detail:
-      'Tracks active unit operation, mileage since detection, and safety signals so open exposure is quantified rather than guessed.',
+      'Tracks active unit operation, mileage context, and open recall duration so exposure is clear—working right away from VINs or optional telematics feeds.',
   },
   {
     step: '03',
-    stage: 'HANDOFF TO SHOP',
-    title: 'Maintenance & Work Order',
-    system: 'Fleetio / Shop Workflow',
+    stage: 'HANDOFF TO REMEDIATION',
+    title: 'Shop & Work-Order Routing',
+    system: 'Custody Log + Optional Shop Sync',
     detail:
-      'Moves recall and VIN context into shop work orders and repair queues so remediation is scheduled and tracked to completion.',
+      'Routes open recall items into shop work orders and remediation tracking (including optional Fleetio workflows) so repair progress is logged.',
   },
   {
     step: '04',
     stage: 'CUSTODY VERIFIED',
     title: 'Closeout & Underwriting Proof',
-    system: 'Audit Trail & Certificates',
+    system: 'RecallLogic Audit Certificates',
     detail:
-      'Documents verified closeout and ongoing status to support underwriting submissions, loss-control reviews, and renewal rate credits.',
+      'Packages verified closeout timestamps and open vs. cleared status into audit-ready records for renewals, BOR reviews, and underwriting.',
   },
 ];
 
@@ -94,7 +94,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   // AUTH / CERTIFICATE MODAL STATES
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
   const [authMode, setAuthMode] = useState<'signin' | 'claim'>('claim');
-  const [selectedTier, setSelectedTier] = useState<'standard' | 'professional' | 'enterprise'>(
+  const [selectedTier] = useState<'standard' | 'professional' | 'enterprise'>(
     'professional'
   );
   const [email, setEmail] = useState<string>('');
@@ -252,6 +252,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const jumpToPersonaAndAudit = (persona: 'broker' | 'fleet') => {
     setActivePersona(persona);
     document.getElementById('live-vin-audit')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const scrollToPricing = (personaContext: 'broker' | 'fleet', source: string) => {
+    setActivePersona(personaContext);
+    trackEvent({
+      event: 'pricing_section_jumped',
+      portal: 'landing',
+      metadata: { persona: personaContext, source },
+    });
+    document.getElementById('pricing')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   const handleBrokerLeadSubmit = async (e: React.FormEvent) => {
@@ -545,7 +555,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         metadata: { tier: 'custom_enterprise' },
       });
       window.location.href =
-        'mailto:dennis@recalllogic.ai?subject=RecallLogic%20National%20Enterprise%20%2F%20MGA%20Deployment&body=Hi%20Dennis%2C%0A%0AWe%20would%20like%20to%20scope%20an%20Enterprise%20deployment%20for%20our%20fleet%20%2F%20book.%0A%0ACompany%3A%20%0AEstimated%20Power%20Units%3A%20%0ACurrent%20Telematics%20%2F%20Maintenance%20System%3A%20';
+        'mailto:dennis@recalllogic.ai?subject=RecallLogic%20National%20Enterprise%20%2F%20MGA%20Deployment&body=Hi%20Dennis%2C%0A%0AWe%20would%20like%20to%20scope%20an%20Enterprise%20deployment%20for%20our%20fleet%20%2F%20book.%0A%0ACompany%3A%20%0AEstimated%20Power%20Units%3A%20%0ACurrent%20Roster%20%2F%20Shop%20Workflow%3A%20';
       return;
     }
 
@@ -581,14 +591,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       billing: '/ mo',
       badge: 'CHAIN OF CUSTODY',
       color: 'border-slate-800 bg-slate-900/50',
-      buttonText: 'Start Custody Tracking',
+      buttonText: 'Start Custody Tracking ($495/mo)',
       buttonStyle: 'bg-slate-800 text-slate-200 hover:bg-slate-700 font-bold',
       features: [
         'Up to 100 Monitored Power Units',
         'Continuous NHTSA Recall Detection & Timestamps',
         'CSV & Bulk VIN Roster Ingestion',
         'Open Recall & Exposure Liability Alerts',
-        'Standard Compliance & Audit Summary',
+        'Standard Custody & Audit Summary',
       ],
     },
     {
@@ -596,7 +606,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       backendTierId: 'professional',
       stripePriceId: import.meta.env.VITE_STRIPE_PRICE_PRO || '',
       name: 'Enterprise Fleet',
-      subtitle: 'Telematics + Maintenance Custody',
+      subtitle: 'Full Custody, Shop & Underwriting Proof',
       price: '$1,450',
       billing: '/ mo',
       badge: 'MOST POPULAR',
@@ -604,12 +614,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       popular: true,
       color:
         'border-[#06B6D4] bg-gradient-to-b from-[#06B6D4]/10 to-slate-900/80 shadow-[0_0_30px_rgba(6,182,212,0.15)]',
-      buttonText: 'Activate Fleet Custody',
+      buttonText: 'Activate Fleet Custody ($1,450/mo)',
       buttonStyle: 'bg-[#06B6D4] text-slate-950 hover:bg-cyan-400 font-bold',
       features: [
         'Up to 250 Monitored Power Units',
-        'Telematics & Maintenance Workflow Sync',
-        'Mileage-Since-Detection & Severity Triage',
+        'Shop Work-Order Handoff & Optional Syncs',
+        'Exposure & Closeout Timeline Tracking',
         'Verified Closeout & Underwriter PDF Certs',
         'Audit-Ready Remediation Evidence Locker',
       ],
@@ -619,7 +629,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       backendTierId: 'enterprise',
       stripePriceId: import.meta.env.VITE_STRIPE_PRICE_ENTERPRISE || '',
       name: 'Brokerage Practice',
-      subtitle: 'Portfolio Custody & Underwriting Proof',
+      subtitle: 'Renewals, BOR Pitches & Underwriting Proof',
       price: '$995',
       billing: '/ mo',
       badge: 'AGENCY PARTNER',
@@ -627,13 +637,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       popular: true,
       incentiveCallout: '$100/mo credit per active fleet — drops to $0/mo at 10 fleets',
       color: 'border-amber-500/40 bg-gradient-to-b from-amber-500/10 to-slate-900/80',
-      buttonText: 'Launch Brokerage Custody',
+      buttonText: 'Launch Brokerage Custody ($995/mo)',
       buttonStyle: 'bg-amber-500 text-slate-950 hover:bg-amber-400 font-bold',
       features: [
         '10 Client Fleet Workspaces Included',
-        'Pre-Bind & Renewal VIN Custody Scrubs',
+        'Renewal, BOR & Pre-Bind VIN Custody Scrubs',
         'Co-Branded Agency Risk Portal & PDF Certs',
-        'Open vs. Verified Remediation Snapshots',
+        'Open vs. Verified Closeout Snapshots',
         'Unlimited Producer & Account Exec Seats',
       ],
     },
@@ -652,13 +662,26 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       buttonStyle: 'bg-purple-600 text-white hover:bg-purple-500 font-bold',
       features: [
         '500+ Power Units / Unlimited Book Capacity',
-        'Custom Telematics & Maintenance Pipelines',
+        'Custom Workflow & Optional Partner Pipelines',
         'Dedicated Loss Control & Custody Reporting',
         'Custom Domain & Insurtech / Carrier Views',
         'SOC2 & Custom MSA / SLA Terms',
       ],
     },
   ];
+
+  const activeTierRecommendation =
+    activePersona === 'broker'
+      ? {
+          tierName: 'Brokerage Practice ($995/mo)',
+          detail: '$100/mo credit per active fleet ($0/mo at 10 fleets) — built for renewals, BOR pitches & underwriting proof.',
+          targetTier: pricingTiers[2],
+        }
+      : {
+          tierName: 'Enterprise Fleet ($1,450/mo) / Growth Fleet ($495/mo)',
+          detail: 'Continuous VIN custody, shop closeout tracking & audit certificates — no telematics or integration bottleneck required.',
+          targetTier: pricingTiers[1],
+        };
 
   return (
     <div className="min-h-screen bg-[#0B0F17] text-slate-100 font-sans selection:bg-[#06B6D4] selection:text-black overflow-x-hidden relative">
@@ -755,7 +778,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             )}
           </div>
 
-          <div className="shrink-0 flex items-center">
+          <div className="shrink-0 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => scrollToPricing(activePersona, 'navbar_plans')}
+              className="hidden sm:inline-block px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-emerald-300 border border-emerald-600/50 font-bold text-xs rounded-lg transition-all cursor-pointer font-mono whitespace-nowrap"
+            >
+              Plans &amp; Pricing
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -776,7 +806,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div className="text-center space-y-4 max-w-4xl mx-auto">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-950/80 border border-cyan-800/80 text-xs font-mono text-cyan-300 font-bold uppercase tracking-wider">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-            SINGLE CHAIN OF CUSTODY • TELEMATICS + MAINTENANCE + INSURTECH
+            SINGLE CHAIN OF CUSTODY • RECALL DETECTION TO VERIFIED CLOSEOUT PROOF
           </div>
 
           <h1 className="text-3xl sm:text-5xl font-extrabold text-white font-mono tracking-tight leading-tight">
@@ -784,7 +814,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </h1>
 
           <p className="text-sm sm:text-base text-slate-300 max-w-3xl mx-auto leading-relaxed">
-            RecallLogic links NHTSA recall detection, telematics mileage exposure, shop repair closeout, and underwriting proof into one unbroken custody chain—supporting pre-bind reviews, renewal rate-credit evidence, and clear fleet accountability.
+            RecallLogic connects federal NHTSA recall detection, active vehicle exposure, shop closeout tracking, and underwriting proof into one unbroken chain—supporting renewals, BOR pitches, and fleet safety without waiting on external integrations.
           </p>
 
           {/* TWO-PATH CUE: /BROKER VS /FLEET */}
@@ -795,11 +825,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               className="p-3.5 rounded-xl bg-slate-900/70 hover:bg-slate-900 border border-slate-800 hover:border-cyan-500/60 transition text-left cursor-pointer space-y-1"
             >
               <div className="flex items-center justify-between text-[11px] font-bold text-cyan-400 uppercase">
-                <span>/broker — Pre-Bind, Renewal &amp; Rate-Credit Proof</span>
+                <span>/broker — Renewals, BOR Pitches &amp; Underwriting Proof</span>
                 <span>Inspect Custody →</span>
               </div>
               <p className="text-xs text-slate-300 leading-snug">
-                Scrub pre-bind and renewal VIN schedules, see open vs. verified closeout custody, and document loss-control readiness for underwriters and rate-credit reviews.
+                Scrub renewal and submission VIN schedules, compare open vs. verified closeout custody, and back up agency recommendations—starting at $995/mo with $100/mo fleet credits.
               </p>
             </button>
 
@@ -809,29 +839,36 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               className="p-3.5 rounded-xl bg-slate-900/70 hover:bg-slate-900 border border-slate-800 hover:border-emerald-500/60 transition text-left cursor-pointer space-y-1"
             >
               <div className="flex items-center justify-between text-[11px] font-bold text-emerald-400 uppercase">
-                <span>/fleet — Commercial Fleet &amp; Safety Operations</span>
-                <span>Trace Handoffs →</span>
+                <span>/fleet — VIN Recall Tracking &amp; Shop Closeout</span>
+                <span>Trace Custody →</span>
               </div>
               <p className="text-xs text-slate-300 leading-snug">
-                Link VINs and mileage/telemetry context from Samsara, route shop work orders in workflows like Fleetio, and maintain a complete repair audit trail.
+                Match active VINs to NHTSA recalls, route shop work orders, and log verified repair proof right away—with optional Fleetio or telematics syncs when ready.
               </p>
             </button>
           </div>
 
-          {/* DIRECT PAGE ENTRY CTAS */}
+          {/* DIRECT PAGE ENTRY & PRICING CTAS */}
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2 font-mono text-xs">
-            <a
-              href="/fleet"
-              className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold transition shadow-lg shadow-emerald-950"
-            >
-              Explore /fleet Custody →
-            </a>
             <a
               href="/broker"
               className="px-5 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold transition shadow-lg shadow-cyan-950"
             >
               Explore /broker Custody →
             </a>
+            <a
+              href="/fleet"
+              className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold transition shadow-lg shadow-emerald-950"
+            >
+              Explore /fleet Custody →
+            </a>
+            <button
+              type="button"
+              onClick={() => scrollToPricing(activePersona, 'hero_compare_tiers')}
+              className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-300 border border-amber-500/40 font-bold transition cursor-pointer"
+            >
+              Compare Custody Tiers ($495–$1,450) ↓
+            </button>
           </div>
         </div>
 
@@ -1001,7 +1038,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
           {scanError && <p className="text-red-400 text-xs font-mono">{scanError}</p>}
 
-          {/* LIVE AUDIT SUMMARY BAR */}
+          {/* LIVE AUDIT SUMMARY BAR WITH TIER CONVERSION PATH */}
           {auditedTasks && auditSummary && (
             <div
               className={`p-5 rounded-xl border text-xs font-mono space-y-4 shadow-2xl transition-all ${
@@ -1035,25 +1072,26 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3 bg-slate-950/80 p-3.5 rounded-xl border border-slate-800">
                 <div>
                   <p className="text-xs font-bold text-white">
-                    {auditSummary.totalExposure > 0
-                      ? 'Establish Continuous Chain of Custody Across Your Fleet & Maintenance Stack'
-                      : 'Keep an Unbroken Chain of Custody From Recall Detection to Verified Repair'}
+                    Recommended Plan: {activeTierRecommendation.tierName}
                   </p>
                   <p className="text-[11px] text-slate-400 mt-0.5">
-                    Move from one-time VIN checks to ongoing telemetry exposure, work-order tracking, and audit records.
+                    {activeTierRecommendation.detail}
                   </p>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={() => {
-                      setSelectedTier('professional');
-                      setAuthMode('claim');
-                      setIsAuthModalOpen(true);
-                    }}
+                    onClick={() => scrollToPricing(activePersona, 'audit_result_view_plans')}
+                    className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-cyan-300 font-bold text-xs rounded-lg transition cursor-pointer"
+                  >
+                    Compare All Tiers ↓
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleTierCheckout(activeTierRecommendation.targetTier)}
                     className="px-4 py-2 bg-[#06B6D4] hover:bg-cyan-400 text-slate-950 font-bold text-xs rounded-lg transition cursor-pointer"
                   >
-                    Activate Continuous Custody →
+                    {activeTierRecommendation.targetTier.buttonText} →
                   </button>
                 </div>
               </div>
@@ -1062,7 +1100,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
       </section>
 
-      {/* SECTION 2: TELEMATICS + MAINTENANCE + INSURTECH FLYWHEEL */}
+      {/* SECTION 2: HOW THE CUSTODY CHAIN CONNECTS (RECALLLOGIC AS THE CORE CHAIN) */}
       <section className="py-14 bg-slate-950/80 border-y border-slate-800/80">
         <div className="max-w-6xl mx-auto px-4 sm:px-6">
           <div className="text-center max-w-3xl mx-auto mb-10 space-y-2">
@@ -1070,60 +1108,81 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               HOW THE CUSTODY CHAIN CONNECTS
             </span>
             <h2 className="text-2xl sm:text-3xl font-bold text-white font-mono">
-              Bridging Telematics, Maintenance, and Insurtech
+              One Unbroken Recall-to-Closeout Custody Chain
             </h2>
             <p className="text-slate-400 text-xs sm:text-sm leading-relaxed">
-              Telematics shows <strong className="text-white">active fleet movement and mileage</strong>, and shop tools track <strong className="text-white">work orders</strong>—RecallLogic connects recall detection, active exposure, repair execution, and compliance verification into one unbroken record.
+              RecallLogic matches active VINs against NHTSA recalls, links exposure and repair closeout across fleet and shop workflows, and packages verified custody proof—whether external telematics and shop tools are connected or not.
             </p>
           </div>
 
           <div className="grid md:grid-cols-3 gap-5 items-stretch font-mono">
-            {/* PILLAR 1: TELEMATICS */}
-            <div className="p-6 rounded-2xl bg-slate-900/50 border border-slate-800 space-y-3">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
-                <span className="text-[11px] font-bold text-slate-400 uppercase">
-                  1. TELEMATICS &amp; EXPOSURE
-                </span>
-                <span className="text-[10px] bg-slate-800 text-slate-300 px-2 py-0.5 rounded">
-                  Samsara / Fleet Telemetry
-                </span>
+            {/* STEP 1: VIN & EXPOSURE */}
+            <div className="p-6 rounded-2xl bg-slate-900/50 border border-slate-800 space-y-3 flex flex-col justify-between">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between border-b border-slate-800 pb-2.5 gap-2">
+                  <span className="text-[11px] font-bold text-slate-300 uppercase">
+                    1. VIN &amp; EXPOSURE TRACKING
+                  </span>
+                  <span className="text-[10px] bg-slate-800 text-slate-300 px-2 py-0.5 rounded whitespace-nowrap">
+                    VINs + Optional Telemetry
+                  </span>
+                </div>
+                <h3 className="text-base font-bold text-white">Active VINs &amp; Exposure Signal</h3>
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  Starts from any VIN roster or NHTSA check and adds mileage or operating context—working immediately without waiting on optional telematics syncs.
+                </p>
               </div>
-              <h3 className="text-base font-bold text-white">Active Fleet &amp; Mileage Signal</h3>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Provides active VINs, odometer/mileage context, and vehicle status so you see which recalled units are rolling and accumulating exposure while open.
-              </p>
+              <div className="pt-2 text-[11px] text-cyan-400">
+                ✓ Works standalone from VINs or CSV
+              </div>
             </div>
 
-            {/* PILLAR 2: MAINTENANCE */}
-            <div className="p-6 rounded-2xl bg-slate-900/50 border border-slate-800 space-y-3">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
-                <span className="text-[11px] font-bold text-slate-400 uppercase">
-                  2. MAINTENANCE EXECUTION
-                </span>
-                <span className="text-[10px] bg-slate-800 text-slate-300 px-2 py-0.5 rounded">
-                  Fleetio / Shop Workflows
-                </span>
+            {/* STEP 2: SHOP WORK ORDERS & CLOSEOUT */}
+            <div className="p-6 rounded-2xl bg-slate-900/50 border border-slate-800 space-y-3 flex flex-col justify-between">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between border-b border-slate-800 pb-2.5 gap-2">
+                  <span className="text-[11px] font-bold text-slate-300 uppercase">
+                    2. REMEDIATION &amp; CLOSEOUT
+                  </span>
+                  <span className="text-[10px] bg-slate-800 text-slate-300 px-2 py-0.5 rounded whitespace-nowrap">
+                    Shop Log · Optional Fleetio
+                  </span>
+                </div>
+                <h3 className="text-base font-bold text-white">Work Orders &amp; Repair Proof</h3>
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  Routes open recall items into shop remediation and tracks repair completion timestamps—with optional Fleetio workflow sync when desired.
+                </p>
               </div>
-              <h3 className="text-base font-bold text-white">Work Orders &amp; Repair Closeout</h3>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Carries open recall and VIN context into maintenance issues and work orders so repairs are scheduled, completed, and timestamped cleanly.
-              </p>
+              <div className="pt-2 text-[11px] text-cyan-400">
+                ✓ Tracks open vs. completed repairs
+              </div>
             </div>
 
-            {/* PILLAR 3: RECALLLOGIC CUSTODY & INSURTECH */}
-            <div className="p-6 rounded-2xl bg-gradient-to-b from-cyan-950/50 to-slate-900/90 border border-cyan-500/60 space-y-3 shadow-xl shadow-cyan-950/40">
-              <div className="flex items-center justify-between border-b border-cyan-800/60 pb-2.5">
-                <span className="text-[11px] font-bold text-cyan-400 uppercase">
-                  3. CUSTODY &amp; INSURTECH PROOF
-                </span>
-                <span className="text-[10px] bg-cyan-500 text-slate-950 px-2 py-0.5 rounded font-extrabold">
-                  RECALLLOGIC
-                </span>
+            {/* STEP 3: RECALLLOGIC CUSTODY & UNDERWRITING PROOF */}
+            <div className="p-6 rounded-2xl bg-gradient-to-b from-cyan-950/50 to-slate-900/90 border border-cyan-500/60 space-y-3 shadow-xl shadow-cyan-950/40 flex flex-col justify-between">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between border-b border-cyan-800/60 pb-2.5 gap-2">
+                  <span className="text-[11px] font-bold text-cyan-400 uppercase">
+                    3. CUSTODY &amp; RENEWAL PROOF
+                  </span>
+                  <span className="text-[10px] bg-cyan-500 text-slate-950 px-2 py-0.5 rounded font-extrabold whitespace-nowrap">
+                    RECALLLOGIC
+                  </span>
+                </div>
+                <h3 className="text-base font-bold text-white">Unbroken Audit &amp; Risk Record</h3>
+                <p className="text-xs text-slate-200 leading-relaxed">
+                  Unifies recall detection, exposure status, repair closeout, and compliance certificates into one verifiable chain for renewals, BORs, and underwriting.
+                </p>
               </div>
-              <h3 className="text-base font-bold text-white">Unbroken Audit &amp; Risk Record</h3>
-              <p className="text-xs text-slate-200 leading-relaxed">
-                Ties detection, active exposure, repair completion, and compliance certificates into one auditable chain for safety leaders, brokers, and underwriters.
-              </p>
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={() => scrollToPricing('broker', 'custody_chain_card_3')}
+                  className="text-[11px] font-bold text-emerald-400 hover:text-emerald-300 underline cursor-pointer"
+                >
+                  See Plans &amp; Agency Fleet Credits ↓
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -1134,7 +1193,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-8">
           <div className="text-center space-y-3">
             <span className="text-xs font-mono font-bold text-cyan-400 uppercase tracking-widest">
-              LIABILITY VISIBILITY BY ROLE
+              CUSTODY &amp; TIER FIT BY ROLE
             </span>
             <h2 className="text-2xl sm:text-3xl font-bold text-white font-mono">
               Built for Brokers, Underwriters &amp; Fleet Safety Teams
@@ -1150,7 +1209,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
-                /broker — Brokers &amp; Underwriters
+                /broker — Brokers &amp; Renewals
               </button>
               <button
                 type="button"
@@ -1171,10 +1230,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div className="max-w-2xl space-y-2">
                   <h3 className="text-xl font-bold text-white font-mono">
-                    Pre-Bind &amp; Renewal Custody Proof That Supports Underwriting &amp; Rate Credits
+                    Renewal Defense, BOR Pitches &amp; Underwriting Proof
                   </h3>
                   <p className="text-xs text-slate-400 leading-relaxed font-mono">
-                    Turn recall exposure into clear underwriting evidence. Show underwriters which VINs carry open recalls versus verified remediation across pre-bind reviews, renewal submissions, and loss-control check-ins to support rate-credit eligibility.
+                    Show underwriters and commercial accounts which VINs have open recalls versus verified closeout custody across pre-bind reviews, renewals, and BOR pitches—with Brokerage Practice at $995/mo ($100/mo credit per active fleet, $0/mo at 10 fleets).
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2 shrink-0">
@@ -1184,35 +1243,42 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   >
                     Open /broker Workspace →
                   </a>
+                  <button
+                    type="button"
+                    onClick={() => handleTierCheckout(pricingTiers[2])}
+                    className="px-4 py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs font-mono rounded-xl text-center cursor-pointer"
+                  >
+                    Brokerage Plan ($995/mo) →
+                  </button>
                 </div>
               </div>
 
               <div className="grid md:grid-cols-3 gap-4 font-mono text-xs">
                 <div className="p-4 rounded-xl bg-slate-950 border border-slate-800/80 space-y-2">
                   <div className="text-xs font-bold text-amber-400 uppercase">
-                    01 • Pre-Bind &amp; Renewal Reviews
+                    01 • Renewals &amp; BOR Pitches
                   </div>
-                  <h4 className="font-bold text-white">Clear Exposure Before Bind or Renewal</h4>
+                  <h4 className="font-bold text-white">Win &amp; Defend Commercial Accounts</h4>
                   <p className="text-slate-400 text-[11px] leading-relaxed">
-                    Scrub prospect and renewal VIN schedules to surface open recall exposure, aging, and closeout status before submitting to carriers.
+                    Scrub renewal and prospect VIN schedules to surface open recall exposure and give insureds a clear closeout path.
                   </p>
                 </div>
                 <div className="p-4 rounded-xl bg-slate-950 border border-slate-800/80 space-y-2">
                   <div className="text-xs font-bold text-emerald-400 uppercase">
-                    02 • Rate-Credit &amp; Submission Evidence
+                    02 • Underwriting &amp; Rate-Credit Proof
                   </div>
-                  <h4 className="font-bold text-white">Documented Remediation for Underwriters</h4>
+                  <h4 className="font-bold text-white">Documented Closeout for Carriers</h4>
                   <p className="text-slate-400 text-[11px] leading-relaxed">
-                    Deliver co-branded custody certificates and remediation records that substantiate loss-control discipline and renewal rate-credit requests.
+                    Share co-branded custody certificates and remediation records that support underwriting submissions and rate-credit reviews.
                   </p>
                 </div>
                 <div className="p-4 rounded-xl bg-slate-950 border border-slate-800/80 space-y-2">
                   <div className="text-xs font-bold text-cyan-400 uppercase">
-                    03 • Scalable Agency Economics
+                    03 • $995/mo + $100 Fleet Credits
                   </div>
-                  <h4 className="font-bold text-white">Credits That Scale With Active Fleets</h4>
+                  <h4 className="font-bold text-white">$0/mo Net at 10 Active Fleets</h4>
                   <p className="text-slate-400 text-[11px] leading-relaxed">
-                    Brokerage Practice starts at $995/mo with a $100/mo credit per active client fleet—reaching $0/mo net at 10 active fleets.
+                    Brokerage Practice starts at $995/mo with a $100/mo credit per active client fleet—reaching $0/mo net at 10 fleets.
                   </p>
                 </div>
               </div>
@@ -1225,7 +1291,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     Track Every VIN From Recall Match to Verified Shop Closeout
                   </h3>
                   <p className="text-xs text-slate-400 leading-relaxed font-mono">
-                    Eliminate blind spots between fleet telematics, recall alerts, and shop repairs. Know when a recall was detected, whether the vehicle is operating, and when remediation was completed.
+                    Keep an unbroken record when a recall is detected, routed to repair, and verified closed—starting immediately from VIN rosters or CSVs without waiting on integrations.
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2 shrink-0">
@@ -1235,26 +1301,33 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   >
                     Open /fleet Workspace →
                   </a>
+                  <button
+                    type="button"
+                    onClick={() => scrollToPricing('fleet', 'fleet_tab_view_plans')}
+                    className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-cyan-300 font-bold text-xs font-mono rounded-xl text-center cursor-pointer"
+                  >
+                    See Fleet Plans ($495+) ↓
+                  </button>
                 </div>
               </div>
 
               <div className="grid md:grid-cols-3 gap-4 font-mono text-xs">
                 <div className="p-4 rounded-xl bg-slate-950 border border-slate-800/80 space-y-2">
                   <div className="text-xs font-bold text-cyan-400 uppercase">
-                    01 • Fast Roster &amp; Telemetry Sync
+                    01 • Instant VIN &amp; CSV Onboarding
                   </div>
-                  <h4 className="font-bold text-white">VINs, Mileage &amp; Status Together</h4>
+                  <h4 className="font-bold text-white">Start Without Integration Delays</h4>
                   <p className="text-slate-400 text-[11px] leading-relaxed">
-                    Bring in fleet VINs via CSV, API/webhooks, or telematics/maintenance workflows like Samsara and Fleetio without hardware delays.
+                    Paste or upload VIN rosters right away to check federal NHTSA recalls and build a custody baseline immediately.
                   </p>
                 </div>
                 <div className="p-4 rounded-xl bg-slate-950 border border-slate-800/80 space-y-2">
                   <div className="text-xs font-bold text-amber-400 uppercase">
                     02 • Severity &amp; Exposure Triage
                   </div>
-                  <h4 className="font-bold text-white">Prioritize High-Liability Units First</h4>
+                  <h4 className="font-bold text-white">Prioritize Open Liability First</h4>
                   <p className="text-slate-400 text-[11px] leading-relaxed">
-                    Surface critical recalls, open duration, and active mileage exposure so your team can route high-priority repairs first.
+                    Surface open safety recalls, days/miles exposed, and shop handoff status so high-priority repairs get closed out fast.
                   </p>
                 </div>
                 <div className="p-4 rounded-xl bg-slate-950 border border-slate-800/80 space-y-2">
@@ -1263,7 +1336,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </div>
                   <h4 className="font-bold text-white">Proof Ready for Audits &amp; Renewals</h4>
                   <p className="text-slate-400 text-[11px] leading-relaxed">
-                    Keep clear timestamps from recall detection to verified completion so safety and compliance records are always audit-ready.
+                    Maintain clear timestamps from recall match to verified completion for safety audits, brokers, and underwriters.
                   </p>
                 </div>
               </div>
@@ -1273,14 +1346,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       </section>
 
       {/* PRICING GRID */}
-      <section id="pricing" className="relative z-10 py-12 bg-slate-950 border-t border-slate-800/80">
+      <section id="pricing" className="relative z-10 py-14 bg-slate-950 border-t border-slate-800/80 scroll-mt-16">
         <div className="max-w-7xl mx-auto px-4 sm:px-6">
-          <div className="text-center max-w-2xl mx-auto mb-10 space-y-1">
+          <div className="text-center max-w-2xl mx-auto mb-10 space-y-1.5">
             <h2 className="text-[10px] font-bold text-[#06B6D4] uppercase tracking-widest font-mono">
-              Self-Serve Custody &amp; Monitoring Tiers
+              Self-Serve Custody &amp; Agency Plans
             </h2>
             <p className="text-xl sm:text-2xl font-extrabold text-white font-mono">
               Choose Your Chain of Custody Plan
+            </p>
+            <p className="text-xs text-slate-400 font-mono">
+              Built for rapid broker renewals &amp; BOR pitches ($995/mo with $100/mo fleet credits) and fleet custody teams ($495–$1,450/mo).
             </p>
           </div>
 
@@ -1342,7 +1418,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       {/* STRATEGIC QUOTE BANNER */}
       <section className="py-12 bg-black/60 border-t border-slate-900 text-center px-4">
         <p className="font-mono text-cyan-400 text-sm sm:text-base max-w-3xl mx-auto leading-relaxed">
-          &ldquo;One unbroken chain of custody for fleet safety recalls—linking recall detection, telematics exposure, maintenance closeout, and underwriting proof.&rdquo;
+          &ldquo;One unbroken chain of custody for fleet safety recalls—linking recall detection, active exposure, shop closeout, and underwriting proof.&rdquo;
         </p>
       </section>
 
@@ -1352,7 +1428,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div className="bg-[#0D1322] border border-cyan-500/40 rounded-2xl p-6 max-w-md w-full shadow-2xl space-y-4">
             <div className="flex justify-between items-center border-b border-slate-800 pb-3">
               <h3 className="text-sm font-bold text-white uppercase">
-                Activate {pendingCheckoutTier.name} ({pendingCheckoutTier.price}/mo)
+                Activate {pendingCheckoutTier.name} ({pendingCheckoutTier.price}
+                {pendingCheckoutTier.billing ? ` ${pendingCheckoutTier.billing}` : ''})
               </h3>
               <button
                 type="button"
@@ -1404,7 +1481,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               >
                 {isRedirectingStripe
                   ? 'Connecting to Stripe...'
-                  : `Continue to Secure Stripe Checkout (${pendingCheckoutTier.price}/mo) →`}
+                  : `Continue to Secure Stripe Checkout (${pendingCheckoutTier.price}) →`}
               </button>
             </form>
           </div>
@@ -1600,10 +1677,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       onChange={(e) => setSelectedFeed(e.target.value)}
                       className="w-full bg-[#070B14] border border-slate-800 rounded-lg p-2.5 text-xs text-white focus:outline-none focus:border-[#06B6D4] font-mono"
                     >
+                      <option value="vin_csv">VIN Roster / CSV Upload (Immediate)</option>
                       <option value="api_webhook">REST API / Webhook Ingestion</option>
-                      <option value="csv_bulk">Bulk CSV / Spreadsheet Roster Upload</option>
-                      <option value="fleetio">Fleetio Maintenance Workflow</option>
-                      <option value="telematics">Samsara / Telematics Roster</option>
+                      <option value="fleetio">Optional Fleetio Maintenance Sync</option>
+                      <option value="telematics">Optional Telematics Roster Sync</option>
                     </select>
                   </div>
                 </>

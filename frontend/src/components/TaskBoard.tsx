@@ -54,11 +54,11 @@ const FLEET_CUSTODY_STEPS = [
   {
     step: 3,
     title: 'Maintenance Handoff',
-    hint: 'Route shop & Fleetio work orders',
+    hint: 'Route shop & work-order closeout',
   },
   {
     step: 4,
-    title: 'Closeout & Sync Status',
+    title: 'Closeout & Custody State',
     hint: 'Advance scheduled & verified units',
   },
   {
@@ -87,8 +87,8 @@ const DEFAULT_VEHICLES: MonitoredVehicle[] = [
     punitive_exposure: 250000,
     miles_since_detection: 4820,
     days_open: 19,
-    ecosystem_feeds: ['FLEETIO', 'SAMSARA'],
-    remedy_logistics: 'Exposed • Fleetio Work Order Issued',
+    ecosystem_feeds: ['NHTSA', 'CUSTODY LOG'],
+    remedy_logistics: 'Exposed • Shop Work Order Needed',
     work_order_id: 'WO #22',
     fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/22`,
   },
@@ -107,8 +107,8 @@ const DEFAULT_VEHICLES: MonitoredVehicle[] = [
     punitive_exposure: 0,
     miles_since_detection: 1290,
     days_open: 8,
-    ecosystem_feeds: ['FLEETIO'],
-    remedy_logistics: 'In Shop Custody • Metro Ford (Parts Backorder)',
+    ecosystem_feeds: ['NHTSA', 'SHOP LOG'],
+    remedy_logistics: 'In Shop Custody • Metro Ford (Parts Queued)',
     work_order_id: 'WO #23',
     fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/23`,
   },
@@ -127,8 +127,8 @@ const DEFAULT_VEHICLES: MonitoredVehicle[] = [
     punitive_exposure: 0,
     miles_since_detection: 0,
     days_open: 0,
-    ecosystem_feeds: ['FLEETIO'],
-    remedy_logistics: 'Custody Verified • Volvo Truck Center Completed',
+    ecosystem_feeds: ['NHTSA', 'VERIFIED'],
+    remedy_logistics: 'Custody Verified • Repair Completed',
     work_order_id: 'WO #24',
     fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/24`,
   },
@@ -147,7 +147,7 @@ const DEFAULT_VEHICLES: MonitoredVehicle[] = [
     punitive_exposure: 0,
     miles_since_detection: 0,
     days_open: 0,
-    ecosystem_feeds: ['FLEETIO', 'SAMSARA'],
+    ecosystem_feeds: ['NHTSA', 'VERIFIED'],
     remedy_logistics: 'Custody Verified • Zero Open Campaigns',
     work_order_id: 'WO #25',
     fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/25`,
@@ -184,8 +184,8 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         punitive_exposure: 250000,
         miles_since_detection: 6140,
         days_open: 22,
-        ecosystem_feeds: ['FLEETIO', 'SAMSARA'],
-        remedy_logistics: 'Exposed • Fleetio Work Order Issued',
+        ecosystem_feeds: ['NHTSA', 'CUSTODY LOG'],
+        remedy_logistics: 'Exposed • Shop Work Order Needed',
         work_order_id: 'WO #22',
         fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/22`,
       },
@@ -204,8 +204,8 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         punitive_exposure: 0,
         miles_since_detection: 940,
         days_open: 5,
-        ecosystem_feeds: ['FLEETIO', 'SAMSARA'],
-        remedy_logistics: 'In Shop Custody • MHC Kenworth Bay Reserved',
+        ecosystem_feeds: ['NHTSA', 'SHOP LOG'],
+        remedy_logistics: 'In Shop Custody • Service Bay Reserved',
         work_order_id: 'WO #23',
         fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/23`,
       },
@@ -224,7 +224,7 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         punitive_exposure: 0,
         miles_since_detection: 0,
         days_open: 0,
-        ecosystem_feeds: ['FLEETIO'],
+        ecosystem_feeds: ['NHTSA', 'VERIFIED'],
         remedy_logistics: 'Custody Verified • Audit Ready',
         work_order_id: 'WO #24',
         fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/24`,
@@ -250,7 +250,7 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         punitive_exposure: 250000,
         miles_since_detection: 3390,
         days_open: 14,
-        ecosystem_feeds: ['SAMSARA'],
+        ecosystem_feeds: ['NHTSA', 'CUSTODY LOG'],
         remedy_logistics: 'Exposed • Critical Brake Defect Hold',
         work_order_id: 'WO #22',
         fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/22`,
@@ -270,7 +270,7 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         punitive_exposure: 250000,
         miles_since_detection: 2710,
         days_open: 11,
-        ecosystem_feeds: ['SAMSARA'],
+        ecosystem_feeds: ['NHTSA', 'CUSTODY LOG'],
         remedy_logistics: 'Exposed • Dealer Parts Dispatched',
         work_order_id: 'WO #23',
         fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/23`,
@@ -290,7 +290,7 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         punitive_exposure: 0,
         miles_since_detection: 0,
         days_open: 0,
-        ecosystem_feeds: ['SAMSARA'],
+        ecosystem_feeds: ['NHTSA', 'VERIFIED'],
         remedy_logistics: 'Custody Verified • Audit Ready',
         work_order_id: 'WO #24',
         fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/24`,
@@ -316,7 +316,7 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         punitive_exposure: 0,
         miles_since_detection: 0,
         days_open: 0,
-        ecosystem_feeds: ['FLEETIO'],
+        ecosystem_feeds: ['NHTSA', 'VERIFIED'],
         remedy_logistics: 'Custody Verified • Audit Ready',
         work_order_id: 'WO #24',
         fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/24`,
@@ -336,7 +336,7 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         punitive_exposure: 0,
         miles_since_detection: 0,
         days_open: 0,
-        ecosystem_feeds: ['FLEETIO'],
+        ecosystem_feeds: ['NHTSA', 'VERIFIED'],
         remedy_logistics: 'Custody Verified • Audit Ready',
         work_order_id: 'WO #25',
         fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/25`,
@@ -362,8 +362,8 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         punitive_exposure: 0,
         miles_since_detection: 620,
         days_open: 4,
-        ecosystem_feeds: ['FLEETIO'],
-        remedy_logistics: 'In Shop Custody • Chapman Ford Confirmed',
+        ecosystem_feeds: ['NHTSA', 'SHOP LOG'],
+        remedy_logistics: 'In Shop Custody • Service Appointment Confirmed',
         work_order_id: 'WO #23',
         fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/23`,
       },
@@ -382,7 +382,7 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         punitive_exposure: 0,
         miles_since_detection: 0,
         days_open: 0,
-        ecosystem_feeds: ['FLEETIO'],
+        ecosystem_feeds: ['NHTSA', 'VERIFIED'],
         remedy_logistics: 'Custody Verified • Audit Ready',
         work_order_id: 'WO #25',
         fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/25`,
@@ -537,10 +537,10 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             punitive_exposure: idx === 0 ? 250000 : 0,
             miles_since_detection: item.miles_since_detection ?? (idx === 0 ? 4820 : 0),
             days_open: item.days_open ?? (idx === 0 ? 19 : 0),
-            ecosystem_feeds: ['FLEETIO', 'SAMSARA'],
+            ecosystem_feeds: idx === 0 ? ['NHTSA', 'CUSTODY LOG'] : ['NHTSA', 'VERIFIED'],
             remedy_logistics:
               idx === 0
-                ? 'Exposed • Fleetio Work Order Issued'
+                ? 'Exposed • Shop Work Order Needed'
                 : 'Custody Verified • Audit Ready',
             work_order_id: item.work_order_id || `WO #${22 + idx}`,
             fleetio_wo_url:
@@ -792,9 +792,9 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       punitive_exposure: isCriticalOpen ? 250000 : 0,
       miles_since_detection: isCriticalOpen ? 1420 : 0,
       days_open: isCriticalOpen ? 6 : 0,
-      ecosystem_feeds: ['NHTSA LIVE', 'FLEETIO'],
+      ecosystem_feeds: isCriticalOpen ? ['NHTSA LIVE', 'CUSTODY LOG'] : ['NHTSA LIVE', 'VERIFIED'],
       remedy_logistics: isCriticalOpen
-        ? 'Exposed • Route Fleetio Work Order'
+        ? 'Exposed • Route Shop Work Order'
         : 'Custody Verified • Zero Open Recalls',
       work_order_id: isCriticalOpen ? 'WO #22' : 'WO #25',
       fleetio_wo_url: isCriticalOpen
@@ -860,7 +860,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
           punitive_exposure: 0,
           miles_since_detection: 0,
           days_open: 0,
-          ecosystem_feeds: ['FLEETIO'],
+          ecosystem_feeds: ['CSV ROSTER', 'CUSTODY LOG'],
           remedy_logistics: 'Custody Logged • Roster Imported',
           work_order_id: 'WO #25',
           fleetio_wo_url: `https://secure.fleetio.com/${slug}/work_orders/25`,
@@ -1044,7 +1044,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             className="flex items-center gap-2 px-4 py-2 bg-emerald-950/80 hover:bg-emerald-900/90 border border-emerald-600/70 rounded-lg text-xs font-bold text-emerald-300 transition cursor-pointer shadow-sm font-mono"
           >
             <CreditCard className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Custody Plans &amp; Pricing</span>
+            <span>Custody Plans ($495–$1,450)</span>
           </button>
 
           <button
@@ -1141,15 +1141,24 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
       {/* Live VIN Scan Result Feedback Banner */}
       {scanFeedbackBanner && (
-        <div className="p-3.5 rounded-xl bg-cyan-950/60 border border-cyan-500/60 flex items-center justify-between gap-4 text-xs font-mono text-cyan-200">
+        <div className="p-3.5 rounded-xl bg-cyan-950/60 border border-cyan-500/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs font-mono text-cyan-200">
           <span>{scanFeedbackBanner}</span>
-          <button
-            type="button"
-            onClick={() => setScanFeedbackBanner(null)}
-            className="text-slate-400 hover:text-white cursor-pointer"
-          >
-            ✕
-          </button>
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => handleOpenPricing('post_vin_scan_banner')}
+              className="px-3 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold cursor-pointer"
+            >
+              Start Continuous Custody →
+            </button>
+            <button
+              type="button"
+              onClick={() => setScanFeedbackBanner(null)}
+              className="text-slate-400 hover:text-white cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
         </div>
       )}
 
@@ -1171,19 +1180,28 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                 </span>
               </div>
               <p className="text-xs text-slate-300 mt-1">
-                Units with open safety recalls carry active compliance and liability exposure until routed to maintenance, repaired, and verified in the custody log.
+                Units with open safety recalls carry active compliance and liability exposure until routed to repair, completed, and verified in the custody log.
               </p>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleRemediateInFleetio}
-            className="whitespace-nowrap px-4 py-2 bg-red-600 hover:bg-red-500 text-white rounded-lg text-xs font-bold transition shadow cursor-pointer font-mono"
-            title="Open remediation work order in Fleetio"
-          >
-            Route to Fleetio Work Order ↗
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleRemediateInFleetio}
+              className="whitespace-nowrap px-4 py-2 bg-red-600 hover:bg-red-500 text-white rounded-lg text-xs font-bold transition shadow cursor-pointer font-mono"
+              title="Open shop work order"
+            >
+              Open Shop Work Order ↗
+            </button>
+            <button
+              type="button"
+              onClick={() => handleOpenPricing('exposure_banner_cta')}
+              className="whitespace-nowrap px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-emerald-300 border border-emerald-600/60 rounded-lg text-xs font-bold transition cursor-pointer font-mono"
+            >
+              See Custody Plans →
+            </button>
+          </div>
         </div>
       )}
 
@@ -1238,7 +1256,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               className="text-cyan-400 hover:text-cyan-300 font-medium cursor-pointer transition bg-transparent border-0 p-0 text-xs"
             >
               {filteredExposure > 0
-                ? 'Advance work order in Fleetio ↗'
+                ? 'Advance shop work order ↗'
                 : 'Audit trail up to date ✓'}
             </button>
           </div>
@@ -1300,13 +1318,13 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
           </div>
 
           <div className="mt-4 pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400 font-mono">
-            <span>NHTSA + Telematics + Maintenance Trail</span>
+            <span>VINs + Closeout + Audit Proof</span>
             <button
               type="button"
               onClick={() => handleOpenPricing('capacity_card_upgrade')}
               className="text-emerald-400 hover:text-emerald-300 font-semibold cursor-pointer bg-transparent border-0 p-0 text-xs"
             >
-              Upgrade Tier ↗
+              Compare Plans ($495+) ↗
             </button>
           </div>
         </div>
@@ -1393,7 +1411,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                 <th className="py-3.5 px-4 font-bold">Vehicle / VIN</th>
                 <th className="py-3.5 px-4 font-bold">Make &amp; Model</th>
                 <th className="py-3.5 px-4 font-bold">Recall &amp; Custody Match</th>
-                <th className="py-3.5 px-4 font-bold">Custody Feeds</th>
+                <th className="py-3.5 px-4 font-bold">Custody Sources</th>
                 <th className="py-3.5 px-4 font-bold">Custody &amp; Remedy Trail</th>
                 <th className="py-3.5 px-4 font-bold">Custody State</th>
                 <th className="py-3.5 px-4 font-bold text-right">Action</th>
@@ -1471,15 +1489,13 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
                       <td className="py-4 px-4 whitespace-nowrap">
                         <div className="flex flex-wrap gap-1">
-                          {(vehicle.ecosystem_feeds || ['FLEETIO']).map((feed) => (
+                          {(vehicle.ecosystem_feeds || ['NHTSA', 'CUSTODY LOG']).map((feed) => (
                             <span
                               key={feed}
                               className={`px-1.5 py-0.5 rounded text-[9px] font-bold font-mono border ${
-                                feed === 'FLEETIO'
-                                  ? 'bg-cyan-950/80 text-cyan-300 border-cyan-800'
-                                  : feed === 'NHTSA LIVE'
+                                feed.includes('NHTSA') || feed.includes('VERIFIED')
                                   ? 'bg-emerald-950/80 text-emerald-300 border-emerald-800'
-                                  : 'bg-blue-950/80 text-blue-300 border-blue-800'
+                                  : 'bg-cyan-950/80 text-cyan-300 border-cyan-800'
                               }`}
                             >
                               {feed}
@@ -1553,7 +1569,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                                 })
                               }
                               className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-cyan-300 rounded text-[11px] font-mono border border-slate-700 transition"
-                              title="Open Work Order in Fleetio"
+                              title="Open Shop Work Order"
                             >
                               {vehicle.work_order_id} ↗
                             </a>
