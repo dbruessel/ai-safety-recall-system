@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 # Load environment variables from .env immediately before app configs are initialized
 load_dotenv()
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 import resend
@@ -44,13 +44,6 @@ init_vertex()
 # Configure API Keys
 resend.api_key = os.getenv("RESEND_API_KEY")
 stripe.api_key = os.getenv("STRIPE_SECRET_KEY")
-
-# Price ID Mapping (Falls back to standard/pro/enterprise keys or price aliases)
-STRIPE_PRICE_MAP = {
-    "standard": os.getenv("STRIPE_PRICE_STANDARD"),
-    "professional": os.getenv("STRIPE_PRICE_PROFESSIONAL"),
-    "enterprise": os.getenv("STRIPE_PRICE_ENTERPRISE"),
-}
 
 
 # =====================================================================
@@ -128,24 +121,6 @@ class BrokerInvitePayload(BaseModel):
     broker_name: Optional[str] = "Apex Risk Brokers"
     carrier_goal: Optional[str] = "Travelers Commercial Auto (15% Credit Defense)"
     integration_provider: Optional[str] = "Fleetio"
-
-
-# ==========================================
-# STRIPE PAYLOAD MODELS
-# ==========================================
-class StripePortalRequest(BaseModel):
-    email: Optional[str] = None
-    customer_email: Optional[str] = None
-    return_url: Optional[str] = "https://recalllogic.ai"
-
-
-class StripeCheckoutRequest(BaseModel):
-    email: Optional[str] = None
-    customer_email: Optional[str] = None
-    tier: Optional[str] = "professional"
-    price_id: Optional[str] = None
-    success_url: Optional[str] = "https://recalllogic.ai?checkout=success"
-    cancel_url: Optional[str] = "https://recalllogic.ai?checkout=cancel"
 
 
 # ==========================================
@@ -377,97 +352,6 @@ def create_app() -> FastAPI:
         except Exception as e:
             logger.error(f"Failed to dispatch broker client invite to {payload.recipient_email}: {str(e)}")
             raise HTTPException(status_code=500, detail=str(e))
-
-    # ==========================================
-    # ROBUST STRIPE BILLING PORTAL ENDPOINT
-    # Auto-creates/fetches customer to avoid 400 Bad Request
-    # ==========================================
-    @app.post("/api/stripe/create-portal-session")
-    async def create_portal_session(payload: StripePortalRequest):
-        target_email = payload.email or payload.customer_email or "admin@fleet.com"
-
-        try:
-            # 1. Search for existing Stripe customer by email
-            customers = stripe.Customer.list(email=target_email, limit=1)
-
-            if customers.data:
-                customer_id = customers.data[0].id
-            else:
-                # 2. Auto-provision customer profile if absent
-                new_customer = stripe.Customer.create(
-                    email=target_email,
-                    description=f"Fleet Customer ({target_email})"
-                )
-                customer_id = new_customer.id
-
-            # 3. Create Stripe Billing Portal Session
-            return_link = payload.return_url or "https://recalllogic.ai"
-            session = stripe.billingPortal.Session.create(
-                customer=customer_id,
-                return_url=return_link
-            )
-            return {"url": session.url, "status": "success"}
-
-        except Exception as e:
-            logger.error(f"⚠️ Stripe Portal Error: {str(e)}")
-            raise HTTPException(status_code=400, detail=f"Stripe Portal Generation Failed: {str(e)}")
-
-    # ==========================================
-    # ROBUST STRIPE CHECKOUT SESSION ENDPOINT
-    # Ensures zero 400 rejection from Stripe API
-    # ==========================================
-    @app.post("/api/stripe/create-checkout-session")
-    async def create_checkout_session(payload: StripeCheckoutRequest):
-        target_email = payload.email or payload.customer_email or "admin@fleet.com"
-        target_tier = (payload.tier or "professional").lower()
-
-        # Set monthly price tiers ($99 / $249 / $1,499)
-        tier_pricing = {
-            "standard": {"amount": 9900, "name": "RecallLogic Standard Tier"},
-            "professional": {"amount": 24900, "name": "RecallLogic Professional Tier"},
-            "enterprise": {"amount": 149900, "name": "RecallLogic Enterprise Tier"},
-        }
-
-        tier_data = tier_pricing.get(target_tier, tier_pricing["professional"])
-
-        try:
-            # 1. Search or create customer to ensure session attaches cleanly
-            customers = stripe.Customer.list(email=target_email, limit=1)
-            customer_id = customers.data[0].id if customers.data else stripe.Customer.create(email=target_email).id
-
-            # 2. Check if a direct price ID exists in env, otherwise fallback to price_data
-            env_price_id = STRIPE_PRICE_MAP.get(target_tier)
-
-            if env_price_id and env_price_id.startswith("price_"):
-                line_items = [{"price": env_price_id, "quantity": 1}]
-            else:
-                line_items = [{
-                    "price_data": {
-                        "currency": "usd",
-                        "product_data": {
-                            "name": tier_data["name"],
-                            "description": "RECALLLOGIC Continuous Risk Defense & Loss-Control System.",
-                        },
-                        "unit_amount": tier_data["amount"],
-                        "recurring": {"interval": "month"},
-                    },
-                    "quantity": 1,
-                }]
-
-            # 3. Create Checkout Session
-            checkout_session = stripe.checkout.Session.create(
-                customer=customer_id,
-                line_items=line_items,
-                mode="subscription",
-                success_url=payload.success_url or "https://recalllogic.ai?checkout=success",
-                cancel_url=payload.cancel_url or "https://recalllogic.ai?checkout=cancel",
-            )
-
-            return {"url": checkout_session.url, "sessionId": checkout_session.id}
-
-        except Exception as e:
-            logger.error(f"⚠️ Stripe Checkout Error: {str(e)}")
-            raise HTTPException(status_code=400, detail=f"Stripe Checkout Session Failed: {str(e)}")
 
     # ==========================================
     # RECALL RISK ALERT DIGEST ROUTE
