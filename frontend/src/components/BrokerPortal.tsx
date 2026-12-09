@@ -488,10 +488,12 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       event: "broker_acord_schedule_imported",
       portal: "broker",
       metadata: {
+        import_mode: result.import_mode || "create",
         fleet_id: result.fleet_id,
         fleet_name: result.fleet_name,
         vehicles_imported: result.vehicles_imported,
         total_open_recalls: result.total_open_recalls,
+        diff_metrics: result.diff_metrics || undefined,
       },
     });
 
@@ -501,7 +503,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     const newAccount: ClientAccount = {
       id: result.fleet_id,
       name: result.fleet_name,
-      tier: "ACORD 127 IMPORT",
+      tier: result.import_mode === "diff_update" ? "MID-TERM DIFF SYNCED" : "ACORD 127 IMPORT",
       totalVins: result.vehicles_imported || 0,
       openRecalls: result.total_open_recalls || 0,
       clearedRecalls: Math.max(
@@ -525,9 +527,14 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       maintenancePenalty: 0,
       telematicsPenalty: 0,
       renewalDays: 30,
-      remediationStage: hasFlag
-        ? "ACORD 127 Scrubbed • Closeout Needed"
-        : "ACORD 127 Verified • Renewal Ready",
+      remediationStage:
+        result.import_mode === "diff_update" && result.diff_metrics
+          ? `Mid-Term Diff (+${result.diff_metrics.added_count} / −${result.diff_metrics.removed_count}) • ${
+              hasFlag ? "Closeout Needed" : "Verified"
+            }`
+          : hasFlag
+          ? "ACORD 127 Scrubbed • Closeout Needed"
+          : "ACORD 127 Verified • Renewal Ready",
     };
 
     if (Array.isArray(result.vehicles)) {
@@ -535,7 +542,9 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
         ...prev,
         [result.fleet_id]: result.vehicles.map((ev: any) => ({
           vin: ev.vin,
-          unit: `${ev.unit_number ? `${ev.unit_number} · ` : ""}${ev.year || ""} ${ev.make || ""} ${ev.model || ""}`.trim(),
+          unit: `${ev.is_newly_added ? "[+ ADDED] " : ""}${
+            ev.unit_number ? `${ev.unit_number} · ` : ""
+          }${ev.year || ""} ${ev.make || ""} ${ev.model || ""}`.trim(),
           status: ev.open_recalls_count > 0 ? "OPEN" : "CLEARED",
           severity:
             ev.open_recalls_count > 0
@@ -1327,7 +1336,7 @@ ${displayBrokerageName}`
                   onClick={() => setIsScheduleImportOpen(true)}
                   className="text-[11px] font-mono font-bold text-sky-300 hover:text-sky-200 bg-sky-950/70 border border-sky-500/40 px-2.5 py-1 rounded-md cursor-pointer transition flex items-center gap-1"
                 >
-                  <Upload className="w-3 h-3 text-sky-400" /> Import ACORD 127 / CSV
+                  <Upload className="w-3 h-3 text-sky-400" /> Import / Mid-Term Diff Schedule
                 </button>
               </div>
 
@@ -1823,13 +1832,17 @@ ${displayBrokerageName}`
         </div>
       )}
 
-      {/* UNIVERSAL ACORD 127 / VEHICLE SCHEDULE IMPORTER MODAL */}
+      {/* UNIVERSAL ACORD 127 / VEHICLE SCHEDULE IMPORTER & MID-TERM DIFF MODAL */}
       <BrokerScheduleImportModal
         isOpen={isScheduleImportOpen}
         onClose={() => setIsScheduleImportOpen(false)}
         masterProfileId={activeMasterProfileId}
         underwriterRep={userProfile?.email || user?.email || undefined}
         apiBaseUrl={API_BASE_URL}
+        existingFleets={clientAccounts.map((acc) => ({
+          id: acc.id,
+          name: acc.name,
+        }))}
         onImportSuccess={handleScheduleImportSuccess}
       />
 
