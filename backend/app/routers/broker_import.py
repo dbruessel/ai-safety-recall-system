@@ -1,3 +1,4 @@
+import asyncio
 import csv
 import io
 import os
@@ -26,6 +27,7 @@ router = APIRouter(prefix="/api/broker", tags=["Broker Schedule Importer"])
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY") or os.getenv("SUPABASE_ANON_KEY", "")
 
+
 def get_supabase() -> Client:
     if not SUPABASE_URL or not SUPABASE_KEY:
         raise HTTPException(status_code=500, detail="Supabase credentials not configured on server.")
@@ -42,7 +44,6 @@ VIN_TRANSLITERATION = {
     "0": 0, "1": 1, "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7, "8": 8, "9": 9,
 }
 VIN_WEIGHTS = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2]
-VIN_REGEX = re.compile(r"\b[A-HJ-NPR-Z0-9]{17}\b")
 CANDIDATE_VIN_REGEX = re.compile(r"\b[A-Z0-9]{15,19}\b")
 
 
@@ -70,7 +71,7 @@ def validate_vin_49_cfr_565(raw_vin: str) -> Tuple[bool, Optional[str]]:
 
 
 # ---------------------------------------------------------------------------
-# Multi-Format Schedule Parsers (ACORD 127 PDF, CSV, XLSX)
+# Multi-Format Schedule Parsers (ACORD 127 PDF, CSV/TSV, XLSX)
 # ---------------------------------------------------------------------------
 def _normalize_header(h: str) -> str:
     return re.sub(r"[^a-z0-9]", "", (h or "").lower())
@@ -131,10 +132,34 @@ def _extract_rows_from_table(headers: List[str], rows: List[List[Any]]) -> List[
 
 def parse_csv_bytes(content: bytes) -> List[Dict[str, Any]]:
     text = content.decode("utf-8-sig", errors="replace")
-    reader = list(csv.reader(io.StringIO(text)))
+    sample = "\n".join(text.splitlines()[:5])
+
+    # Auto-detect delimiter (tab, semicolon, pipe, or comma)
+    delimiter = ","
+    for candidate in ("\t", ";", "|", ","):
+        if sample.count(candidate) > 0:
+            try:
+                dialect = csv.Sniffer().sniff(sample, delimiters=",\t;|")
+                delimiter = dialect.delimiter
+            except csv.Error:
+                delimiter = candidate
+            break
+
+    reader = list(csv.reader(io.StringIO(text), delimiter=delimiter))
     if not reader:
         return []
-    return _extract_rows_from_table(reader[0], reader[1:])
+
+    extracted = _extract_rows_from_table(reader[0], reader[1:])
+
+    # Fallback: if a cell still contains multiple tokens (e.g., space-delimited line), extract the VIN token
+    for item in extracted:
+        raw = (item.get("vin") or "").upper()
+        if " " in raw or len(re.sub(r"[^A-Z0-9]", "", raw)) > 19:
+            match = CANDIDATE_VIN_REGEX.search(raw)
+            if match:
+                item["vin"] = match.group(0)
+
+    return extracted
 
 
 def parse_xlsx_bytes(content: bytes) -> List[Dict[str, Any]]:
@@ -251,7 +276,7 @@ async def preview_broker_schedule(
     existing_fleet_name: Optional[str] = Form(None),
 ):
     """
-    Step 1: Parse ACORD 127 PDF, CSV, or XLSX, validate every VIN under 49 CFR Part 565,
+    Step 1: Parse ACORD 127 PDF, CSV/TSV, or XLSX, validate every VIN under 49 CFR Part 565,
     and optionally diff against an existing fleet's active monitored_vehicles roster.
     """
     filename = (file.filename or "").lower()
@@ -268,7 +293,7 @@ async def preview_broker_schedule(
     elif filename.endswith(".xlsx") or filename.endswith(".xls"):
         raw_vehicles = parse_xlsx_bytes(content)
         source_format = "AMS_XLSX_SCHEDULE"
-    elif filename.endswith(".csv") or filename.endswith(".txt"):
+    elif filename.endswith(".csv") or filename.endswith(".txt") or filename.endswith(".tsv"):
         raw_vehicles = parse_csv_bytes(content)
         source_format = "AMS_CSV_SCHEDULE"
     else:
@@ -403,7 +428,6 @@ async def commit_broker_schedule(payload: ScheduleCommitRequest):
     sb = get_supabase()
     clean_fleet_name = payload.fleet_name.strip()
 
-    # Capture prior VINs if running a Mid-Term Diff Update
     prior_vins_set = set()
     if payload.import_mode == "diff_update":
         prior_res = (
@@ -415,9 +439,7 @@ async def commit_broker_schedule(payload: ScheduleCommitRequest):
         )
         prior_vins_set = {r["vin"].upper() for r in (prior_res.data or []) if r.get("vin")}
 
-    # Decode & scrub every vehicle in parallel via NHTSA
     async with httpx.AsyncClient() as client:
-        import asyncio
         tasks = [
             decode_and_scrub_vin(client, v.model_dump())
             for v in payload.vehicles[:250]
@@ -433,7 +455,6 @@ async def commit_broker_schedule(payload: ScheduleCommitRequest):
     newly_added_vehicles = [v for v in enriched_vehicles if v["is_newly_added"]]
     newly_added_open_recalls = sum(v["open_recalls_count"] for v in newly_added_vehicles)
 
-    # Remove retired/sold VINs if diff_update with remove_missing_vins enabled
     uploaded_vins_set = {v["vin"] for v in enriched_vehicles}
     removed_vins = sorted(list(prior_vins_set - uploaded_vins_set))
     if payload.import_mode == "diff_update" and payload.remove_missing_vins and removed_vins:
@@ -446,7 +467,6 @@ async def commit_broker_schedule(payload: ScheduleCommitRequest):
             .execute()
         )
 
-    # Calculate custody score & open liability exposure ($250k per open recall campaign)
     punitive_exposure = total_open_recalls * 250000
     safety_score = max(0, min(100, 100 - (total_open_recalls * 4)))
     fleet_status = "review_required" if total_open_recalls > 0 else "active"
@@ -482,7 +502,6 @@ async def commit_broker_schedule(payload: ScheduleCommitRequest):
             raise HTTPException(status_code=500, detail="Failed to create managed_fleets record.")
         fleet_id = fleet_res.data[0]["id"]
 
-    # Upsert active vehicles into monitored_vehicles
     vehicle_rows = [
         {
             "profile_id": payload.master_profile_id,
