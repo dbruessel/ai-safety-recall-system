@@ -156,7 +156,7 @@ const MainApp: React.FC = () => {
     }
   }, [auditingFleetId, clientFleetParam]);
 
-  // Handle URL parameter inspection, broker attribution capture, dynamic title, and strict view routing
+  // Handle URL parameter inspection, broker & UTM attribution capture, dynamic title, and strict view routing
   useEffect(() => {
     const cleanSearch = window.location.search.replace(/&;/g, '&').replace(/\]\(https?:.*$/i, '');
     const params = new URLSearchParams(cleanSearch);
@@ -168,9 +168,12 @@ const MainApp: React.FC = () => {
       sessionStorage.setItem('rl_prospect_email', validUrlEmail);
     }
 
-    // 1. SAFE BROKER ATTRIBUTION CAPTURE
+    // 1. SAFE BROKER & CAMPAIGN ATTRIBUTION CAPTURE
     const brokerId = params.get('broker_id') || params.get('broker');
     const brokerName = params.get('broker_name');
+    const utmCampaign = (params.get('utm_campaign') || params.get('campaign') || '').trim();
+    const utmSource = (params.get('utm_source') || '').trim();
+    const utmMedium = (params.get('utm_medium') || '').trim();
 
     if (brokerId) {
       sessionStorage.setItem('broker_id', brokerId);
@@ -179,6 +182,18 @@ const MainApp: React.FC = () => {
     if (brokerName) {
       sessionStorage.setItem('broker_name', brokerName);
       sessionStorage.setItem('recalllogic_referred_broker_name', brokerName);
+    }
+    if (utmCampaign) {
+      sessionStorage.setItem('rl_utm_campaign', utmCampaign);
+      localStorage.setItem('rl_utm_campaign', utmCampaign);
+    }
+    if (utmSource) {
+      sessionStorage.setItem('rl_utm_source', utmSource);
+      localStorage.setItem('rl_utm_source', utmSource);
+    }
+    if (utmMedium) {
+      sessionStorage.setItem('rl_utm_medium', utmMedium);
+      localStorage.setItem('rl_utm_medium', utmMedium);
     }
 
     // 2. VIEW ROUTING LOGIC & CLIENT WORKSPACE ISOLATION
@@ -449,6 +464,27 @@ const MainApp: React.FC = () => {
       sessionStorage.getItem('recalllogic_referred_broker_name') ||
       '';
 
+    const currentSearchParams = new URLSearchParams(window.location.search);
+    const utmCampaign = (
+      currentSearchParams.get('utm_campaign') ||
+      currentSearchParams.get('campaign') ||
+      sessionStorage.getItem('rl_utm_campaign') ||
+      localStorage.getItem('rl_utm_campaign') ||
+      ''
+    ).trim();
+    const utmSource = (
+      currentSearchParams.get('utm_source') ||
+      sessionStorage.getItem('rl_utm_source') ||
+      localStorage.getItem('rl_utm_source') ||
+      ''
+    ).trim();
+    const utmMedium = (
+      currentSearchParams.get('utm_medium') ||
+      sessionStorage.getItem('rl_utm_medium') ||
+      localStorage.getItem('rl_utm_medium') ||
+      ''
+    ).trim();
+
     if (!targetEmail) {
       console.error('Checkout blocked: User email missing.');
       return;
@@ -472,6 +508,10 @@ const MainApp: React.FC = () => {
           company_name: targetCompany,
           broker_id: brokerId,
           broker_name: brokerName,
+          utm_campaign: utmCampaign || undefined,
+          campaign: utmCampaign || undefined,
+          utm_source: utmSource || undefined,
+          utm_medium: utmMedium || undefined,
           success_url: `${window.location.origin}${postCheckoutPath}${
             postCheckoutPath.includes('?') ? '&' : '?'
           }checkout=success`,
