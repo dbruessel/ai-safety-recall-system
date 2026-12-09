@@ -22,7 +22,8 @@ interface PreviewResponse {
 interface BrokerScheduleImportModalProps {
   isOpen: boolean;
   onClose: () => void;
-  brokerageId: string;
+  masterProfileId: string;
+  underwriterRep?: string;
   apiBaseUrl?: string;
   onImportSuccess?: (result: any) => void;
 }
@@ -30,12 +31,14 @@ interface BrokerScheduleImportModalProps {
 export const BrokerScheduleImportModal: React.FC<BrokerScheduleImportModalProps> = ({
   isOpen,
   onClose,
-  brokerageId,
+  masterProfileId,
+  underwriterRep,
   apiBaseUrl = "https://ai-safety-recall-system.onrender.com",
   onImportSuccess,
 }) => {
   const [file, setFile] = useState<File | null>(null);
   const [fleetName, setFleetName] = useState("");
+  const [dotNumber, setDotNumber] = useState("");
   const [loading, setLoading] = useState(false);
   const [committing, setCommitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -89,8 +92,10 @@ export const BrokerScheduleImportModal: React.FC<BrokerScheduleImportModalProps>
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          brokerage_id: brokerageId,
+          master_profile_id: masterProfileId,
           fleet_name: fleetName.trim() || preview.fleet_name || "Unnamed Client Fleet",
+          dot_number: dotNumber.trim() || null,
+          underwriter_rep: underwriterRep || null,
           vehicles: preview.valid_vehicles,
         }),
       });
@@ -130,17 +135,31 @@ export const BrokerScheduleImportModal: React.FC<BrokerScheduleImportModalProps>
         </div>
 
         <div className="mt-4 space-y-4">
-          <div>
-            <label className="block font-mono text-xs uppercase text-slate-400">
-              Client / Insured Fleet Name
-            </label>
-            <input
-              type="text"
-              value={fleetName}
-              onChange={(e) => setFleetName(e.target.value)}
-              placeholder="e.g., Apex Freight Lines LLC (auto-detected from ACORD 127)"
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-[#070B14] px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-sky-500 focus:outline-none"
-            />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="sm:col-span-2">
+              <label className="block font-mono text-xs uppercase text-slate-400">
+                Client / Insured Fleet Name
+              </label>
+              <input
+                type="text"
+                value={fleetName}
+                onChange={(e) => setFleetName(e.target.value)}
+                placeholder="e.g., Apex Freight Lines LLC"
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-[#070B14] px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-sky-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block font-mono text-xs uppercase text-slate-400">
+                USDOT # (Optional)
+              </label>
+              <input
+                type="text"
+                value={dotNumber}
+                onChange={(e) => setDotNumber(e.target.value)}
+                placeholder="e.g., 3491820"
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-[#070B14] px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-sky-500 focus:outline-none"
+              />
+            </div>
           </div>
 
           {/* Drag & Drop Zone */}
@@ -186,11 +205,11 @@ export const BrokerScheduleImportModal: React.FC<BrokerScheduleImportModalProps>
                   VIN Hygiene & 49 CFR 565 Audit
                 </div>
                 <div className="flex gap-2 font-mono text-xs">
-                  <span className="rounded-full bg-emerald-950 px-2.5 py-0.5 text-emerald-400 border border-emerald-800">
+                  <span className="rounded-full border border-emerald-800 bg-emerald-950 px-2.5 py-0.5 text-emerald-400">
                     ✓ {preview.valid_count} Valid VINs
                   </span>
                   {preview.flagged_count > 0 && (
-                    <span className="rounded-full bg-amber-950 px-2.5 py-0.5 text-amber-400 border border-amber-800">
+                    <span className="rounded-full border border-amber-800 bg-amber-950 px-2.5 py-0.5 text-amber-400">
                       ⚠ {preview.flagged_count} Flagged
                     </span>
                   )}
@@ -199,7 +218,7 @@ export const BrokerScheduleImportModal: React.FC<BrokerScheduleImportModalProps>
 
               {preview.flagged_vehicles.length > 0 && (
                 <div className="max-h-28 overflow-y-auto rounded-lg border border-amber-900/60 bg-amber-950/20 p-2.5 text-xs">
-                  <div className="font-semibold text-amber-300 mb-1">
+                  <div className="mb-1 font-semibold text-amber-300">
                     Flagged VINs (excluded until corrected):
                   </div>
                   {preview.flagged_vehicles.map((fv, idx) => (
@@ -238,8 +257,9 @@ export const BrokerScheduleImportModal: React.FC<BrokerScheduleImportModalProps>
                 ✓ {commitResult.fleet_name} Imported & Scrubbed
               </div>
               <p className="mt-1 text-xs text-slate-300">
-                Imported <strong>{commitResult.vehicles_imported}</strong> verified power units and detected{" "}
-                <strong className="text-amber-300">{commitResult.total_open_recalls}</strong> open NHTSA recall campaigns.
+                Imported <strong>{commitResult.vehicles_imported}</strong> verified power units • Safety Score:{" "}
+                <strong className="text-sky-300">{commitResult.safety_score}/100</strong> • Open Recalls:{" "}
+                <strong className="text-amber-300">{commitResult.total_open_recalls}</strong>
               </p>
               <div className="mt-3 flex justify-end">
                 <button

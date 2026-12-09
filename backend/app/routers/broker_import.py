@@ -247,8 +247,10 @@ class CommitVehicleItem(BaseModel):
 
 
 class BrokerScheduleCommitRequest(BaseModel):
-    brokerage_id: str
+    master_profile_id: str
     fleet_name: str
+    dot_number: Optional[str] = None
+    underwriter_rep: Optional[str] = None
     vehicles: List[CommitVehicleItem]
 
 
@@ -315,7 +317,7 @@ async def _decode_and_check_nhtsa(client: httpx.AsyncClient, v: CommitVehicleIte
 @router.post("/import-schedule/commit")
 async def commit_broker_schedule(payload: BrokerScheduleCommitRequest):
     """
-    Step 2: Create the client fleet under managed_fleets, decode VINs via NHTSA vPIC,
+    Step 2: Create the client fleet under public.managed_fleets, decode VINs via NHTSA vPIC,
     upsert into monitored_vehicles, and return immediate NHTSA recall findings.
     """
     valid_items = [v for v in payload.vehicles if validate_vin_49_cfr_565(v.vin)["is_valid"]]
@@ -333,14 +335,27 @@ async def commit_broker_schedule(payload: BrokerScheduleCommitRequest):
 
         enriched_vehicles = await asyncio.gather(*(bounded_check(v) for v in valid_items))
 
-    # Create managed_fleets record under the broker's brokerage_id
+    total_recalls = sum(ev["open_recalls_count"] for ev in enriched_vehicles)
+    vehicles_with_recalls = sum(1 for ev in enriched_vehicles if ev["open_recalls_count"] > 0)
+
+    clean_ratio = (len(enriched_vehicles) - vehicles_with_recalls) / len(enriched_vehicles)
+    safety_score = max(0, min(100, round(clean_ratio * 100)))
+    punitive_exposure = total_recalls * 250000
+    fleet_status = "review_required" if total_recalls > 0 else "active"
+
+    # Insert into public.managed_fleets matching exact DDL columns
     fleet_res = (
         supabase.table("managed_fleets")
         .insert({
-            "brokerage_id": payload.brokerage_id,
-            "name": payload.fleet_name.strip(),
-            "status": "active",
-            "source": "acord_127_import",
+            "master_profile_id": payload.master_profile_id,
+            "fleet_name": payload.fleet_name.strip(),
+            "dot_number": payload.dot_number.strip() if payload.dot_number else None,
+            "vin_count": len(enriched_vehicles),
+            "safety_score": safety_score,
+            "punitive_exposure": punitive_exposure,
+            "status": fleet_status,
+            "ecosystem_feeds": ["ACORD_127_IMPORT"],
+            "underwriter_rep": payload.underwriter_rep.strip() if payload.underwriter_rep else None,
         })
         .execute()
     )
@@ -366,12 +381,13 @@ async def commit_broker_schedule(payload: BrokerScheduleCommitRequest):
         vehicle_rows, on_conflict="fleet_id,vin"
     ).execute()
 
-    total_recalls = sum(ev["open_recalls_count"] for ev in enriched_vehicles)
-
     return {
         "status": "imported",
         "fleet_id": fleet_id,
         "fleet_name": payload.fleet_name.strip(),
+        "fleet_status": fleet_status,
+        "safety_score": safety_score,
+        "punitive_exposure": punitive_exposure,
         "vehicles_imported": len(enriched_vehicles),
         "total_open_recalls": total_recalls,
         "vehicles": enriched_vehicles,
