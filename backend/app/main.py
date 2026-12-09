@@ -29,7 +29,6 @@ from app.routers import (
     webhook_router,
     dashboard_router,
     sandbox,
-    payment_router,
     stripe_router,
     telematics_router,  # Telematics & Webhooks router for Phase 2
     fleetio_sync,       # Fleetio 2-Way Sync & Webhook Router
@@ -169,7 +168,6 @@ def create_app() -> FastAPI:
     app.include_router(webhook_router.router, prefix="/api")
     app.include_router(dashboard_router.router, prefix="/api")
     app.include_router(sandbox.router, prefix="/api")
-    app.include_router(payment_router.router, prefix="/api")
     app.include_router(telematics_router.router, prefix="/api")
     app.include_router(stripe_router.router)
     app.include_router(pdf_router)
