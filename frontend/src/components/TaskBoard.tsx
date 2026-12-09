@@ -453,6 +453,34 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   const activePersona = resolvedFleetInfo.showBrokerBackLink ? 'broker_to_fleet' : 'fleet';
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const urlCampaign = (params.get('utm_campaign') || params.get('campaign') || '').trim();
+    const urlSource = (params.get('utm_source') || '').trim();
+    const urlMedium = (params.get('utm_medium') || '').trim();
+    const urlBroker = (params.get('broker_name') || params.get('broker') || '').trim();
+    const urlFleet = (params.get('fleet') || params.get('org') || '').trim();
+
+    if (urlCampaign) {
+      sessionStorage.setItem('rl_utm_campaign', urlCampaign);
+      localStorage.setItem('rl_utm_campaign', urlCampaign);
+    }
+    if (urlSource) {
+      sessionStorage.setItem('rl_utm_source', urlSource);
+      localStorage.setItem('rl_utm_source', urlSource);
+    }
+    if (urlMedium) {
+      sessionStorage.setItem('rl_utm_medium', urlMedium);
+      localStorage.setItem('rl_utm_medium', urlMedium);
+    }
+    if (urlBroker) {
+      sessionStorage.setItem('rl_referring_broker', urlBroker);
+      localStorage.setItem('rl_referring_broker', urlBroker);
+      sessionStorage.setItem('broker_name', urlBroker);
+    }
+    if (urlFleet) {
+      sessionStorage.setItem('rl_prospect_company', urlFleet);
+    }
+
     captureOutboundLead('fleet', 'Fleet Workspace Click').then(({ email }) => {
       if (email) {
         setRiskOfficerEmail(email);
@@ -466,6 +494,8 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         persona: activePersona,
         fleet_name: resolvedFleetInfo.companyName,
         from_broker: resolvedFleetInfo.showBrokerBackLink,
+        referring_broker: urlBroker || undefined,
+        utm_campaign: urlCampaign || undefined,
         framing: 'single_chain_of_custody',
       },
     });
@@ -922,7 +952,11 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     setActiveWorkflowStep(5);
     const attr = getSessionAttribution();
     const targetFleet = resolvedFleetInfo.companyName || 'Vanguard Freight Lines';
-    const broker = attr.prospect_company || sessionStorage.getItem('broker_name') || 'Apex Risk Brokers';
+    const broker =
+      sessionStorage.getItem('rl_referring_broker') ||
+      attr.prospect_company ||
+      sessionStorage.getItem('broker_name') ||
+      'Apex Risk Brokers';
     const apiBaseUrl =
       import.meta.env.VITE_API_URL || 'https://ai-safety-recall-system.onrender.com';
 

@@ -8,11 +8,11 @@ export interface PricingUpgradeModalProps {
   isOpen: boolean;
   onClose: () => void;
   portal?: 'broker' | 'fleet' | 'evidence_locker';
-  onSelectTier?: (tierId: 'standard' | 'professional' | 'enterprise' | 'broker') => void;
+  onSelectTier?: (tierId: 'growth' | 'enterprise' | 'broker') => void;
 }
 
 interface TierPlan {
-  id: 'standard' | 'professional' | 'broker_practice' | 'custom_enterprise';
+  id: 'growth' | 'enterprise' | 'broker' | 'custom_enterprise';
   name: string;
   subtitle: string;
   price: string;
@@ -56,11 +56,20 @@ function getActiveCampaignAttribution() {
     ''
   ).trim();
 
+  const referringBroker = (
+    params.get('broker_name') ||
+    params.get('broker') ||
+    sessionStorage.getItem('rl_referring_broker') ||
+    localStorage.getItem('rl_referring_broker') ||
+    ''
+  ).trim();
+
   return {
     ...attribution,
     utm_campaign: utmCampaign,
     utm_source: utmSource,
     utm_medium: utmMedium,
+    referringBroker,
     isCampaignG: utmCampaign.toLowerCase() === CAMPAIGN_G_ID,
   };
 }
@@ -84,6 +93,8 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
 
     const hydrateIdentity = async () => {
       const { data: { user } } = await supabase.auth.getUser();
+      const params = new URLSearchParams(window.location.search);
+      const urlFleet = (params.get('fleet') || params.get('org') || '').trim();
       const persistedEmail = (sessionStorage.getItem('rl_prospect_email') || '').trim();
       const persistedCompany = (sessionStorage.getItem('rl_prospect_company') || '').trim();
 
@@ -93,6 +104,7 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
         '';
       const resolvedCompany =
         user?.user_metadata?.company_name ||
+        urlFleet ||
         persistedCompany ||
         '';
 
@@ -107,7 +119,7 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
 
   const plans: TierPlan[] = [
     {
-      id: 'standard',
+      id: 'growth',
       name: 'Growth Fleet',
       subtitle: 'Compliance Essentials',
       price: '$495',
@@ -124,7 +136,7 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
       ],
     },
     {
-      id: 'professional',
+      id: 'enterprise',
       name: 'Enterprise Fleet',
       subtitle: 'Multi-Hub Risk Defense',
       price: '$1,450',
@@ -145,7 +157,7 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
       ],
     },
     {
-      id: 'broker_practice',
+      id: 'broker',
       name: 'Brokerage Practice',
       subtitle: 'White-Label Command',
       price: '$995',
@@ -189,14 +201,16 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
   const executeStripeCheckout = async (plan: TierPlan, emailToUse: string, companyToUse: string) => {
     const attribution = getActiveCampaignAttribution();
     const campaignActive = attribution.isCampaignG;
-
-    const backendTierKey: 'standard' | 'professional' | 'enterprise' | 'broker' =
-      plan.id === 'broker_practice'
-        ? (campaignActive ? 'broker' : 'enterprise')
-        : (plan.id as 'standard' | 'professional' | 'enterprise');
+    const backendTierKey = plan.id as 'growth' | 'enterprise' | 'broker';
 
     setLoadingTier(plan.id);
     setCheckoutError(null);
+
+    const cleanEmail = emailToUse.trim().toLowerCase();
+    const cleanCompany = companyToUse.trim() || `${portal.toUpperCase()} Workspace`;
+
+    sessionStorage.setItem('rl_prospect_email', cleanEmail);
+    sessionStorage.setItem('rl_prospect_company', cleanCompany);
 
     await Promise.race([
       trackEvent({
@@ -206,10 +220,11 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
           plan_id: backendTierKey,
           ui_plan_id: plan.id,
           plan_name: plan.name,
-          price: plan.id === 'broker_practice' && campaignActive ? '$99' : plan.price,
-          customer_email: emailToUse,
-          company_name: companyToUse,
+          price: campaignActive ? '$99' : plan.price,
+          customer_email: cleanEmail,
+          company_name: cleanCompany,
           utm_campaign: attribution.utm_campaign || undefined,
+          referring_broker: attribution.referringBroker || undefined,
         },
       }),
       new Promise((resolve) => setTimeout(resolve, 350)),
@@ -220,21 +235,31 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
         onSelectTier(backendTierKey);
       }
 
-      if (emailToUse && emailToUse.includes('@')) {
+      if (cleanEmail && cleanEmail.includes('@')) {
         await supabase.from('broker_leads').upsert(
           {
-            email: emailToUse.trim().toLowerCase(),
-            brokerage_name: companyToUse.trim() || `${portal.toUpperCase()} Workspace`,
+            email: cleanEmail,
+            brokerage_name: cleanCompany,
             portfolio_size: `Checkout: ${plan.name} (${
-              plan.id === 'broker_practice' && campaignActive ? '$99 intro' : plan.price
-            })`,
+              campaignActive ? '$99 intro' : plan.price
+            })${attribution.referringBroker ? ` [via ${attribution.referringBroker}]` : ''}`,
           },
           { onConflict: 'email' }
         );
       }
 
-      const returnPortalPath =
-        portal === 'broker' || plan.id === 'broker_practice' ? '/broker' : '/fleet';
+      const encodedCompany = encodeURIComponent(cleanCompany);
+      const encodedEmail = encodeURIComponent(cleanEmail);
+      const successUrl =
+        portal === 'broker' || plan.id === 'broker'
+          ? `${window.location.origin}/broker?checkout=success&tier=${backendTierKey}&broker_name=${encodedCompany}&company=${encodedCompany}&email=${encodedEmail}`
+          : `${window.location.origin}/fleet?checkout=success&tier=${backendTierKey}&company=${encodedCompany}&email=${encodedEmail}`;
+
+      const cancelUrl =
+        portal === 'broker' || plan.id === 'broker'
+          ? `${window.location.origin}/broker?checkout=cancel`
+          : `${window.location.origin}/fleet?checkout=cancel`;
+
       const apiBaseUrl =
         import.meta.env.VITE_API_URL || 'https://ai-safety-recall-system.onrender.com';
 
@@ -242,18 +267,19 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          email: emailToUse,
-          customer_email: emailToUse,
+          email: cleanEmail,
+          customer_email: cleanEmail,
           tier: backendTierKey,
           ui_plan: plan.id,
-          company_name: companyToUse || 'RecallLogic Partner Workspace',
+          company_name: cleanCompany,
           utm_campaign: attribution.utm_campaign || undefined,
           campaign: attribution.utm_campaign || undefined,
           utm_source: attribution.utm_source || undefined,
           utm_medium: attribution.utm_medium || undefined,
+          referring_broker: attribution.referringBroker || undefined,
           offer_type: campaignActive ? 'fleet_intro_99' : undefined,
-          success_url: `${window.location.origin}${returnPortalPath}?checkout=success&tier=${backendTierKey}`,
-          cancel_url: `${window.location.origin}${returnPortalPath}?checkout=cancel`,
+          success_url: successUrl,
+          cancel_url: cancelUrl,
         }),
       });
 
