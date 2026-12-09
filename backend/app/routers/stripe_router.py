@@ -9,7 +9,7 @@ router = APIRouter(prefix="/api/stripe", tags=["stripe"])
 
 CAMPAIGN_G_NAME = "campaign_g_warm_brokers_pilot"
 DEFAULT_BROKER_INTRO_99_PRICE_ID = "price_1UkYy0DQL6wtekozTLLfPAL4"
-DEFAULT_GROWTH_INTRO_99_PRICE_ID = "price_1UkPcdDQL6wtekoz70kHV5Hd"
+DEFAULT_GROWTH_INTRO_99_PRICE_ID = "price_1UkPcdDQL6wtekoz7OkHV5Hd"
 DEFAULT_ENTERPRISE_INTRO_99_PRICE_ID = "price_1UkPl3DQL6wtekozy0EvKPaI"
 
 
