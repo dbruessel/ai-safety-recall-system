@@ -13,3 +13,5 @@ reportlab
 pandas
 resend
 google-cloud-aiplatform>=1.60.0
+pypdf
+openpyxl

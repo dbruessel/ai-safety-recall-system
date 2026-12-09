@@ -30,6 +30,7 @@ from app.routers import (
     stripe_router,
     telematics_router,
     fleetio_sync,
+    broker_import,
 )
 
 logger = logging.getLogger("uvicorn.error")
@@ -135,6 +136,7 @@ def create_app() -> FastAPI:
     app.include_router(pdf_router)
     app.include_router(audit_router.router)
     app.include_router(fleetio_sync.router)
+    app.include_router(broker_import.router)
 
     @app.post("/api/broker/invite-client")
     async def send_broker_client_invite(payload: BrokerInvitePayload):
@@ -311,7 +313,7 @@ def create_app() -> FastAPI:
               <tr>
                 <td style="color: #94a3b8; font-size: 12px; line-height: 1.6;">
                   ⚡ <strong style="color: #ffffff;">Need a Certified Underwriter Evidence Locker for your broker?</strong><br/>
-                  <a href="https://recalllogic.ai" style="color: #38bdf8; text-decoration: underline; font-weight: bold;">Upgrade to Professional ($249/mo)</a> to generate instant PDF risk packets and live underwriter access tokens.
+                  <a href="https://recalllogic.ai" style="color: #38bdf8; text-decoration: underline; font-weight: bold;">Upgrade to Growth ($495/mo)</a> to generate instant PDF risk packets and live underwriter access tokens.
                 </td>
               </tr>
             </table>
