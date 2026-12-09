@@ -853,27 +853,31 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     <div className="min-h-screen bg-slate-950 text-slate-100 px-6 py-6 md:px-8 relative">
 
       {/* HEADER COMMAND BAR */}
-      <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 mb-5 border-b border-slate-800 pb-5">
-        <div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <Building2 className="w-7 h-7 text-cyan-400 shrink-0" />
-            <h1 className="text-2xl font-bold tracking-tight text-white">
-              {displayBrokerageName}
-            </h1>
-            <span className="bg-cyan-950 text-cyan-400 text-[11px] px-2.5 py-0.5 rounded-full border border-cyan-800 font-mono">
-              SINGLE CHAIN OF CUSTODY • /BROKER
-            </span>
-            <span className="inline-flex items-center gap-1.5 text-emerald-400 text-[11px] font-mono bg-emerald-950/50 border border-emerald-800/60 px-2.5 py-0.5 rounded-full">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-              NHTSA Custody Active
-            </span>
+      <div className="flex flex-col gap-4 mb-6 border-b border-slate-800 pb-5">
+        {/* Top Row: Agency Title & Status Badges */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Building2 className="w-7 h-7 text-cyan-400 shrink-0" />
+              <h1 className="text-2xl font-bold tracking-tight text-white">
+                {displayBrokerageName}
+              </h1>
+              <span className="bg-cyan-950 text-cyan-400 text-[11px] px-2.5 py-0.5 rounded-full border border-cyan-800 font-mono whitespace-nowrap">
+                SINGLE CHAIN OF CUSTODY • /BROKER
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-emerald-400 text-[11px] font-mono bg-emerald-950/50 border border-emerald-800/60 px-2.5 py-0.5 rounded-full whitespace-nowrap">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                NHTSA Custody Active
+              </span>
+            </div>
+            <p className="text-slate-400 text-sm mt-1.5">
+              Renewal &amp; BOR VIN scrubs, open recall custody triage, underwriter packets, and client follow-ups for {displayBrokerageName}.
+            </p>
           </div>
-          <p className="text-slate-400 text-sm mt-1">
-            Renewal &amp; BOR VIN scrubs, open recall custody triage, underwriter packets, and client follow-ups for {displayBrokerageName}.
-          </p>
         </div>
 
-        <div className="flex flex-wrap lg:flex-nowrap items-center gap-2.5 shrink-0">
+        {/* Bottom Row: Cleanly Wrapped Action Toolbar */}
+        <div className="flex flex-wrap items-center gap-2.5 pt-1">
           <button
             type="button"
             onClick={() => handleOpenPricing("header_button")}
@@ -987,7 +991,7 @@ ${displayBrokerageName}`
               });
               setIsLeadModalOpen(true);
             }}
-            className="flex items-center gap-1.5 bg-cyan-600 hover:bg-cyan-500 text-white px-3.5 py-2 rounded-lg text-xs font-semibold shadow-lg shadow-cyan-900/40 transition cursor-pointer whitespace-nowrap"
+            className="flex items-center gap-1.5 bg-cyan-600 hover:bg-cyan-500 text-white px-3.5 py-2 rounded-lg text-xs font-semibold shadow-lg shadow-cyan-900/40 transition cursor-pointer whitespace-nowrap ml-auto"
           >
             <FileText className="w-3.5 h-3.5 shrink-0" /> Export Portfolio Custody PDF
           </button>
