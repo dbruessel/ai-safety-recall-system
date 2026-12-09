@@ -8,7 +8,7 @@ from supabase import create_client, Client
 router = APIRouter(prefix="/api/stripe", tags=["stripe"])
 
 CAMPAIGN_G_NAME = "campaign_g_warm_brokers_pilot"
-DEFAULT_BROKER_INTRO_99_PRICE_ID = "price_1UkYv0DQL6wtekozTLLfPAL4"
+DEFAULT_BROKER_INTRO_99_PRICE_ID = "price_1UkYy0DQL6wtekozTLLfPAL4"
 
 
 def get_supabase_admin() -> Client:
