@@ -6,7 +6,6 @@ from typing import List, Optional
 from urllib.parse import quote
 from dotenv import load_dotenv
 
-# Load environment variables from .env immediately before app configs are initialized
 load_dotenv()
 
 from fastapi import FastAPI, HTTPException
@@ -18,7 +17,6 @@ import stripe
 from app.config import init_vertex, get_settings
 from app.services.pdf_report import router as pdf_router
 
-# Explicitly import all system and feature routers
 from app.routers import (
     audit_router,
     metrics,
@@ -30,31 +28,19 @@ from app.routers import (
     dashboard_router,
     sandbox,
     stripe_router,
-    telematics_router,  # Telematics & Webhooks router for Phase 2
-    fleetio_sync,       # Fleetio 2-Way Sync & Webhook Router
-    samsara_sync,       # Samsara Telematics Sync & DVIR Webhook Router
+    telematics_router,
+    fleetio_sync,
 )
 
 logger = logging.getLogger("uvicorn.error")
 
-# Initialize Vertex AI before application construction if configured
 init_vertex()
 
-# Configure API Keys
 resend.api_key = os.getenv("RESEND_API_KEY")
 stripe.api_key = os.getenv("STRIPE_SECRET_KEY")
 
 
-# =====================================================================
-# BACKGROUND SAFETY NET SCHEDULER (AUTONOMOUS 6-HOUR SWEEP)
-# =====================================================================
 async def continuous_risk_defense_loop():
-    """
-    Autonomous safety net: Audits active fleet assets against newly published
-    NHTSA recall campaigns every 6 hours without requiring external cron services.
-    Uses asyncio.to_thread to keep the event loop fully non-blocking.
-    """
-    # Allow container startup, network, and DB pools to settle before initial sweep
     await asyncio.sleep(45)
 
     while True:
@@ -65,23 +51,15 @@ async def continuous_risk_defense_loop():
                 from app.routers.fleetio_sync import run_fleetio_sync_task
                 await asyncio.to_thread(run_fleetio_sync_task)
 
-            if os.getenv("SAMSARA_API_TOKEN"):
-                from app.routers.samsara_sync import run_samsara_sync_task
-                await asyncio.to_thread(run_samsara_sync_task)
-
             logger.info("🛡️ [RECALLLOGIC ENGINE] Scheduled fleet safety audit completed successfully.")
         except Exception as e:
             logger.error(f"⚠️ Scheduled sync error in continuous_risk_defense_loop: {e}", exc_info=True)
 
-        # 6-hour cadence (21,600 seconds)
         await asyncio.sleep(21600)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """
-    FastAPI lifespan context manager to start and cleanly cancel background tasks.
-    """
     logger.info("🚀 Starting RECALLLOGIC Enterprise Loss Control System...")
     audit_task = asyncio.create_task(continuous_risk_defense_loop())
     yield
@@ -93,9 +71,6 @@ async def lifespan(app: FastAPI):
         pass
 
 
-# ==========================================
-# ALERT DIGEST DATA MODELS
-# ==========================================
 class RecallItem(BaseModel):
     unit_number: Optional[str] = "UNASSIGNED"
     vin: str
@@ -110,9 +85,6 @@ class AlertDigestRequest(BaseModel):
     recalls: List[RecallItem]
 
 
-# ==========================================
-# BROKER CLIENT INVITATION DATA MODELS
-# ==========================================
 class BrokerInvitePayload(BaseModel):
     recipient_email: str
     recipient_name: Optional[str] = "Fleet Safety Director"
@@ -122,13 +94,7 @@ class BrokerInvitePayload(BaseModel):
     integration_provider: Optional[str] = "Fleetio"
 
 
-# ==========================================
-# APPLICATION FACTORY
-# ==========================================
 def create_app() -> FastAPI:
-    """
-    Application factory to initialize and configure the central FastAPI backend.
-    """
     settings = get_settings()
 
     app = FastAPI(
@@ -138,7 +104,6 @@ def create_app() -> FastAPI:
         lifespan=lifespan
     )
 
-    # Configure CORS middleware with production origins
     origins = [
         "https://recalllogic.ai",
         "https://www.recalllogic.ai",
@@ -157,9 +122,6 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
-    # ==========================================
-    # REGISTER ALL ROUTERS UNDER THE /api PREFIX
-    # ==========================================
     app.include_router(metrics.router, prefix="/api")
     app.include_router(batches.router, prefix="/api")
     app.include_router(vins.router, prefix="/api")
@@ -173,11 +135,7 @@ def create_app() -> FastAPI:
     app.include_router(pdf_router)
     app.include_router(audit_router.router)
     app.include_router(fleetio_sync.router)
-    app.include_router(samsara_sync.router)
 
-    # ==========================================
-    # BROKER 1-CLICK CLIENT INVITATION ROUTE
-    # ==========================================
     @app.post("/api/broker/invite-client")
     async def send_broker_client_invite(payload: BrokerInvitePayload):
         encoded_fleet = quote(payload.fleet_name)
@@ -189,7 +147,6 @@ def create_app() -> FastAPI:
             f"https://recalllogic.ai/signup?broker=apex-risk&fleet={encoded_fleet}&broker_name={encoded_broker}&provider={provider_slug}"
         )
 
-        # Bulletproof table-based template for Outlook, Gmail, and Apple Mail
         html_content = f"""
         <!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
         <html xmlns="http://www.w3.org/1999/xhtml">
@@ -199,15 +156,10 @@ def create_app() -> FastAPI:
           <title>Loss-Control Audit Authorization</title>
         </head>
         <body style="margin: 0; padding: 0; background-color: #060911; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
-          
           <table border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: #060911; padding: 30px 15px;">
             <tr>
               <td align="center">
-                
-                <!-- MAIN CONTAINER (600px Max) -->
                 <table border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width: 600px; background-color: #0C1220; border: 1px solid #1e293b; border-radius: 12px; overflow: hidden; box-shadow: 0 10px 25px rgba(0,0,0,0.5);">
-                  
-                  <!-- HEADER BAR -->
                   <tr>
                     <td style="padding: 24px 32px; background-color: #070B14; border-bottom: 1px solid #1e293b;">
                       <table border="0" cellpadding="0" cellspacing="0" width="100%">
@@ -224,12 +176,8 @@ def create_app() -> FastAPI:
                       </table>
                     </td>
                   </tr>
-
-                  <!-- BODY CONTENT -->
                   <tr>
                     <td style="padding: 32px;">
-                      
-                      <!-- BADGE -->
                       <table border="0" cellpadding="0" cellspacing="0" style="margin-bottom: 20px;">
                         <tr>
                           <td style="background-color: #082f49; border: 1px solid #0284c7; padding: 5px 12px; border-radius: 9999px;">
@@ -239,20 +187,15 @@ def create_app() -> FastAPI:
                           </td>
                         </tr>
                       </table>
-
                       <h1 style="color: #ffffff; font-size: 20px; font-weight: 700; line-height: 1.4; margin: 0 0 16px 0;">
                         Loss-Control Audit Request for {payload.fleet_name}
                       </h1>
-
                       <p style="color: #cbd5e1; font-size: 14px; line-height: 1.6; margin: 0 0 16px 0;">
                         Hi {payload.recipient_name},
                       </p>
-
                       <p style="color: #94a3b8; font-size: 14px; line-height: 1.6; margin: 0 0 24px 0;">
                         <strong style="color: #ffffff;">{payload.broker_name}</strong> has provisioned an Underwriter Loss-Control Audit for your power units in direct support of your <strong style="color: #38bdf8;">{payload.carrier_goal}</strong> objective.
                       </p>
-
-                      <!-- STRUCTURED AUDIT DETAILS CARD -->
                       <table border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: #070B14; border: 1px solid #1e293b; border-radius: 8px; margin-bottom: 24px;">
                         <tr>
                           <td style="padding: 16px 20px;">
@@ -277,12 +220,9 @@ def create_app() -> FastAPI:
                           </td>
                         </tr>
                       </table>
-
                       <p style="color: #94a3b8; font-size: 13px; line-height: 1.6; margin: 0 0 28px 0;">
                         Operating commercial power units with unaddressed NHTSA safety defects creates uninsurable gross-negligence exposure in accident litigation and prevents carriers from applying maximum renewal credits.
                       </p>
-
-                      <!-- BULLETPROOF BUTTON TABLE (Outlook & Mobile Immune) -->
                       <table border="0" cellpadding="0" cellspacing="0" width="100%" style="margin: 28px 0;">
                         <tr>
                           <td align="center">
@@ -298,8 +238,6 @@ def create_app() -> FastAPI:
                           </td>
                         </tr>
                       </table>
-
-                      <!-- SECURITY FOOTER -->
                       <table border="0" cellpadding="0" cellspacing="0" width="100%" style="border-top: 1px solid #1e293b; margin-top: 24px; padding-top: 16px;">
                         <tr>
                           <td style="color: #64748b; font-size: 11px; line-height: 1.5;">
@@ -307,11 +245,8 @@ def create_app() -> FastAPI:
                           </td>
                         </tr>
                       </table>
-
                     </td>
                   </tr>
-
-                  <!-- COMPLIANCE FOOTER -->
                   <tr>
                     <td style="background-color: #070B14; border-top: 1px solid #1e293b; padding: 18px 32px; text-align: center;">
                       <p style="margin: 0; color: #475569; font-size: 11px; font-family: monospace;">
@@ -320,13 +255,10 @@ def create_app() -> FastAPI:
                       </p>
                     </td>
                   </tr>
-
                 </table>
-
               </td>
             </tr>
           </table>
-
         </body>
         </html>
         """
@@ -351,15 +283,11 @@ def create_app() -> FastAPI:
             logger.error(f"Failed to dispatch broker client invite to {payload.recipient_email}: {str(e)}")
             raise HTTPException(status_code=500, detail=str(e))
 
-    # ==========================================
-    # RECALL RISK ALERT DIGEST ROUTE
-    # ==========================================
     @app.post("/api/alerts/send-digest")
     async def send_recall_digest(payload: AlertDigestRequest):
         if not payload.recalls:
             return {"status": "skipped", "message": "No actionable recalls to report."}
 
-        # Format recall table rows for bulletproof rendering
         recall_rows = ""
         for r in payload.recalls:
             recall_rows += f"""
@@ -398,14 +326,10 @@ def create_app() -> FastAPI:
           <title>RecallLogic Critical Safety Defect Notice</title>
         </head>
         <body style="margin: 0; padding: 0; background-color: #060911; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
-          
           <table border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: #060911; padding: 30px 15px;">
             <tr>
               <td align="center">
-                
                 <table border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width: 600px; background-color: #0C1220; border: 1px solid #1e293b; border-radius: 12px; overflow: hidden; box-shadow: 0 10px 25px rgba(0,0,0,0.5);">
-                  
-                  <!-- HEADER BAR -->
                   <tr>
                     <td style="padding: 24px 32px; background-color: #070B14; border-bottom: 1px solid #1e293b;">
                       <table border="0" cellpadding="0" cellspacing="0" width="100%">
@@ -422,11 +346,8 @@ def create_app() -> FastAPI:
                       </table>
                     </td>
                   </tr>
-
-                  <!-- BODY CONTENT -->
                   <tr>
                     <td style="padding: 32px;">
-                      
                       <table border="0" cellpadding="0" cellspacing="0" style="margin-bottom: 16px;">
                         <tr>
                           <td style="background-color: #450a0a; border: 1px solid #b91c1c; padding: 5px 12px; border-radius: 9999px;">
@@ -436,19 +357,15 @@ def create_app() -> FastAPI:
                           </td>
                         </tr>
                       </table>
-
                       <h1 style="color: #ffffff; font-size: 20px; font-weight: 700; margin: 0 0 12px 0;">
                         Critical Safety Defect Notice
                       </h1>
-
                       <p style="color: #94a3b8; font-size: 14px; line-height: 1.6; margin: 0 0 24px 0;">
                         Our continuous NHTSA synchronization identified active, safety-critical recall campaigns requiring immediate shop remediation across your registered power units:
                       </p>
-
                       <div style="margin: 20px 0;">
                         {recall_rows}
                       </div>
-
                       <table border="0" cellpadding="0" cellspacing="0" width="100%" style="margin: 28px 0;">
                         <tr>
                           <td align="center">
@@ -464,13 +381,9 @@ def create_app() -> FastAPI:
                           </td>
                         </tr>
                       </table>
-
                       {upgrade_banner}
-
                     </td>
                   </tr>
-
-                  <!-- FOOTER -->
                   <tr>
                     <td style="background-color: #070B14; border-top: 1px solid #1e293b; padding: 18px 32px; text-align: center;">
                       <p style="margin: 0; color: #475569; font-size: 11px; font-family: monospace;">
@@ -479,13 +392,10 @@ def create_app() -> FastAPI:
                       </p>
                     </td>
                   </tr>
-
                 </table>
-
               </td>
             </tr>
           </table>
-
         </body>
         </html>
         """
