@@ -544,6 +544,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       const cleanEmail = customerEmail.trim().toLowerCase();
       const cleanCompany = customerCompany.trim() || 'RecallLogic Partner Workspace';
 
+      sessionStorage.setItem('rl_prospect_email', cleanEmail);
+      sessionStorage.setItem('rl_prospect_company', cleanCompany);
+
       await supabase.from('broker_leads').upsert(
         {
           email: cleanEmail,
@@ -572,10 +575,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         new Promise((resolve) => setTimeout(resolve, 350)),
       ]);
 
-      const returnPath =
+      const encodedCompany = encodeURIComponent(cleanCompany);
+      const encodedEmail = encodeURIComponent(cleanEmail);
+      const successUrl =
         tier.id === 'enterprise' || backendTier === 'broker'
-          ? '/broker'
-          : `/fleet?tier=${tier.id}`;
+          ? `${window.location.origin}/broker?checkout=success&tier=${backendTier}&broker_name=${encodedCompany}&company=${encodedCompany}&email=${encodedEmail}`
+          : `${window.location.origin}/fleet?tier=${tier.id}&checkout=success&company=${encodedCompany}&email=${encodedEmail}`;
+
       const apiBaseUrl =
         import.meta.env.VITE_API_URL || 'https://ai-safety-recall-system.onrender.com';
 
@@ -592,7 +598,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           utm_source: attribution.utm_source || undefined,
           utm_medium: attribution.utm_medium || undefined,
           offer_type: campaignActive ? 'fleet_intro_99' : undefined,
-          success_url: `${window.location.origin}${returnPath}?checkout=success&tier=${backendTier}`,
+          success_url: successUrl,
           cancel_url: `${window.location.origin}?checkout=cancel`,
         }),
       });
