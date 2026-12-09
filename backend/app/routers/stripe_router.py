@@ -8,6 +8,13 @@ from supabase import create_client, Client
 router = APIRouter(prefix="/api/stripe", tags=["stripe"])
 
 CAMPAIGN_G_NAME = "campaign_g_warm_brokers_pilot"
+
+# Full-Price Stripe Price IDs
+DEFAULT_GROWTH_PRICE_ID = "price_1Ud9duDQL6wtekozA7MqnATA"
+DEFAULT_ENTERPRISE_PRICE_ID = "price_1Ud9glDQL6wtekozxAMSRzqV"
+DEFAULT_BROKER_PRICE_ID = "price_1Ud9iWDQL6wtekozmnfjYw66"
+
+# $99 Intro / Campaign G Stripe Price IDs
 DEFAULT_BROKER_INTRO_99_PRICE_ID = "price_1UkYy0DQL6wtekozTLLfPAL4"
 DEFAULT_GROWTH_INTRO_99_PRICE_ID = "price_1UkPcdDQL6wtekoz7OkHV5Hd"
 DEFAULT_ENTERPRISE_INTRO_99_PRICE_ID = "price_1UkPl3DQL6wtekozy0EvKPaI"
@@ -91,20 +98,20 @@ async def create_checkout_session(payload: StripeCheckoutRequest):
             os.getenv("STRIPE_PRICE_GROWTH")
             or os.getenv("STRIPE_PRICE_STANDARD")
             or os.getenv("VITE_STRIPE_PRICE_STANDARD")
-            or ""
+            or DEFAULT_GROWTH_PRICE_ID
         ).strip(),
         "enterprise": (
             os.getenv("STRIPE_PRICE_ENTERPRISE")
             or os.getenv("STRIPE_PRICE_PROFESSIONAL")
             or os.getenv("STRIPE_PRICE_PRO")
             or os.getenv("VITE_STRIPE_PRICE_PRO")
-            or ""
+            or DEFAULT_ENTERPRISE_PRICE_ID
         ).strip(),
         "broker": (
             os.getenv("STRIPE_PRICE_BROKER")
             or os.getenv("STRIPE_PRICE_BROKERAGE")
             or os.getenv("VITE_STRIPE_PRICE_BROKER")
-            or ""
+            or DEFAULT_BROKER_PRICE_ID
         ).strip(),
     }
 
