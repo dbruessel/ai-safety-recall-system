@@ -26,29 +26,28 @@ def get_supabase_admin() -> Client:
 
 
 def normalize_tier_name(raw_tier: Optional[str]) -> str:
-    """Normalize tier aliases across fleet and broker tiers."""
-    cleaned = (raw_tier or "professional").lower().strip()
-    if cleaned in ["pro", "professional", "growth", "growth_fleet", "growth fleet"]:
-        return "professional"
+    """Normalize tier aliases across growth fleet, enterprise fleet, and broker tiers."""
+    cleaned = (raw_tier or "growth").lower().strip()
+    if cleaned in ["growth", "growth_fleet", "growth fleet", "standard"]:
+        return "growth"
+    if cleaned in ["enterprise", "enterprise_fleet", "enterprise fleet", "pro", "professional"]:
+        return "enterprise"
     if cleaned in ["broker", "brokerage", "brokerage_practice", "brokerage practice"]:
         return "broker"
-    if cleaned in ["enterprise", "enterprise_fleet", "enterprise fleet"]:
-        return "enterprise"
-    if cleaned in ["standard"]:
-        return "standard"
     return cleaned
 
 
 class StripeCheckoutRequest(BaseModel):
     email: Optional[str] = None
     customer_email: Optional[str] = None
-    tier: Optional[str] = "professional"
+    tier: Optional[str] = "growth"
     company_name: Optional[str] = "My Fleet Co."
     user_id: Optional[str] = None
     profile_id: Optional[str] = None
     utm_campaign: Optional[str] = None
     campaign: Optional[str] = None
     offer_type: Optional[str] = None
+    referring_broker: Optional[str] = None
     success_url: Optional[str] = "https://recalllogic.ai/taskboard/demo?checkout=success"
     cancel_url: Optional[str] = "https://recalllogic.ai/taskboard/demo?checkout=cancel"
 
@@ -76,25 +75,23 @@ async def create_checkout_session(payload: StripeCheckoutRequest):
     tier = normalize_tier_name(payload.tier)
     company_name = (payload.company_name or "My Fleet Co.").strip()
     profile_id = (payload.profile_id or payload.user_id or "").strip()
+    referring_broker = (payload.referring_broker or "").strip()
 
     campaign_key = (payload.utm_campaign or payload.campaign or "").strip().lower()
     is_campaign_g = campaign_key == CAMPAIGN_G_NAME
 
     price_map = {
-        "standard": (
-            os.getenv("STRIPE_PRICE_STANDARD")
+        "growth": (
+            os.getenv("STRIPE_PRICE_GROWTH")
+            or os.getenv("STRIPE_PRICE_STANDARD")
             or os.getenv("VITE_STRIPE_PRICE_STANDARD")
-            or ""
-        ).strip(),
-        "professional": (
-            os.getenv("STRIPE_PRICE_PROFESSIONAL")
-            or os.getenv("STRIPE_PRICE_PRO")
-            or os.getenv("VITE_STRIPE_PRICE_PRO")
             or ""
         ).strip(),
         "enterprise": (
             os.getenv("STRIPE_PRICE_ENTERPRISE")
-            or os.getenv("VITE_STRIPE_PRICE_ENTERPRISE")
+            or os.getenv("STRIPE_PRICE_PROFESSIONAL")
+            or os.getenv("STRIPE_PRICE_PRO")
+            or os.getenv("VITE_STRIPE_PRICE_PRO")
             or ""
         ).strip(),
         "broker": (
@@ -111,22 +108,21 @@ async def create_checkout_session(payload: StripeCheckoutRequest):
             or os.getenv("STRIPE_PRICE_BROKERAGE_INTRO_99")
             or DEFAULT_BROKER_INTRO_99_PRICE_ID
         ).strip(),
-        "professional": (
+        "growth": (
             os.getenv("STRIPE_PRICE_GROWTH_INTRO_99")
-            or os.getenv("STRIPE_PRICE_PRO_INTRO_99")
-            or price_map["professional"]
+            or price_map["growth"]
         ).strip(),
         "enterprise": (
             os.getenv("STRIPE_PRICE_ENTERPRISE_INTRO_99")
+            or os.getenv("STRIPE_PRICE_PRO_INTRO_99")
             or price_map["enterprise"]
         ).strip(),
     }
 
     rollover_tier_map = {
         "broker": "broker_995",
-        "professional": "growth_495",
+        "growth": "growth_495",
         "enterprise": "enterprise_1450",
-        "standard": "standard_monthly",
     }
 
     if is_campaign_g and tier in campaign_g_price_map:
@@ -134,12 +130,13 @@ async def create_checkout_session(payload: StripeCheckoutRequest):
     else:
         price_id = price_map.get(tier)
 
-    offer_type = (payload.offer_type or ("fleet_intro_99" if is_campaign_g else "standard")).strip()
+    offer_type = (payload.offer_type or ("fleet_intro_99" if is_campaign_g else "full_price")).strip()
     rollover_price_tier = rollover_tier_map.get(tier, tier)
 
     print(
         f"DEBUG: Initiating Stripe Checkout for email='{target_email or 'unspecified (editable)'}', "
-        f"tier='{tier}', campaign='{campaign_key or 'none'}', offer_type='{offer_type}', price_id='{price_id}'"
+        f"tier='{tier}', campaign='{campaign_key or 'none'}', offer_type='{offer_type}', "
+        f"referring_broker='{referring_broker or 'none'}', price_id='{price_id}'"
     )
 
     if not price_id or not price_id.startswith("price_"):
@@ -159,6 +156,8 @@ async def create_checkout_session(payload: StripeCheckoutRequest):
         session_metadata["utm_campaign"] = campaign_key
     if is_campaign_g:
         session_metadata["offer_type"] = offer_type
+    if referring_broker:
+        session_metadata["referring_broker"] = referring_broker
 
     try:
         session_params = {
@@ -245,19 +244,19 @@ async def stripe_webhook(request: Request, stripe_signature: str = Header(None))
         stripe_subscription_id = session.get("subscription")
 
         metadata = session.get("metadata", {})
-        tier = normalize_tier_name(metadata.get("tier", "professional"))
+        tier = normalize_tier_name(metadata.get("tier", "growth"))
         company_name = metadata.get("company_name", "My Fleet Co.").strip()
         profile_id = metadata.get("profile_id", "").strip()
         campaign = (metadata.get("campaign") or metadata.get("utm_campaign") or "").strip()
         offer_type = (metadata.get("offer_type") or "").strip()
+        referring_broker = (metadata.get("referring_broker") or "").strip()
 
         tier_vehicle_limits = {
-            "standard": 50,
-            "professional": 250,
+            "growth": 100,
+            "enterprise": 250,
             "broker": 250,
-            "enterprise": 10000,
         }
-        vehicle_limit = tier_vehicle_limits.get(tier, 50)
+        vehicle_limit = tier_vehicle_limits.get(tier, 100)
 
         supabase_admin = get_supabase_admin()
 
@@ -283,6 +282,8 @@ async def stripe_webhook(request: Request, stripe_signature: str = Header(None))
             update_payload["campaign"] = campaign
         if offer_type:
             update_payload["offer_type"] = offer_type
+        if referring_broker:
+            update_payload["referring_broker"] = referring_broker
 
         try:
             if profile_id:
@@ -294,6 +295,7 @@ async def stripe_webhook(request: Request, stripe_signature: str = Header(None))
         except Exception as db_err:
             update_payload.pop("campaign", None)
             update_payload.pop("offer_type", None)
+            update_payload.pop("referring_broker", None)
             if profile_id:
                 supabase_admin.table("profiles").update(update_payload).eq("id", profile_id).execute()
             elif customer_email:
