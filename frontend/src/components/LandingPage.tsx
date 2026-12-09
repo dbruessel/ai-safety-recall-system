@@ -81,7 +81,8 @@ function getActiveCampaignAttribution() {
     utm_source: utmSource,
     utm_medium: utmMedium,
     referringBroker,
-    isCampaignG: utmCampaign.toLowerCase() === CAMPAIGN_G_ID,
+    isCampaignG:
+      utmCampaign.toLowerCase() === CAMPAIGN_G_ID || Boolean(referringBroker),
   };
 }
 
@@ -186,10 +187,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     ).trim();
     const urlSource = (fallbackParams.get('utm_source') || '').trim();
     const urlMedium = (fallbackParams.get('utm_medium') || '').trim();
-    const urlReferringBroker = (
+    const urlBroker = (
       fallbackParams.get('broker_name') || fallbackParams.get('broker') || ''
     ).trim();
-    const urlFleetName = (fallbackParams.get('fleet') || '').trim();
 
     if (urlCampaign) {
       sessionStorage.setItem('rl_utm_campaign', urlCampaign);
@@ -203,15 +203,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       sessionStorage.setItem('rl_utm_medium', urlMedium);
       localStorage.setItem('rl_utm_medium', urlMedium);
     }
-    if (urlReferringBroker) {
-      sessionStorage.setItem('rl_referring_broker', urlReferringBroker);
-      localStorage.setItem('rl_referring_broker', urlReferringBroker);
-      setAuditBrokerName(urlReferringBroker);
-      setActivePersona('fleet');
-    }
-    if (urlFleetName) {
-      setCompanyName(urlFleetName);
-      setAuditAccountName(urlFleetName);
+    if (urlBroker) {
+      sessionStorage.setItem('rl_referring_broker', urlBroker);
+      localStorage.setItem('rl_referring_broker', urlBroker);
+      sessionStorage.setItem('broker_name', urlBroker);
     }
 
     const fallbackEmail = (fallbackParams.get('email') || fallbackParams.get(';email') || '')
@@ -231,12 +226,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     }
     if (fallbackCompany && !fallbackCompany.includes('{{')) {
       setBrokerageName(fallbackCompany);
-      if (!urlFleetName) {
-        setCompanyName(fallbackCompany);
-      }
-      if (!urlReferringBroker) {
-        setAuditBrokerName(fallbackCompany);
-      }
+      setCompanyName(fallbackCompany);
+      setAuditBrokerName(fallbackCompany);
     }
 
     captureOutboundLead('landing', 'Landing Page Click').then(
@@ -251,11 +242,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           setBrokerEmail(cleanEmail);
           setEmail(cleanEmail);
         }
-        if (cleanCompany && !cleanCompany.includes('{{') && !urlReferringBroker) {
+        if (cleanCompany && !cleanCompany.includes('{{')) {
           setBrokerageName(cleanCompany);
-          if (!urlFleetName) {
-            setCompanyName(cleanCompany);
-          }
+          setCompanyName(cleanCompany);
           setAuditBrokerName(cleanCompany);
         }
       }
@@ -559,6 +548,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   ) => {
     const attribution = getActiveCampaignAttribution();
     const campaignActive = attribution.isCampaignG;
+    const isBrokerOffer = tier.id === 'broker' || tier.backendTierId === 'broker';
     const backendTier = (tier.backendTierId || tier.id) as 'growth' | 'enterprise' | 'broker';
 
     setIsRedirectingStripe(true);
@@ -600,10 +590,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
       const encodedCompany = encodeURIComponent(cleanCompany);
       const encodedEmail = encodeURIComponent(cleanEmail);
-      const successUrl =
-        backendTier === 'broker'
-          ? `${window.location.origin}/broker?checkout=success&tier=${backendTier}&broker_name=${encodedCompany}&company=${encodedCompany}&email=${encodedEmail}`
-          : `${window.location.origin}/fleet?tier=${backendTier}&checkout=success&company=${encodedCompany}&email=${encodedEmail}`;
+      const successUrl = isBrokerOffer
+        ? `${window.location.origin}/broker?checkout=success&tier=${backendTier}&broker_name=${encodedCompany}&company=${encodedCompany}&email=${encodedEmail}`
+        : `${window.location.origin}/fleet?tier=${backendTier}&checkout=success&company=${encodedCompany}&email=${encodedEmail}`;
 
       const apiBaseUrl =
         import.meta.env.VITE_API_URL || 'https://ai-safety-recall-system.onrender.com';
@@ -615,9 +604,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           email: cleanEmail,
           customer_email: cleanEmail,
           tier: backendTier,
+          ui_plan: tier.id,
           company_name: cleanCompany,
-          utm_campaign: attribution.utm_campaign || undefined,
-          campaign: attribution.utm_campaign || undefined,
+          utm_campaign: attribution.utm_campaign || (campaignActive ? CAMPAIGN_G_ID : undefined),
+          campaign: attribution.utm_campaign || (campaignActive ? CAMPAIGN_G_ID : undefined),
           utm_source: attribution.utm_source || undefined,
           utm_medium: attribution.utm_medium || undefined,
           referring_broker: attribution.referringBroker || undefined,
@@ -704,7 +694,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         'Continuous NHTSA Recall Detection & Timestamps',
         'CSV & Bulk VIN Roster Ingestion',
         'Open Recall & Exposure Liability Alerts',
-        'Custody & Audit Summary',
+        'Standard Custody & Audit Summary',
       ],
     },
     {
