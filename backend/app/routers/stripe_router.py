@@ -61,13 +61,11 @@ class StripePortalRequest(BaseModel):
 
 @router.post("/create-checkout-session")
 async def create_checkout_session(payload: StripeCheckoutRequest):
-    # Dynamically fetch & sanitize API Key inside request
     secret_key = (os.getenv("STRIPE_SECRET_KEY") or "").strip()
     if not secret_key:
         raise HTTPException(status_code=500, detail="STRIPE_SECRET_KEY is missing on server.")
     stripe.api_key = secret_key
 
-    # Check for placeholder emails so we never lock checkout to admin@fleet.com
     raw_email = (payload.email or payload.customer_email or "").strip()
     ignored_placeholders = {"admin@fleet.com", "test@test.com", "user@example.com", ""}
 
@@ -82,7 +80,6 @@ async def create_checkout_session(payload: StripeCheckoutRequest):
     campaign_key = (payload.utm_campaign or payload.campaign or "").strip().lower()
     is_campaign_g = campaign_key == CAMPAIGN_G_NAME
 
-    # Standard full-price map from environment variables
     price_map = {
         "standard": (
             os.getenv("STRIPE_PRICE_STANDARD")
@@ -108,7 +105,6 @@ async def create_checkout_session(payload: StripeCheckoutRequest):
         ).strip(),
     }
 
-    # Campaign G ($99 first-month intro) price overrides
     campaign_g_price_map = {
         "broker": (
             os.getenv("STRIPE_PRICE_BROKER_INTRO_99")
@@ -166,7 +162,6 @@ async def create_checkout_session(payload: StripeCheckoutRequest):
 
     try:
         session_params = {
-            "payment_method_types": ["card"],
             "mode": "subscription",
             "line_items": [{"price": price_id, "quantity": 1}],
             "metadata": session_metadata,
@@ -177,8 +172,6 @@ async def create_checkout_session(payload: StripeCheckoutRequest):
             "cancel_url": payload.cancel_url or "https://recalllogic.ai/taskboard/demo?checkout=cancel",
         }
 
-        # If a real email was supplied, prefill customer_email (allows editing in Checkout).
-        # We deliberately DO NOT pass `customer=customer_id` because passing `customer` locks the email field.
         if target_email:
             session_params["customer_email"] = target_email
 
@@ -286,7 +279,6 @@ async def stripe_webhook(request: Request, stripe_signature: str = Header(None))
             "organization_id": org_id,
         }
 
-        # Include campaign/offer columns if your Supabase profiles table has them
         if campaign:
             update_payload["campaign"] = campaign
         if offer_type:
@@ -300,7 +292,6 @@ async def stripe_webhook(request: Request, stripe_signature: str = Header(None))
                 supabase_admin.table("profiles").update(update_payload).eq("email", customer_email.strip()).execute()
                 print(f"✅ Webhook provisioned active {tier} tier ({vehicle_limit} VINs) for {customer_email}")
         except Exception as db_err:
-            # Fallback if optional campaign/offer_type columns are not yet present in profiles
             update_payload.pop("campaign", None)
             update_payload.pop("offer_type", None)
             if profile_id:
