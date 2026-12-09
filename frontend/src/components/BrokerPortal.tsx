@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
   ShieldAlert,
   Building2,
@@ -21,9 +21,12 @@ import {
   Copy,
   Check,
   ClipboardList,
+  Upload,
 } from "lucide-react";
 import { FleetioIntegrationModal } from "./FleetioIntegrationModal";
 import { PricingUpgradeModal } from "./PricingUpgradeModal";
+import { BrokerScheduleImportModal } from "./BrokerScheduleImportModal";
+import { useAuth } from "../context/AuthContext";
 import { trackEvent } from "../utils/telemetry";
 import { supabase } from "../supabaseClient";
 import {
@@ -60,6 +63,9 @@ interface BrokerPortalProps {
 
 const API_BASE_URL =
   import.meta.env.VITE_API_URL || "https://ai-safety-recall-system.onrender.com";
+
+// Default demo broker profile ID (matches public.profiles.id in Supabase)
+const DEMO_BROKER_PROFILE_ID = "a65b6eb7-8cf0-438d-ae82-a791dc455825";
 
 const WORKFLOW_STEPS = [
   {
@@ -115,10 +121,18 @@ const SAMPLE_ACCOUNT_VINS: Record<
 };
 
 export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => {
+  const { user, userProfile } = useAuth();
+  const activeMasterProfileId =
+    user?.id || userProfile?.id || DEMO_BROKER_PROFILE_ID;
+
   const [clientAccounts, setClientAccounts] = useState<ClientAccount[]>([]);
+  const [importedAccountVins, setImportedAccountVins] = useState<
+    Record<string, Array<{ vin: string; unit: string; status: "OPEN" | "CLEARED"; severity: string; recall: string }>>
+  >({});
   const [showScoreTooltip, setShowScoreTooltip] = useState<boolean>(false);
   const [showLiabilityTooltip, setShowLiabilityTooltip] = useState<boolean>(false);
   const [isFleetioModalOpen, setIsFleetioModalOpen] = useState<boolean>(false);
+  const [isScheduleImportOpen, setIsScheduleImportOpen] = useState<boolean>(false);
   const [isPricingOpen, setIsPricingOpen] = useState<boolean>(false);
   const [isCopied, setIsCopied] = useState<boolean>(false);
   const [activeSelectedClient, setActiveSelectedClient] = useState<{ id: string; name: string }>({
@@ -155,6 +169,55 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     "1FUJGLDR5MLKE1234\n1FT8W1Y85PKA54321\n5YJ3E1EA7MF987654"
   );
   const [isScrubbingVins, setIsScrubbingVins] = useState<boolean>(false);
+
+  const loadImportedSupabaseFleets = useCallback(async (): Promise<ClientAccount[]> => {
+    try {
+      const { data, error } = await supabase
+        .from("managed_fleets")
+        .select("*")
+        .eq("master_profile_id", activeMasterProfileId)
+        .contains("ecosystem_feeds", ["ACORD_127_IMPORT"])
+        .order("created_at", { ascending: false });
+
+      if (error || !data) return [];
+
+      return data.map((row: any) => {
+        const vinCount = Number(row.vin_count || 0);
+        const exposure = Number(row.punitive_exposure || 0);
+        const openRecalls = Math.round(exposure / 250000);
+        const score = Number(row.safety_score ?? 100);
+        const hasFlag = row.status === "review_required" || openRecalls > 0 || score < 70;
+
+        return {
+          id: row.id,
+          name: row.fleet_name,
+          tier: row.dot_number ? `ACORD 127 • DOT-${row.dot_number}` : "ACORD 127 IMPORT",
+          totalVins: vinCount,
+          openRecalls,
+          clearedRecalls: Math.max(0, vinCount - Math.min(vinCount, openRecalls)),
+          safetyScore: score,
+          riskTier: hasFlag ? "OPEN EXPOSURE • ACORD 127" : "VERIFIED CUSTODY • ACORD 127",
+          nuclearLiabilityCount: hasFlag ? 1 : 0,
+          financialExposureUsd: exposure,
+          underwriterDiscount: hasFlag
+            ? "Pending Closeout Proof for 15% Credit"
+            : "15% Credit Evidence Ready",
+          hasNuclearRecall: hasFlag,
+          nuclearCampaign: hasFlag ? "NHTSA Active Recall Flag" : undefined,
+          nuclearComponent: hasFlag ? "ACORD 127 SCHEDULE AUDIT" : undefined,
+          recallPenalty: hasFlag ? Math.max(0, 100 - score) : 0,
+          maintenancePenalty: 0,
+          telematicsPenalty: 0,
+          renewalDays: 30,
+          remediationStage: hasFlag
+            ? "ACORD 127 Scrubbed • Closeout Needed"
+            : "ACORD 127 Verified • Renewal Ready",
+        };
+      });
+    } catch {
+      return [];
+    }
+  }, [activeMasterProfileId]);
 
   useEffect(() => {
     document.title = "RECALLLOGIC — Single Chain of Custody Broker Command";
@@ -373,8 +436,10 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
             : "Custody Verified • Renewal Ready",
       });
 
+      const importedRows = await loadImportedSupabaseFleets();
+
       if (urlParams.get("demo") === "true") {
-        setClientAccounts(mockClients.map(getFallbackAccount));
+        setClientAccounts([...importedRows, ...mockClients.map(getFallbackAccount)]);
         return;
       }
 
@@ -412,11 +477,81 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
         })
       );
 
-      setClientAccounts(updatedAccounts);
+      setClientAccounts([...importedRows, ...updatedAccounts]);
     };
 
     fetchBrokerPortfolio();
-  }, []);
+  }, [loadImportedSupabaseFleets]);
+
+  const handleScheduleImportSuccess = (result: any) => {
+    trackEvent({
+      event: "broker_acord_schedule_imported",
+      portal: "broker",
+      metadata: {
+        fleet_id: result.fleet_id,
+        fleet_name: result.fleet_name,
+        vehicles_imported: result.vehicles_imported,
+        total_open_recalls: result.total_open_recalls,
+      },
+    });
+
+    const hasFlag = result.fleet_status === "review_required" || (result.total_open_recalls || 0) > 0;
+    const firstRecall = result.vehicles?.find((v: any) => v.open_recalls_count > 0)?.recalls?.[0];
+
+    const newAccount: ClientAccount = {
+      id: result.fleet_id,
+      name: result.fleet_name,
+      tier: "ACORD 127 IMPORT",
+      totalVins: result.vehicles_imported || 0,
+      openRecalls: result.total_open_recalls || 0,
+      clearedRecalls: Math.max(
+        0,
+        (result.vehicles_imported || 0) -
+          (result.vehicles?.filter((v: any) => v.open_recalls_count > 0).length || 0)
+      ),
+      safetyScore: result.safety_score ?? 100,
+      riskTier: hasFlag ? "OPEN EXPOSURE • ACORD 127" : "VERIFIED CUSTODY • ACORD 127",
+      nuclearLiabilityCount: hasFlag ? 1 : 0,
+      financialExposureUsd: result.punitive_exposure || 0,
+      underwriterDiscount: hasFlag
+        ? "Pending Closeout Proof for 15% Credit"
+        : "15% Credit Evidence Ready",
+      hasNuclearRecall: hasFlag,
+      nuclearCampaign: firstRecall?.campaign_number
+        ? `Campaign #${firstRecall.campaign_number}`
+        : undefined,
+      nuclearComponent: firstRecall?.component || undefined,
+      recallPenalty: Math.max(0, 100 - (result.safety_score ?? 100)),
+      maintenancePenalty: 0,
+      telematicsPenalty: 0,
+      renewalDays: 30,
+      remediationStage: hasFlag
+        ? "ACORD 127 Scrubbed • Closeout Needed"
+        : "ACORD 127 Verified • Renewal Ready",
+    };
+
+    if (Array.isArray(result.vehicles)) {
+      setImportedAccountVins((prev) => ({
+        ...prev,
+        [result.fleet_id]: result.vehicles.map((ev: any) => ({
+          vin: ev.vin,
+          unit: `${ev.unit_number ? `${ev.unit_number} · ` : ""}${ev.year || ""} ${ev.make || ""} ${ev.model || ""}`.trim(),
+          status: ev.open_recalls_count > 0 ? "OPEN" : "CLEARED",
+          severity:
+            ev.open_recalls_count > 0
+              ? `EXPOSED ($${(ev.open_recalls_count * 250).toLocaleString()}k)`
+              : "VERIFIED",
+          recall:
+            ev.open_recalls_count > 0
+              ? `#${ev.recalls?.[0]?.campaign_number || "NHTSA"} (${ev.open_recalls_count} open)`
+              : "0 Open NHTSA Recalls",
+        })),
+      }));
+    }
+
+    setClientAccounts((prev) => [newAccount, ...prev.filter((a) => a.id !== result.fleet_id)]);
+    setInspectedClientId(result.fleet_id);
+  };
 
   const handleSelectWorkflowStep = (stepNumber: number) => {
     setActiveWorkflowStep(stepNumber);
@@ -487,6 +622,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     clientAccounts.find((a) => a.id === inspectedClientId) || clientAccounts[0];
 
   const inspectedSampleVins =
+    (inspectedAccount && importedAccountVins[inspectedAccount.id]) ||
     (inspectedAccount && SAMPLE_ACCOUNT_VINS[inspectedAccount.id]) ||
     SAMPLE_ACCOUNT_VINS["vanguard-freight"];
 
@@ -745,6 +881,21 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
           >
             <CreditCard className="w-3.5 h-3.5 text-amber-300 shrink-0" />
             <span>Brokerage Plan ($995/mo)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              trackEvent({
+                event: "schedule_import_modal_opened",
+                portal: "broker",
+                metadata: { source: "header_button" },
+              });
+              setIsScheduleImportOpen(true);
+            }}
+            className="flex items-center gap-1.5 bg-sky-950/80 border border-sky-400/60 hover:bg-sky-900/70 text-sky-200 px-3 py-2 rounded-lg text-xs font-bold transition shadow-sm shadow-sky-950 cursor-pointer whitespace-nowrap"
+          >
+            <Upload className="w-3.5 h-3.5 text-sky-400 shrink-0" /> Import ACORD 127 / Schedule
           </button>
 
           <button
@@ -1162,14 +1313,18 @@ ${displayBrokerageName}`
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* LEFT: SCHEDULE SCRUB & SAMPLE VIN STATUS (STEP 2) */}
             <div className="lg:col-span-7 space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-xs font-mono font-bold text-white uppercase flex items-center gap-1.5">
                   <ClipboardList className="w-4 h-4 text-cyan-400" />
                   2. Scrub VIN Custody Schedule
                 </h3>
-                <span className="text-[11px] font-mono text-slate-400">
-                  Check pre-bind or renewal VINs
-                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsScheduleImportOpen(true)}
+                  className="text-[11px] font-mono font-bold text-sky-300 hover:text-sky-200 bg-sky-950/70 border border-sky-500/40 px-2.5 py-1 rounded-md cursor-pointer transition flex items-center gap-1"
+                >
+                  <Upload className="w-3 h-3 text-sky-400" /> Import ACORD 127 / CSV
+                </button>
               </div>
 
               <div className="rounded-lg border border-slate-800 bg-slate-950/80 divide-y divide-slate-800/80 text-xs font-mono">
@@ -1663,6 +1818,16 @@ ${displayBrokerageName}`
           </div>
         </div>
       )}
+
+      {/* UNIVERSAL ACORD 127 / VEHICLE SCHEDULE IMPORTER MODAL */}
+      <BrokerScheduleImportModal
+        isOpen={isScheduleImportOpen}
+        onClose={() => setIsScheduleImportOpen(false)}
+        masterProfileId={activeMasterProfileId}
+        underwriterRep={userProfile?.email || user?.email || undefined}
+        apiBaseUrl={API_BASE_URL}
+        onImportSuccess={handleScheduleImportSuccess}
+      />
 
       <FleetioIntegrationModal
         isOpen={isFleetioModalOpen}
