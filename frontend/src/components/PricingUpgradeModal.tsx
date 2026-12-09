@@ -70,7 +70,8 @@ function getActiveCampaignAttribution() {
     utm_source: utmSource,
     utm_medium: utmMedium,
     referringBroker,
-    isCampaignG: utmCampaign.toLowerCase() === CAMPAIGN_G_ID,
+    isCampaignG:
+      utmCampaign.toLowerCase() === CAMPAIGN_G_ID || Boolean(referringBroker),
   };
 }
 
@@ -92,21 +93,21 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
     setPendingPlan(null);
 
     const hydrateIdentity = async () => {
-      const { data: { user } } = await supabase.auth.getUser();
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
       const params = new URLSearchParams(window.location.search);
       const urlFleet = (params.get('fleet') || params.get('org') || '').trim();
-      const persistedEmail = (sessionStorage.getItem('rl_prospect_email') || '').trim();
-      const persistedCompany = (sessionStorage.getItem('rl_prospect_company') || '').trim();
+      const persistedEmail = (
+        sessionStorage.getItem('rl_prospect_email') || ''
+      ).trim();
+      const persistedCompany = (
+        sessionStorage.getItem('rl_prospect_company') || ''
+      ).trim();
 
-      const resolvedEmail =
-        user?.email ||
-        persistedEmail ||
-        '';
+      const resolvedEmail = user?.email || persistedEmail || '';
       const resolvedCompany =
-        user?.user_metadata?.company_name ||
-        urlFleet ||
-        persistedCompany ||
-        '';
+        user?.user_metadata?.company_name || urlFleet || persistedCompany || '';
 
       if (resolvedEmail) setCheckoutEmail(resolvedEmail);
       if (resolvedCompany) setCheckoutCompany(resolvedCompany);
@@ -164,7 +165,8 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
       billing: '/mo',
       badge: 'AGENCY PARTNER',
       badgeClass: 'bg-amber-500 text-slate-950',
-      incentiveCallout: '$100/mo credit per active fleet — drops to $0/mo at 10 fleets',
+      incentiveCallout:
+        '$100/mo credit per active fleet — drops to $0/mo at 10 fleets',
       buttonText: 'Select Brokerage Practice',
       buttonClass: 'bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold',
       cardClass: 'border-amber-500/40 bg-slate-900/90',
@@ -198,7 +200,11 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
     },
   ];
 
-  const executeStripeCheckout = async (plan: TierPlan, emailToUse: string, companyToUse: string) => {
+  const executeStripeCheckout = async (
+    plan: TierPlan,
+    emailToUse: string,
+    companyToUse: string
+  ) => {
     const attribution = getActiveCampaignAttribution();
     const campaignActive = attribution.isCampaignG;
     const backendTierKey = plan.id as 'growth' | 'enterprise' | 'broker';
@@ -242,7 +248,11 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
             brokerage_name: cleanCompany,
             portfolio_size: `Checkout: ${plan.name} (${
               campaignActive ? '$99 intro' : plan.price
-            })${attribution.referringBroker ? ` [via ${attribution.referringBroker}]` : ''}`,
+            })${
+              attribution.referringBroker
+                ? ` [via ${attribution.referringBroker}]`
+                : ''
+            }`,
           },
           { onConflict: 'email' }
         );
@@ -261,27 +271,35 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
           : `${window.location.origin}/fleet?checkout=cancel`;
 
       const apiBaseUrl =
-        import.meta.env.VITE_API_URL || 'https://ai-safety-recall-system.onrender.com';
+        import.meta.env.VITE_API_URL ||
+        'https://ai-safety-recall-system.onrender.com';
 
-      const response = await fetch(`${apiBaseUrl}/api/stripe/create-checkout-session`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: cleanEmail,
-          customer_email: cleanEmail,
-          tier: backendTierKey,
-          ui_plan: plan.id,
-          company_name: cleanCompany,
-          utm_campaign: attribution.utm_campaign || undefined,
-          campaign: attribution.utm_campaign || undefined,
-          utm_source: attribution.utm_source || undefined,
-          utm_medium: attribution.utm_medium || undefined,
-          referring_broker: attribution.referringBroker || undefined,
-          offer_type: campaignActive ? 'fleet_intro_99' : undefined,
-          success_url: successUrl,
-          cancel_url: cancelUrl,
-        }),
-      });
+      const response = await fetch(
+        `${apiBaseUrl}/api/stripe/create-checkout-session`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: cleanEmail,
+            customer_email: cleanEmail,
+            tier: backendTierKey,
+            ui_plan: plan.id,
+            company_name: cleanCompany,
+            utm_campaign:
+              attribution.utm_campaign ||
+              (campaignActive ? CAMPAIGN_G_ID : undefined),
+            campaign:
+              attribution.utm_campaign ||
+              (campaignActive ? CAMPAIGN_G_ID : undefined),
+            utm_source: attribution.utm_source || undefined,
+            utm_medium: attribution.utm_medium || undefined,
+            referring_broker: attribution.referringBroker || undefined,
+            offer_type: campaignActive ? 'fleet_intro_99' : undefined,
+            success_url: successUrl,
+            cancel_url: cancelUrl,
+          }),
+        }
+      );
 
       if (!response.ok) {
         const errBody = await response.text().catch(() => '');
@@ -298,7 +316,9 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
     } catch (err: any) {
       console.error('Stripe Checkout Error:', err);
       setCheckoutError(
-        `Could not connect to Stripe checkout (${err.message || 'network timeout'}). Please retry or email dennis@recalllogic.ai for instant invoice activation.`
+        `Could not connect to Stripe checkout (${
+          err.message || 'network timeout'
+        }). Please retry or email dennis@recalllogic.ai for instant invoice activation.`
       );
     } finally {
       setLoadingTier(null);
