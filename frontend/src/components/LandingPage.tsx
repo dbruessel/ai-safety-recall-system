@@ -737,9 +737,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       buttonStyle: 'bg-amber-500 text-slate-950 hover:bg-amber-400 font-bold',
       features: [
         '10 Client Fleet Workspaces Included',
-        'Renewal, BOR & Pre-Bind VIN Custody Scrubs',
+        'Drag-and-Drop ACORD 127 PDF & AMS Schedule Importer',
+        '49 CFR 565 VIN Check-Digit Hygiene Audit',
         'Co-Branded Agency Risk Portal & PDF Certs',
-        'Open vs. Verified Closeout Snapshots',
         'Unlimited Producer & Account Exec Seats',
       ],
     },
@@ -918,7 +918,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <button
               type="button"
               onClick={() => jumpToPersonaAndAudit('broker')}
-              className="p-3.5 rounded-xl bg-slate-900/70 hover:bg-slate-900 border border-slate-800 hover:border-cyan-500/60 transition text-left cursor-pointer space-y-1"
+              className="p-3.5 rounded-xl bg-slate-900/70 hover:bg-slate-900 border border-slate-800 hover:border-cyan-500/60 transition text-left cursor-pointer space-y-2"
             >
               <div className="flex items-center justify-between text-[11px] font-bold text-cyan-400 uppercase">
                 <span>/broker — Renewals, BOR Pitches &amp; Underwriting Proof</span>
@@ -927,6 +927,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <p className="text-xs text-slate-300 leading-snug">
                 Scrub renewal and submission VIN schedules, compare open vs. verified closeout custody, and back up agency recommendations—starting at $995/mo with $100/mo fleet credits.
               </p>
+              <div className="pt-1.5 border-t border-slate-800/80 flex items-center gap-1.5 text-[11px] text-sky-300">
+                <span className="px-1.5 py-0.5 rounded bg-sky-950 border border-sky-500/50 text-[9px] font-extrabold text-sky-300 uppercase shrink-0">
+                  NEW
+                </span>
+                <span>
+                  Drag-and-Drop ACORD 127 PDF &amp; AMS Schedule Importer with 49 CFR 565 VIN Hygiene Audit.
+                </span>
+              </div>
             </button>
 
             <button
@@ -1323,6 +1331,25 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
           {activePersona === 'broker' ? (
             <div className="p-8 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-6">
+              {/* NEW ACORD 127 SCHEDULE IMPORTER CALLOUT BANNER */}
+              <div className="rounded-xl bg-sky-950/60 border border-sky-400/50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 font-mono">
+                <div className="flex items-start sm:items-center gap-3">
+                  <span className="px-2 py-0.5 rounded bg-sky-400 text-slate-950 font-black text-[10px] uppercase tracking-wider shrink-0 mt-0.5 sm:mt-0">
+                    NEW FEATURE
+                  </span>
+                  <p className="text-xs text-sky-100 leading-snug">
+                    <strong>Drag-and-Drop ACORD 127 PDF &amp; AMS Schedule Importer</strong> with instant{' '}
+                    <span className="text-sky-300 font-bold">49 CFR 565 VIN Hygiene Audit</span> — supports Applied Epic, AMS360, HawkSoft &amp; NowCerts exports.
+                  </p>
+                </div>
+                <a
+                  href="/broker"
+                  className="px-3.5 py-2 rounded-lg bg-sky-400 hover:bg-sky-300 text-slate-950 font-bold text-xs whitespace-nowrap shrink-0 text-center transition"
+                >
+                  Try Schedule Importer →
+                </a>
+              </div>
+
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div className="max-w-2xl space-y-2">
                   <h3 className="text-xl font-bold text-white font-mono">
@@ -1352,11 +1379,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <div className="grid md:grid-cols-3 gap-4 font-mono text-xs">
                 <div className="p-4 rounded-xl bg-slate-950 border border-slate-800/80 space-y-2">
                   <div className="text-xs font-bold text-amber-400 uppercase">
-                    01 • Renewals &amp; BOR Pitches
+                    01 • ACORD 127 &amp; AMS Schedule Import
                   </div>
-                  <h4 className="font-bold text-white">Win &amp; Defend Commercial Accounts</h4>
+                  <h4 className="font-bold text-white">Zero Re-Keying + 49 CFR 565 VIN Audit</h4>
                   <p className="text-slate-400 text-[11px] leading-relaxed">
-                    Scrub renewal and prospect VIN schedules to surface open recall exposure and give insureds a clear closeout path.
+                    Drop raw ACORD 127/129 PDFs or Excel/CSV rosters to catch check-digit typos and scrub open NHTSA recalls before carrier submission.
                   </p>
                 </div>
                 <div className="p-4 rounded-xl bg-slate-950 border border-slate-800/80 space-y-2">
