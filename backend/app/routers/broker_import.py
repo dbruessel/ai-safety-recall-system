@@ -25,7 +25,11 @@ CANDIDATE_VIN_PATTERN = re.compile(r"\b[A-Z0-9]{15,18}\b")
 
 def _get_supabase():
     url = os.getenv("SUPABASE_URL")
-    key = os.getenv("SUPABASE_SERVICE_KEY") or os.getenv("SUPABASE_SERVICE_ROLE_KEY") or os.getenv("SUPABASE_KEY")
+    key = (
+        os.getenv("SUPABASE_SERVICE_KEY")
+        or os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+        or os.getenv("SUPABASE_KEY")
+    )
     if not url or not key:
         raise HTTPException(status_code=500, detail="Supabase credentials not configured on server.")
     return create_client(url, key)
@@ -318,7 +322,7 @@ async def _decode_and_check_nhtsa(client: httpx.AsyncClient, v: CommitVehicleIte
 async def commit_broker_schedule(payload: BrokerScheduleCommitRequest):
     """
     Step 2: Create the client fleet under public.managed_fleets, decode VINs via NHTSA vPIC,
-    upsert into monitored_vehicles, and return immediate NHTSA recall findings.
+    upsert into public.monitored_vehicles (unique_profile_vin), and return NHTSA recall findings.
     """
     valid_items = [v for v in payload.vehicles if validate_vin_49_cfr_565(v.vin)["is_valid"]]
     if not valid_items:
@@ -342,49 +346,56 @@ async def commit_broker_schedule(payload: BrokerScheduleCommitRequest):
     safety_score = max(0, min(100, round(clean_ratio * 100)))
     punitive_exposure = total_recalls * 250000
     fleet_status = "review_required" if total_recalls > 0 else "active"
+    clean_fleet_name = payload.fleet_name.strip()
 
-    # Insert into public.managed_fleets matching exact DDL columns
-    fleet_res = (
-        supabase.table("managed_fleets")
-        .insert({
-            "master_profile_id": payload.master_profile_id,
-            "fleet_name": payload.fleet_name.strip(),
-            "dot_number": payload.dot_number.strip() if payload.dot_number else None,
-            "vin_count": len(enriched_vehicles),
-            "safety_score": safety_score,
-            "punitive_exposure": punitive_exposure,
-            "status": fleet_status,
-            "ecosystem_feeds": ["ACORD_127_IMPORT"],
-            "underwriter_rep": payload.underwriter_rep.strip() if payload.underwriter_rep else None,
-        })
-        .execute()
-    )
-    if not fleet_res.data:
-        raise HTTPException(status_code=500, detail="Failed to create managed fleet in Supabase.")
+    try:
+        # 1. Insert into public.managed_fleets
+        fleet_res = (
+            supabase.table("managed_fleets")
+            .insert({
+                "master_profile_id": payload.master_profile_id,
+                "fleet_name": clean_fleet_name,
+                "dot_number": payload.dot_number.strip() if payload.dot_number else None,
+                "vin_count": len(enriched_vehicles),
+                "safety_score": safety_score,
+                "punitive_exposure": punitive_exposure,
+                "status": fleet_status,
+                "ecosystem_feeds": ["ACORD_127_IMPORT"],
+                "underwriter_rep": payload.underwriter_rep.strip() if payload.underwriter_rep else None,
+            })
+            .execute()
+        )
+        if not fleet_res.data:
+            raise HTTPException(status_code=500, detail="Failed to create managed fleet in Supabase.")
 
-    fleet_id = fleet_res.data[0]["id"]
+        fleet_id = fleet_res.data[0]["id"]
 
-    # Upsert power units into monitored_vehicles
-    vehicle_rows = [
-        {
-            "fleet_id": fleet_id,
-            "vin": ev["vin"],
-            "year": ev["year"],
-            "make": ev["make"],
-            "model": ev["model"],
-            "unit_number": ev["unit_number"],
-            "active": True,
-        }
-        for ev in enriched_vehicles
-    ]
-    supabase.table("monitored_vehicles").upsert(
-        vehicle_rows, on_conflict="fleet_id,vin"
-    ).execute()
+        # 2. Upsert power units into public.monitored_vehicles (on_conflict="profile_id,vin")
+        vehicle_rows = [
+            {
+                "profile_id": payload.master_profile_id,
+                "vin": ev["vin"],
+                "year": ev["year"],
+                "make": ev["make"],
+                "model": ev["model"],
+                "terminal": ev["unit_number"] or "General Fleet",
+                "division": clean_fleet_name,
+                "telematics_provider": "acord_127_import",
+            }
+            for ev in enriched_vehicles
+        ]
+        supabase.table("monitored_vehicles").upsert(
+            vehicle_rows, on_conflict="profile_id,vin"
+        ).execute()
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Supabase write error: {str(e)}")
 
     return {
         "status": "imported",
         "fleet_id": fleet_id,
-        "fleet_name": payload.fleet_name.strip(),
+        "fleet_name": clean_fleet_name,
         "fleet_status": fleet_status,
         "safety_score": safety_score,
         "punitive_exposure": punitive_exposure,
