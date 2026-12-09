@@ -8,10 +8,12 @@ import {
   scrubVinsAndExportPdf,
 } from '../utils/exportLossControlPdf';
 
+const CAMPAIGN_G_ID = 'campaign_g_warm_brokers_pilot';
+
 export interface LandingPageProps {
   onSignIn: () => void;
   onSelectTier?: (
-    tierId: 'standard' | 'professional' | 'enterprise',
+    tierId: 'standard' | 'professional' | 'enterprise' | 'broker',
     email?: string,
     companyName?: string
   ) => void;
@@ -20,7 +22,7 @@ export interface LandingPageProps {
 
 export interface PricingTier {
   id: 'standard' | 'professional' | 'enterprise' | 'custom_enterprise';
-  backendTierId?: 'standard' | 'professional' | 'enterprise';
+  backendTierId?: 'standard' | 'professional' | 'enterprise' | 'broker';
   stripePriceId: string;
   name: string;
   subtitle: string;
@@ -34,6 +36,44 @@ export interface PricingTier {
   buttonText: string;
   buttonStyle: string;
   features: string[];
+}
+
+function getActiveCampaignAttribution() {
+  const attribution = getSessionAttribution();
+  const params = new URLSearchParams(window.location.search);
+
+  const utmCampaign = (
+    params.get('utm_campaign') ||
+    params.get('campaign') ||
+    sessionStorage.getItem('rl_utm_campaign') ||
+    localStorage.getItem('rl_utm_campaign') ||
+    attribution.utm_campaign ||
+    ''
+  ).trim();
+
+  const utmSource = (
+    params.get('utm_source') ||
+    sessionStorage.getItem('rl_utm_source') ||
+    localStorage.getItem('rl_utm_source') ||
+    attribution.utm_source ||
+    ''
+  ).trim();
+
+  const utmMedium = (
+    params.get('utm_medium') ||
+    sessionStorage.getItem('rl_utm_medium') ||
+    localStorage.getItem('rl_utm_medium') ||
+    attribution.utm_medium ||
+    ''
+  ).trim();
+
+  return {
+    ...attribution,
+    utm_campaign: utmCampaign,
+    utm_source: utmSource,
+    utm_medium: utmMedium,
+    isCampaignG: utmCampaign.toLowerCase() === CAMPAIGN_G_ID,
+  };
 }
 
 const CUSTODY_STAGES = [
@@ -78,6 +118,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 }) => {
   const [realRecallCount, setRealRecallCount] = useState<number>(totalGlobalRecalls || 30381);
 
+  // CAMPAIGN G ATTRIBUTION STATE
+  const [isCampaignG, setIsCampaignG] = useState<boolean>(() => {
+    return getActiveCampaignAttribution().isCampaignG;
+  });
+
   // NAVBAR TICKER & POPOVER STATES
   const [tickerState, setTickerState] = useState<number>(0);
   const [showMacroTooltip, setShowMacroTooltip] = useState<boolean>(false);
@@ -94,8 +139,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   // AUTH / CERTIFICATE MODAL STATES
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
   const [authMode, setAuthMode] = useState<'signin' | 'claim'>('claim');
-  const [selectedTier] = useState<'standard' | 'professional' | 'enterprise'>(
-    'professional'
+  const [selectedTier] = useState<'standard' | 'professional' | 'enterprise' | 'broker'>(
+    isCampaignG ? 'broker' : 'professional'
   );
   const [email, setEmail] = useState<string>('');
   const [password, setPassword] = useState<string>('');
@@ -133,6 +178,28 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
     const rawSearch = window.location.search.replace(/&;/g, '&').replace(/\]\(https?:.*$/i, '');
     const fallbackParams = new URLSearchParams(rawSearch);
+
+    const urlCampaign = (
+      fallbackParams.get('utm_campaign') || fallbackParams.get('campaign') || ''
+    ).trim();
+    const urlSource = (fallbackParams.get('utm_source') || '').trim();
+    const urlMedium = (fallbackParams.get('utm_medium') || '').trim();
+
+    if (urlCampaign) {
+      sessionStorage.setItem('rl_utm_campaign', urlCampaign);
+      localStorage.setItem('rl_utm_campaign', urlCampaign);
+    }
+    if (urlSource) {
+      sessionStorage.setItem('rl_utm_source', urlSource);
+      localStorage.setItem('rl_utm_source', urlSource);
+    }
+    if (urlMedium) {
+      sessionStorage.setItem('rl_utm_medium', urlMedium);
+      localStorage.setItem('rl_utm_medium', urlMedium);
+    }
+
+    setIsCampaignG(getActiveCampaignAttribution().isCampaignG);
+
     const fallbackEmail = (fallbackParams.get('email') || fallbackParams.get(';email') || '')
       .replace(/[\]\)]+$/g, '')
       .trim()
@@ -470,8 +537,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     customerEmail: string,
     customerCompany: string
   ) => {
+    const attribution = getActiveCampaignAttribution();
+    const campaignActive = attribution.isCampaignG;
+    const isBrokerOffer = tier.id === 'enterprise' || tier.backendTierId === 'broker';
+
     const backendTier =
-      tier.backendTierId || (tier.id as 'standard' | 'professional' | 'enterprise');
+      isBrokerOffer && campaignActive
+        ? 'broker'
+        : tier.backendTierId || (tier.id as 'standard' | 'professional' | 'enterprise');
 
     setIsRedirectingStripe(true);
     try {
@@ -482,7 +555,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         {
           email: cleanEmail,
           brokerage_name: cleanCompany,
-          portfolio_size: `Landing Checkout: ${tier.name} (${tier.price})`,
+          portfolio_size: `Landing Checkout: ${tier.name} (${
+            isBrokerOffer && campaignActive ? '$99 intro' : tier.price
+          })`,
         },
         { onConflict: 'email' }
       );
@@ -495,16 +570,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             plan_id: backendTier,
             ui_plan_id: tier.id,
             plan_name: tier.name,
-            price: tier.price,
+            price: isBrokerOffer && campaignActive ? '$99' : tier.price,
             customer_email: cleanEmail,
             company_name: cleanCompany,
+            utm_campaign: attribution.utm_campaign || undefined,
           },
         }),
         new Promise((resolve) => setTimeout(resolve, 350)),
       ]);
 
       const returnPath =
-        tier.id === 'enterprise'
+        tier.id === 'enterprise' || backendTier === 'broker'
           ? '/broker'
           : `/fleet?tier=${tier.id}`;
       const apiBaseUrl =
@@ -518,7 +594,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           customer_email: cleanEmail,
           tier: backendTier,
           company_name: cleanCompany,
-          success_url: `${window.location.origin}${returnPath}?checkout=success&tier=${tier.id}`,
+          utm_campaign: attribution.utm_campaign || undefined,
+          campaign: attribution.utm_campaign || undefined,
+          utm_source: attribution.utm_source || undefined,
+          utm_medium: attribution.utm_medium || undefined,
+          offer_type: campaignActive ? 'fleet_intro_99' : undefined,
+          success_url: `${window.location.origin}${returnPath}?checkout=success&tier=${backendTier}`,
           cancel_url: `${window.location.origin}?checkout=cancel`,
         }),
       });
@@ -559,17 +640,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       return;
     }
 
-    const attribution = getSessionAttribution();
     const {
       data: { user },
     } = await supabase.auth.getUser();
 
-    const resolvedEmail = email.trim() || user?.email || attribution.prospect_email || '';
+    const persistedEmail = (sessionStorage.getItem('rl_prospect_email') || '').trim();
+    const persistedCompany = (sessionStorage.getItem('rl_prospect_company') || '').trim();
+
+    const resolvedEmail = email.trim() || user?.email || persistedEmail || '';
     const resolvedCompany =
       companyName.trim() ||
       brokerageName.trim() ||
       user?.user_metadata?.company_name ||
-      attribution.prospect_company ||
+      persistedCompany ||
       '';
 
     if (!resolvedEmail || !resolvedEmail.includes('@')) {
@@ -587,11 +670,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       stripePriceId: import.meta.env.VITE_STRIPE_PRICE_STANDARD || '',
       name: 'Growth Fleet',
       subtitle: 'Core Custody & Recall Tracking',
-      price: '$495',
-      billing: '/ mo',
-      badge: 'CHAIN OF CUSTODY',
+      price: isCampaignG ? '$99' : '$495',
+      billing: isCampaignG ? 'Mo 1 ($495/mo after)' : '/ mo',
+      badge: isCampaignG ? 'PILOT $99 INTRO' : 'CHAIN OF CUSTODY',
       color: 'border-slate-800 bg-slate-900/50',
-      buttonText: 'Start Custody Tracking ($495/mo)',
+      buttonText: isCampaignG
+        ? 'Start Pilot at $99/mo ($495/mo after)'
+        : 'Start Custody Tracking ($495/mo)',
       buttonStyle: 'bg-slate-800 text-slate-200 hover:bg-slate-700 font-bold',
       features: [
         'Up to 100 Monitored Power Units',
@@ -607,14 +692,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       stripePriceId: import.meta.env.VITE_STRIPE_PRICE_PRO || '',
       name: 'Enterprise Fleet',
       subtitle: 'Full Custody, Shop & Underwriting Proof',
-      price: '$1,450',
-      billing: '/ mo',
-      badge: 'MOST POPULAR',
+      price: isCampaignG ? '$99' : '$1,450',
+      billing: isCampaignG ? 'Mo 1 ($1,450/mo after)' : '/ mo',
+      badge: isCampaignG ? 'PILOT $99 INTRO' : 'MOST POPULAR',
       badgeStyle: 'bg-[#06B6D4] text-slate-950',
       popular: true,
       color:
         'border-[#06B6D4] bg-gradient-to-b from-[#06B6D4]/10 to-slate-900/80 shadow-[0_0_30px_rgba(6,182,212,0.15)]',
-      buttonText: 'Activate Fleet Custody ($1,450/mo)',
+      buttonText: isCampaignG
+        ? 'Start Pilot at $99/mo ($1,450/mo after)'
+        : 'Activate Fleet Custody ($1,450/mo)',
       buttonStyle: 'bg-[#06B6D4] text-slate-950 hover:bg-cyan-400 font-bold',
       features: [
         'Up to 250 Monitored Power Units',
@@ -626,18 +713,24 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     },
     {
       id: 'enterprise',
-      backendTierId: 'enterprise',
-      stripePriceId: import.meta.env.VITE_STRIPE_PRICE_ENTERPRISE || '',
+      backendTierId: isCampaignG ? 'broker' : 'enterprise',
+      stripePriceId: isCampaignG
+        ? 'price_1UkYv0DQL6wtekozTLLfPAL4'
+        : import.meta.env.VITE_STRIPE_PRICE_ENTERPRISE || '',
       name: 'Brokerage Practice',
       subtitle: 'Renewals, BOR Pitches & Underwriting Proof',
-      price: '$995',
-      billing: '/ mo',
-      badge: 'AGENCY PARTNER',
+      price: isCampaignG ? '$99' : '$995',
+      billing: isCampaignG ? 'Mo 1 ($995/mo after)' : '/ mo',
+      badge: isCampaignG ? 'HOLIDAY PILOT — $99 MO 1' : 'AGENCY PARTNER',
       badgeStyle: 'bg-amber-500 text-slate-950',
       popular: true,
-      incentiveCallout: '$100/mo credit per active fleet — drops to $0/mo at 10 fleets',
+      incentiveCallout: isCampaignG
+        ? '$99 Month 1 → $995/mo Month 2, minus $100/mo per active fleet ($0/mo at 10 fleets)'
+        : '$100/mo credit per active fleet — drops to $0/mo at 10 fleets',
       color: 'border-amber-500/40 bg-gradient-to-b from-amber-500/10 to-slate-900/80',
-      buttonText: 'Launch Brokerage Custody ($995/mo)',
+      buttonText: isCampaignG
+        ? 'Start Brokerage Pilot at $99 ($995/mo after)'
+        : 'Launch Brokerage Custody ($995/mo)',
       buttonStyle: 'bg-amber-500 text-slate-950 hover:bg-amber-400 font-bold',
       features: [
         '10 Client Fleet Workspaces Included',
@@ -670,17 +763,27 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     },
   ];
 
+  const brokerTier = pricingTiers[2];
+  const fleetTier = pricingTiers[1];
+
   const activeTierRecommendation =
     activePersona === 'broker'
       ? {
-          tierName: 'Brokerage Practice ($995/mo)',
-          detail: '$100/mo credit per active fleet ($0/mo at 10 fleets) — built for renewals, BOR pitches & underwriting proof.',
-          targetTier: pricingTiers[2],
+          tierName: isCampaignG
+            ? 'Brokerage Practice ($99 Month 1 → $995/mo)'
+            : 'Brokerage Practice ($995/mo)',
+          detail: isCampaignG
+            ? '$99 first-month pilot, then $995/mo minus $100/mo per active fleet ($0/mo at 10 fleets).'
+            : '$100/mo credit per active fleet ($0/mo at 10 fleets) — built for renewals, BOR pitches & underwriting proof.',
+          targetTier: brokerTier,
         }
       : {
-          tierName: 'Enterprise Fleet ($1,450/mo) / Growth Fleet ($495/mo)',
-          detail: 'Continuous VIN custody, shop closeout tracking & audit certificates — no telematics or integration bottleneck required.',
-          targetTier: pricingTiers[1],
+          tierName: isCampaignG
+            ? 'Enterprise Fleet ($99 Mo 1) / Growth Fleet ($99 Mo 1)'
+            : 'Enterprise Fleet ($1,450/mo) / Growth Fleet ($495/mo)',
+          detail:
+            'Continuous VIN custody, shop closeout tracking & audit certificates — no telematics or integration bottleneck required.',
+          targetTier: fleetTier,
         };
 
   return (
@@ -784,7 +887,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               onClick={() => scrollToPricing(activePersona, 'navbar_plans')}
               className="hidden sm:inline-block px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-emerald-300 border border-emerald-600/50 font-bold text-xs rounded-lg transition-all cursor-pointer font-mono whitespace-nowrap"
             >
-              Plans &amp; Pricing
+              {isCampaignG ? 'Pilot Plans ($99 Mo 1)' : 'Plans & Pricing'}
             </button>
             <button
               type="button"
@@ -806,7 +909,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div className="text-center space-y-4 max-w-4xl mx-auto">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-950/80 border border-cyan-800/80 text-xs font-mono text-cyan-300 font-bold uppercase tracking-wider">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-            SINGLE CHAIN OF CUSTODY • RECALL DETECTION TO VERIFIED CLOSEOUT PROOF
+            {isCampaignG
+              ? 'HOLIDAY BROKER PILOT • $99 MONTH 1 INTRO + $100/MO FLEET CREDITS'
+              : 'SINGLE CHAIN OF CUSTODY • RECALL DETECTION TO VERIFIED CLOSEOUT PROOF'}
           </div>
 
           <h1 className="text-3xl sm:text-5xl font-extrabold text-white font-mono tracking-tight leading-tight">
@@ -829,7 +934,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <span>Inspect Custody →</span>
               </div>
               <p className="text-xs text-slate-300 leading-snug">
-                Scrub renewal and submission VIN schedules, compare open vs. verified closeout custody, and back up agency recommendations—starting at $995/mo with $100/mo fleet credits.
+                {isCampaignG
+                  ? 'Scrub renewal and submission VIN schedules—start at $99 for Month 1, then $995/mo with $100/mo fleet credits ($0/mo at 10 fleets).'
+                  : 'Scrub renewal and submission VIN schedules, compare open vs. verified closeout custody, and back up agency recommendations—starting at $995/mo with $100/mo fleet credits.'}
               </p>
             </button>
 
@@ -867,7 +974,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               onClick={() => scrollToPricing(activePersona, 'hero_compare_tiers')}
               className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-300 border border-amber-500/40 font-bold transition cursor-pointer"
             >
-              Compare Custody Tiers ($495–$1,450) ↓
+              {isCampaignG
+                ? 'Compare Pilot Tiers ($99 Mo 1) ↓'
+                : 'Compare Custody Tiers ($495–$1,450) ↓'}
             </button>
           </div>
         </div>
@@ -1233,7 +1342,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     Renewal Defense, BOR Pitches &amp; Underwriting Proof
                   </h3>
                   <p className="text-xs text-slate-400 leading-relaxed font-mono">
-                    Show underwriters and commercial accounts which VINs have open recalls versus verified closeout custody across pre-bind reviews, renewals, and BOR pitches—with Brokerage Practice at $995/mo ($100/mo credit per active fleet, $0/mo at 10 fleets).
+                    Show underwriters and commercial accounts which VINs have open recalls versus verified closeout custody across pre-bind reviews, renewals, and BOR pitches—with Brokerage Practice at{' '}
+                    {isCampaignG
+                      ? '$99 for Month 1, then $995/mo ($100/mo credit per active fleet, $0/mo at 10 fleets)'
+                      : '$995/mo ($100/mo credit per active fleet, $0/mo at 10 fleets)'}
+                    .
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2 shrink-0">
@@ -1245,10 +1358,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </a>
                   <button
                     type="button"
-                    onClick={() => handleTierCheckout(pricingTiers[2])}
+                    onClick={() => handleTierCheckout(brokerTier)}
                     className="px-4 py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs font-mono rounded-xl text-center cursor-pointer"
                   >
-                    Brokerage Plan ($995/mo) →
+                    {isCampaignG ? 'Brokerage Plan ($99 Mo 1) →' : 'Brokerage Plan ($995/mo) →'}
                   </button>
                 </div>
               </div>
@@ -1274,11 +1387,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </div>
                 <div className="p-4 rounded-xl bg-slate-950 border border-slate-800/80 space-y-2">
                   <div className="text-xs font-bold text-cyan-400 uppercase">
-                    03 • $995/mo + $100 Fleet Credits
+                    03 • {isCampaignG ? '$99 Mo 1 + $100 Fleet Credits' : '$995/mo + $100 Fleet Credits'}
                   </div>
                   <h4 className="font-bold text-white">$0/mo Net at 10 Active Fleets</h4>
                   <p className="text-slate-400 text-[11px] leading-relaxed">
-                    Brokerage Practice starts at $995/mo with a $100/mo credit per active client fleet—reaching $0/mo net at 10 fleets.
+                    {isCampaignG
+                      ? 'Brokerage Practice starts at $99 in Month 1, moves to $995/mo in Month 2, and drops by $100/mo per active fleet down to $0/mo at 10 fleets.'
+                      : 'Brokerage Practice starts at $995/mo with a $100/mo credit per active client fleet—reaching $0/mo net at 10 fleets.'}
                   </p>
                 </div>
               </div>
@@ -1306,7 +1421,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     onClick={() => scrollToPricing('fleet', 'fleet_tab_view_plans')}
                     className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-cyan-300 font-bold text-xs font-mono rounded-xl text-center cursor-pointer"
                   >
-                    See Fleet Plans ($495+) ↓
+                    {isCampaignG ? 'See Pilot Plans ($99 Mo 1) ↓' : 'See Fleet Plans ($495+) ↓'}
                   </button>
                 </div>
               </div>
@@ -1350,13 +1465,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div className="max-w-7xl mx-auto px-4 sm:px-6">
           <div className="text-center max-w-2xl mx-auto mb-10 space-y-1.5">
             <h2 className="text-[10px] font-bold text-[#06B6D4] uppercase tracking-widest font-mono">
-              Self-Serve Custody &amp; Agency Plans
+              {isCampaignG
+                ? 'Holiday Pilot — $99 First Month Intro Pricing'
+                : 'Self-Serve Custody & Agency Plans'}
             </h2>
             <p className="text-xl sm:text-2xl font-extrabold text-white font-mono">
               Choose Your Chain of Custody Plan
             </p>
             <p className="text-xs text-slate-400 font-mono">
-              Built for rapid broker renewals &amp; BOR pitches ($995/mo with $100/mo fleet credits) and fleet custody teams ($495–$1,450/mo).
+              {isCampaignG
+                ? 'Start Month 1 at $99, then move to standard monthly tiers ($995/mo Brokerage with $100/mo fleet credits, $495/mo Growth, $1,450/mo Enterprise).'
+                : 'Built for rapid broker renewals & BOR pitches ($995/mo with $100/mo fleet credits) and fleet custody teams ($495–$1,450/mo).'}
             </p>
           </div>
 
@@ -1381,7 +1500,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     <p className="text-[11px] text-slate-400 mt-0.5">{tier.subtitle}</p>
                   </div>
                   <div>
-                    <div className="flex items-baseline gap-1">
+                    <div className="flex items-baseline gap-1.5 flex-wrap">
                       <span className="text-3xl font-extrabold text-white font-mono">{tier.price}</span>
                       {tier.billing && (
                         <span className="text-[11px] text-slate-400 font-mono">{tier.billing}</span>
