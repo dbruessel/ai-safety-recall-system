@@ -9,6 +9,8 @@ router = APIRouter(prefix="/api/stripe", tags=["stripe"])
 
 CAMPAIGN_G_NAME = "campaign_g_warm_brokers_pilot"
 DEFAULT_BROKER_INTRO_99_PRICE_ID = "price_1UkYy0DQL6wtekozTLLfPAL4"
+DEFAULT_GROWTH_INTRO_99_PRICE_ID = "price_1UkPcdDQL6wtekoz70kHV5Hd"
+DEFAULT_ENTERPRISE_INTRO_99_PRICE_ID = "price_1UkPl3DQL6wtekozy0EvKPaI"
 
 
 def get_supabase_admin() -> Client:
@@ -78,7 +80,11 @@ async def create_checkout_session(payload: StripeCheckoutRequest):
     referring_broker = (payload.referring_broker or "").strip()
 
     campaign_key = (payload.utm_campaign or payload.campaign or "").strip().lower()
-    is_campaign_g = campaign_key == CAMPAIGN_G_NAME
+    is_campaign_g = (
+        campaign_key == CAMPAIGN_G_NAME
+        or bool(referring_broker)
+        or (payload.offer_type or "").strip().lower() == "fleet_intro_99"
+    )
 
     price_map = {
         "growth": (
@@ -110,12 +116,12 @@ async def create_checkout_session(payload: StripeCheckoutRequest):
         ).strip(),
         "growth": (
             os.getenv("STRIPE_PRICE_GROWTH_INTRO_99")
-            or price_map["growth"]
+            or DEFAULT_GROWTH_INTRO_99_PRICE_ID
         ).strip(),
         "enterprise": (
             os.getenv("STRIPE_PRICE_ENTERPRISE_INTRO_99")
             or os.getenv("STRIPE_PRICE_PRO_INTRO_99")
-            or price_map["enterprise"]
+            or DEFAULT_ENTERPRISE_INTRO_99_PRICE_ID
         ).strip(),
     }
 
@@ -135,8 +141,8 @@ async def create_checkout_session(payload: StripeCheckoutRequest):
 
     print(
         f"DEBUG: Initiating Stripe Checkout for email='{target_email or 'unspecified (editable)'}', "
-        f"tier='{tier}', campaign='{campaign_key or 'none'}', offer_type='{offer_type}', "
-        f"referring_broker='{referring_broker or 'none'}', price_id='{price_id}'"
+        f"tier='{tier}', campaign='{campaign_key or 'none'}', is_campaign_g={is_campaign_g}, "
+        f"offer_type='{offer_type}', referring_broker='{referring_broker or 'none'}', price_id='{price_id}'"
     )
 
     if not price_id or not price_id.startswith("price_"):
@@ -151,9 +157,9 @@ async def create_checkout_session(payload: StripeCheckoutRequest):
         "profile_id": profile_id,
         "rollover_price_tier": rollover_price_tier,
     }
-    if campaign_key:
-        session_metadata["campaign"] = campaign_key
-        session_metadata["utm_campaign"] = campaign_key
+    if campaign_key or is_campaign_g:
+        session_metadata["campaign"] = campaign_key or CAMPAIGN_G_NAME
+        session_metadata["utm_campaign"] = campaign_key or CAMPAIGN_G_NAME
     if is_campaign_g:
         session_metadata["offer_type"] = offer_type
     if referring_broker:
