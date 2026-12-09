@@ -2,11 +2,13 @@ import React, { useState, useEffect } from 'react';
 import { supabase } from '../supabaseClient';
 import { trackEvent, getSessionAttribution } from '../utils/telemetry';
 
+const CAMPAIGN_G_ID = 'campaign_g_warm_brokers_pilot';
+
 export interface PricingUpgradeModalProps {
   isOpen: boolean;
   onClose: () => void;
   portal?: 'broker' | 'fleet' | 'evidence_locker';
-  onSelectTier?: (tierId: 'standard' | 'professional' | 'enterprise') => void;
+  onSelectTier?: (tierId: 'standard' | 'professional' | 'enterprise' | 'broker') => void;
 }
 
 interface TierPlan {
@@ -25,12 +27,53 @@ interface TierPlan {
   features: string[];
 }
 
+function getActiveCampaignAttribution() {
+  const attribution = getSessionAttribution();
+  const params = new URLSearchParams(window.location.search);
+
+  const utmCampaign = (
+    params.get('utm_campaign') ||
+    params.get('campaign') ||
+    sessionStorage.getItem('rl_utm_campaign') ||
+    localStorage.getItem('rl_utm_campaign') ||
+    attribution.utm_campaign ||
+    ''
+  ).trim();
+
+  const utmSource = (
+    params.get('utm_source') ||
+    sessionStorage.getItem('rl_utm_source') ||
+    localStorage.getItem('rl_utm_source') ||
+    attribution.utm_source ||
+    ''
+  ).trim();
+
+  const utmMedium = (
+    params.get('utm_medium') ||
+    sessionStorage.getItem('rl_utm_medium') ||
+    localStorage.getItem('rl_utm_medium') ||
+    attribution.utm_medium ||
+    ''
+  ).trim();
+
+  return {
+    ...attribution,
+    utm_campaign: utmCampaign,
+    utm_source: utmSource,
+    utm_medium: utmMedium,
+    isCampaignG: utmCampaign.toLowerCase() === CAMPAIGN_G_ID,
+  };
+}
+
 export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
   isOpen,
   onClose,
   portal = 'fleet',
   onSelectTier,
 }) => {
+  const [isCampaignG, setIsCampaignG] = useState<boolean>(() => {
+    return getActiveCampaignAttribution().isCampaignG;
+  });
   const [loadingTier, setLoadingTier] = useState<string | null>(null);
   const [checkoutEmail, setCheckoutEmail] = useState<string>('');
   const [checkoutCompany, setCheckoutCompany] = useState<string>('');
@@ -41,18 +84,20 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
     if (!isOpen) return;
     setCheckoutError(null);
     setPendingPlan(null);
+    setIsCampaignG(getActiveCampaignAttribution().isCampaignG);
 
     const hydrateIdentity = async () => {
-      const attribution = getSessionAttribution();
       const { data: { user } } = await supabase.auth.getUser();
+      const persistedEmail = (sessionStorage.getItem('rl_prospect_email') || '').trim();
+      const persistedCompany = (sessionStorage.getItem('rl_prospect_company') || '').trim();
 
       const resolvedEmail =
         user?.email ||
-        attribution.prospect_email ||
+        persistedEmail ||
         '';
       const resolvedCompany =
         user?.user_metadata?.company_name ||
-        attribution.prospect_company ||
+        persistedCompany ||
         '';
 
       if (resolvedEmail) setCheckoutEmail(resolvedEmail);
@@ -69,9 +114,11 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
       id: 'standard',
       name: 'Growth Fleet',
       subtitle: 'Compliance Essentials',
-      price: '$495',
-      billing: '/mo',
-      buttonText: 'Select Growth Fleet',
+      price: isCampaignG ? '$99' : '$495',
+      billing: isCampaignG ? 'Mo 1 ($495/mo after)' : '/mo',
+      badge: isCampaignG ? 'PILOT $99 INTRO' : undefined,
+      badgeClass: 'bg-emerald-500 text-slate-950',
+      buttonText: isCampaignG ? 'Start Pilot ($99 Mo 1)' : 'Select Growth Fleet',
       buttonClass: 'bg-slate-800 hover:bg-slate-700 text-slate-200',
       cardClass: 'border-slate-800 bg-slate-900/90',
       features: [
@@ -86,12 +133,12 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
       id: 'professional',
       name: 'Enterprise Fleet',
       subtitle: 'Multi-Hub Risk Defense',
-      price: '$1,450',
-      billing: '/mo',
-      badge: 'MOST POPULAR',
+      price: isCampaignG ? '$99' : '$1,450',
+      billing: isCampaignG ? 'Mo 1 ($1,450/mo after)' : '/mo',
+      badge: isCampaignG ? 'PILOT $99 INTRO' : 'MOST POPULAR',
       badgeClass: 'bg-[#06B6D4] text-slate-950',
       popular: true,
-      buttonText: 'Select Enterprise Fleet',
+      buttonText: isCampaignG ? 'Start Pilot ($99 Mo 1)' : 'Select Enterprise Fleet',
       buttonClass: 'bg-[#06B6D4] hover:bg-cyan-400 text-slate-950 font-bold',
       cardClass:
         'border-cyan-500/80 bg-gradient-to-b from-cyan-950/40 to-slate-900/90 shadow-xl shadow-cyan-950/50',
@@ -107,12 +154,16 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
       id: 'broker_practice',
       name: 'Brokerage Practice',
       subtitle: 'White-Label Command',
-      price: '$995',
-      billing: '/mo',
-      badge: 'AGENCY PARTNER',
+      price: isCampaignG ? '$99' : '$995',
+      billing: isCampaignG ? 'Mo 1 ($995/mo after)' : '/mo',
+      badge: isCampaignG ? 'HOLIDAY PILOT — $99 MO 1' : 'AGENCY PARTNER',
       badgeClass: 'bg-amber-500 text-slate-950',
-      incentiveCallout: '$100/mo credit per active fleet — drops to $0/mo at 10 fleets',
-      buttonText: 'Select Brokerage Practice',
+      incentiveCallout: isCampaignG
+        ? '$99 Month 1 → $995/mo Month 2, minus $100/mo per active fleet ($0/mo at 10 fleets)'
+        : '$100/mo credit per active fleet — drops to $0/mo at 10 fleets',
+      buttonText: isCampaignG
+        ? 'Start Brokerage Pilot ($99 Mo 1)'
+        : 'Select Brokerage Practice',
       buttonClass: 'bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold',
       cardClass: 'border-amber-500/40 bg-slate-900/90',
       features: [
@@ -146,9 +197,12 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
   ];
 
   const executeStripeCheckout = async (plan: TierPlan, emailToUse: string, companyToUse: string) => {
-    const backendTierKey: 'standard' | 'professional' | 'enterprise' =
+    const attribution = getActiveCampaignAttribution();
+    const campaignActive = attribution.isCampaignG;
+
+    const backendTierKey: 'standard' | 'professional' | 'enterprise' | 'broker' =
       plan.id === 'broker_practice'
-        ? 'enterprise'
+        ? (campaignActive ? 'broker' : 'enterprise')
         : (plan.id as 'standard' | 'professional' | 'enterprise');
 
     setLoadingTier(plan.id);
@@ -165,6 +219,7 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
           price: plan.price,
           customer_email: emailToUse,
           company_name: companyToUse,
+          utm_campaign: attribution.utm_campaign || undefined,
         },
       }),
       new Promise((resolve) => setTimeout(resolve, 350)),
@@ -175,7 +230,6 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
         onSelectTier(backendTierKey);
       }
 
-      // Persist lead in Supabase before redirecting to Stripe so no buyer is ever lost
       if (emailToUse && emailToUse.includes('@')) {
         await supabase.from('broker_leads').upsert(
           {
@@ -187,8 +241,10 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
         );
       }
 
-      const returnPortalPath = portal === 'broker' ? '/portal/broker' : '/portal/fleet';
-      const apiBaseUrl = import.meta.env.VITE_API_URL || 'https://recalllogic-api.onrender.com';
+      const returnPortalPath =
+        portal === 'broker' || plan.id === 'broker_practice' ? '/broker' : '/fleet';
+      const apiBaseUrl =
+        import.meta.env.VITE_API_URL || 'https://ai-safety-recall-system.onrender.com';
 
       const response = await fetch(`${apiBaseUrl}/api/stripe/create-checkout-session`, {
         method: 'POST',
@@ -199,8 +255,13 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
           tier: backendTierKey,
           ui_plan: plan.id,
           company_name: companyToUse || 'RecallLogic Partner Workspace',
-          successUrl: `${window.location.origin}${returnPortalPath}?checkout=success&tier=${plan.id}`,
-          cancelUrl: `${window.location.origin}${returnPortalPath}?checkout=cancel`,
+          utm_campaign: attribution.utm_campaign || undefined,
+          campaign: attribution.utm_campaign || undefined,
+          utm_source: attribution.utm_source || undefined,
+          utm_medium: attribution.utm_medium || undefined,
+          offer_type: campaignActive ? 'fleet_intro_99' : undefined,
+          success_url: `${window.location.origin}${returnPortalPath}?checkout=success&tier=${backendTierKey}`,
+          cancel_url: `${window.location.origin}${returnPortalPath}?checkout=cancel`,
         }),
       });
 
@@ -253,7 +314,6 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
       },
     });
 
-    // If we don't yet have a valid customer email from auth or UTM attribution, prompt right inside the modal
     if (!checkoutEmail || !checkoutEmail.includes('@')) {
       setPendingPlan(plan);
       return;
@@ -274,7 +334,9 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
         <div className="flex justify-between items-center border-b border-slate-800 pb-3">
           <div>
             <span className="text-[10px] text-cyan-400 font-bold uppercase tracking-widest">
-              RecallLogic Enterprise Risk &amp; Compliance
+              {isCampaignG
+                ? 'RecallLogic Holiday Pilot — $99 First Month Intro'
+                : 'RecallLogic Enterprise Risk & Compliance'}
             </span>
             <h3 className="text-lg font-bold text-white uppercase tracking-wider mt-0.5">
               Select Deployment Tier
@@ -302,7 +364,7 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
           >
             <div className="flex justify-between items-center border-b border-slate-800 pb-2">
               <span className="text-xs font-bold text-cyan-400 uppercase">
-                Provision {pendingPlan.name} ({pendingPlan.price}/mo)
+                Provision {pendingPlan.name} ({pendingPlan.price} {pendingPlan.billing})
               </span>
               <button
                 type="button"
@@ -348,7 +410,7 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
             >
               {loadingTier === pendingPlan.id
                 ? 'Connecting to Stripe...'
-                : `Continue to Secure Stripe Checkout (${pendingPlan.price}/mo) →`}
+                : `Continue to Secure Stripe Checkout (${pendingPlan.price}) →`}
             </button>
           </form>
         ) : (
@@ -375,7 +437,7 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
                   </div>
 
                   <div>
-                    <div className="flex items-baseline gap-0.5">
+                    <div className="flex items-baseline gap-1 flex-wrap">
                       <span className="text-2xl font-black text-white font-mono">{plan.price}</span>
                       {plan.billing && (
                         <span className="text-[10px] text-slate-400 font-mono">{plan.billing}</span>
