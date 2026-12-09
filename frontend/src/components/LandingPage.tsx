@@ -13,7 +13,7 @@ const CAMPAIGN_G_ID = 'campaign_g_warm_brokers_pilot';
 export interface LandingPageProps {
   onSignIn: () => void;
   onSelectTier?: (
-    tierId: 'standard' | 'professional' | 'enterprise' | 'broker',
+    tierId: 'growth' | 'enterprise' | 'broker',
     email?: string,
     companyName?: string
   ) => void;
@@ -21,8 +21,8 @@ export interface LandingPageProps {
 }
 
 export interface PricingTier {
-  id: 'standard' | 'professional' | 'enterprise' | 'custom_enterprise';
-  backendTierId?: 'standard' | 'professional' | 'enterprise' | 'broker';
+  id: 'growth' | 'enterprise' | 'broker' | 'custom_enterprise';
+  backendTierId?: 'growth' | 'enterprise' | 'broker';
   stripePriceId: string;
   name: string;
   subtitle: string;
@@ -67,11 +67,20 @@ function getActiveCampaignAttribution() {
     ''
   ).trim();
 
+  const referringBroker = (
+    params.get('broker_name') ||
+    params.get('broker') ||
+    sessionStorage.getItem('rl_referring_broker') ||
+    localStorage.getItem('rl_referring_broker') ||
+    ''
+  ).trim();
+
   return {
     ...attribution,
     utm_campaign: utmCampaign,
     utm_source: utmSource,
     utm_medium: utmMedium,
+    referringBroker,
     isCampaignG: utmCampaign.toLowerCase() === CAMPAIGN_G_ID,
   };
 }
@@ -134,9 +143,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   // AUTH / CERTIFICATE MODAL STATES
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
   const [authMode, setAuthMode] = useState<'signin' | 'claim'>('claim');
-  const [selectedTier] = useState<'standard' | 'professional' | 'enterprise' | 'broker'>(
-    'professional'
-  );
+  const [selectedTier] = useState<'growth' | 'enterprise' | 'broker'>('enterprise');
   const [email, setEmail] = useState<string>('');
   const [password, setPassword] = useState<string>('');
   const [companyName, setCompanyName] = useState<string>('');
@@ -179,6 +186,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     ).trim();
     const urlSource = (fallbackParams.get('utm_source') || '').trim();
     const urlMedium = (fallbackParams.get('utm_medium') || '').trim();
+    const urlReferringBroker = (
+      fallbackParams.get('broker_name') || fallbackParams.get('broker') || ''
+    ).trim();
+    const urlFleetName = (fallbackParams.get('fleet') || '').trim();
 
     if (urlCampaign) {
       sessionStorage.setItem('rl_utm_campaign', urlCampaign);
@@ -191,6 +202,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     if (urlMedium) {
       sessionStorage.setItem('rl_utm_medium', urlMedium);
       localStorage.setItem('rl_utm_medium', urlMedium);
+    }
+    if (urlReferringBroker) {
+      sessionStorage.setItem('rl_referring_broker', urlReferringBroker);
+      localStorage.setItem('rl_referring_broker', urlReferringBroker);
+      setAuditBrokerName(urlReferringBroker);
+      setActivePersona('fleet');
+    }
+    if (urlFleetName) {
+      setCompanyName(urlFleetName);
+      setAuditAccountName(urlFleetName);
     }
 
     const fallbackEmail = (fallbackParams.get('email') || fallbackParams.get(';email') || '')
@@ -210,8 +231,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     }
     if (fallbackCompany && !fallbackCompany.includes('{{')) {
       setBrokerageName(fallbackCompany);
-      setCompanyName(fallbackCompany);
-      setAuditBrokerName(fallbackCompany);
+      if (!urlFleetName) {
+        setCompanyName(fallbackCompany);
+      }
+      if (!urlReferringBroker) {
+        setAuditBrokerName(fallbackCompany);
+      }
     }
 
     captureOutboundLead('landing', 'Landing Page Click').then(
@@ -226,9 +251,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           setBrokerEmail(cleanEmail);
           setEmail(cleanEmail);
         }
-        if (cleanCompany && !cleanCompany.includes('{{')) {
+        if (cleanCompany && !cleanCompany.includes('{{') && !urlReferringBroker) {
           setBrokerageName(cleanCompany);
-          setCompanyName(cleanCompany);
+          if (!urlFleetName) {
+            setCompanyName(cleanCompany);
+          }
           setAuditBrokerName(cleanCompany);
         }
       }
@@ -532,12 +559,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   ) => {
     const attribution = getActiveCampaignAttribution();
     const campaignActive = attribution.isCampaignG;
-    const isBrokerOffer = tier.id === 'enterprise' || tier.backendTierId === 'broker';
-
-    const backendTier =
-      isBrokerOffer && campaignActive
-        ? 'broker'
-        : tier.backendTierId || (tier.id as 'standard' | 'professional' | 'enterprise');
+    const backendTier = (tier.backendTierId || tier.id) as 'growth' | 'enterprise' | 'broker';
 
     setIsRedirectingStripe(true);
     try {
@@ -552,8 +574,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           email: cleanEmail,
           brokerage_name: cleanCompany,
           portfolio_size: `Landing Checkout: ${tier.name} (${
-            isBrokerOffer && campaignActive ? '$99 intro' : tier.price
-          })`,
+            campaignActive ? '$99 intro' : tier.price
+          })${attribution.referringBroker ? ` [via ${attribution.referringBroker}]` : ''}`,
         },
         { onConflict: 'email' }
       );
@@ -566,10 +588,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             plan_id: backendTier,
             ui_plan_id: tier.id,
             plan_name: tier.name,
-            price: isBrokerOffer && campaignActive ? '$99' : tier.price,
+            price: campaignActive ? '$99' : tier.price,
             customer_email: cleanEmail,
             company_name: cleanCompany,
             utm_campaign: attribution.utm_campaign || undefined,
+            referring_broker: attribution.referringBroker || undefined,
           },
         }),
         new Promise((resolve) => setTimeout(resolve, 350)),
@@ -578,9 +601,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       const encodedCompany = encodeURIComponent(cleanCompany);
       const encodedEmail = encodeURIComponent(cleanEmail);
       const successUrl =
-        tier.id === 'enterprise' || backendTier === 'broker'
+        backendTier === 'broker'
           ? `${window.location.origin}/broker?checkout=success&tier=${backendTier}&broker_name=${encodedCompany}&company=${encodedCompany}&email=${encodedEmail}`
-          : `${window.location.origin}/fleet?tier=${tier.id}&checkout=success&company=${encodedCompany}&email=${encodedEmail}`;
+          : `${window.location.origin}/fleet?tier=${backendTier}&checkout=success&company=${encodedCompany}&email=${encodedEmail}`;
 
       const apiBaseUrl =
         import.meta.env.VITE_API_URL || 'https://ai-safety-recall-system.onrender.com';
@@ -597,6 +620,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           campaign: attribution.utm_campaign || undefined,
           utm_source: attribution.utm_source || undefined,
           utm_medium: attribution.utm_medium || undefined,
+          referring_broker: attribution.referringBroker || undefined,
           offer_type: campaignActive ? 'fleet_intro_99' : undefined,
           success_url: successUrl,
           cancel_url: `${window.location.origin}?checkout=cancel`,
@@ -664,8 +688,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
   const pricingTiers: PricingTier[] = [
     {
-      id: 'standard',
-      backendTierId: 'standard',
+      id: 'growth',
+      backendTierId: 'growth',
       stripePriceId: import.meta.env.VITE_STRIPE_PRICE_STANDARD || '',
       name: 'Growth Fleet',
       subtitle: 'Core Custody & Recall Tracking',
@@ -680,12 +704,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         'Continuous NHTSA Recall Detection & Timestamps',
         'CSV & Bulk VIN Roster Ingestion',
         'Open Recall & Exposure Liability Alerts',
-        'Standard Custody & Audit Summary',
+        'Custody & Audit Summary',
       ],
     },
     {
-      id: 'professional',
-      backendTierId: 'professional',
+      id: 'enterprise',
+      backendTierId: 'enterprise',
       stripePriceId: import.meta.env.VITE_STRIPE_PRICE_PRO || '',
       name: 'Enterprise Fleet',
       subtitle: 'Full Custody, Shop & Underwriting Proof',
@@ -707,9 +731,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       ],
     },
     {
-      id: 'enterprise',
-      backendTierId: 'enterprise',
-      stripePriceId: import.meta.env.VITE_STRIPE_PRICE_ENTERPRISE || '',
+      id: 'broker',
+      backendTierId: 'broker',
+      stripePriceId: import.meta.env.VITE_STRIPE_PRICE_BROKER || '',
       name: 'Brokerage Practice',
       subtitle: 'Renewals, BOR Pitches & Underwriting Proof',
       price: '$995',
