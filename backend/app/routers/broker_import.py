@@ -1,9 +1,14 @@
+import asyncio
 import io
+import os
 import re
 from typing import Any, Dict, List, Optional
+import httpx
 import pandas as pd
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from pydantic import BaseModel
 from pypdf import PdfReader
+from supabase import create_client
 
 router = APIRouter(prefix="/api/broker", tags=["broker-import"])
 
@@ -15,8 +20,15 @@ VIN_TRANSLITERATION = {
     **{str(d): d for d in range(10)},
 }
 VIN_WEIGHTS = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2]
-VIN_PATTERN = re.compile(r"\b[A-HJ-NPR-Z0-9]{17}\b")
 CANDIDATE_VIN_PATTERN = re.compile(r"\b[A-Z0-9]{15,18}\b")
+
+
+def _get_supabase():
+    url = os.getenv("SUPABASE_URL")
+    key = os.getenv("SUPABASE_SERVICE_KEY") or os.getenv("SUPABASE_SERVICE_ROLE_KEY") or os.getenv("SUPABASE_KEY")
+    if not url or not key:
+        raise HTTPException(status_code=500, detail="Supabase credentials not configured on server.")
+    return create_client(url, key)
 
 
 def validate_vin_49_cfr_565(raw_vin: str) -> Dict[str, Any]:
@@ -56,7 +68,6 @@ def _extract_from_pdf(file_bytes: bytes) -> Dict[str, Any]:
     full_text = "\n".join(page.extract_text() or "" for page in reader.pages)
     upper_text = full_text.upper()
 
-    # Attempt Named Insured extraction from ACORD 125/127 header
     insured_match = re.search(
         r"(?:NAMED INSURED|APPLICANT\s*/\s*FIRST NAMED INSURED)[:\s]+([^\n\r]+)",
         full_text,
@@ -67,11 +78,9 @@ def _extract_from_pdf(file_bytes: bytes) -> Dict[str, Any]:
     seen = set()
     vehicles: List[Dict[str, Any]] = []
 
-    # Scan line-by-line to capture Year / Make / Model context near each VIN
     for line in upper_text.splitlines():
         candidates = CANDIDATE_VIN_PATTERN.findall(line)
         for cand in candidates:
-            # Skip pure numeric strings (policy numbers, phone numbers, dollar totals)
             if cand.isdigit() or not any(c.isalpha() for c in cand):
                 continue
             if cand in seen:
@@ -102,14 +111,64 @@ def _extract_from_pdf(file_bytes: bytes) -> Dict[str, Any]:
 
 def _extract_from_tabular(file_bytes: bytes, filename: str) -> Dict[str, Any]:
     if filename.lower().endswith(".csv"):
-        df = pd.read_csv(io.BytesIO(file_bytes))
+        raw_df = pd.read_csv(
+            io.BytesIO(file_bytes),
+            sep=None,
+            engine="python",
+            header=None,
+            encoding="utf-8-sig",
+        )
     else:
-        df = pd.read_excel(io.BytesIO(file_bytes))
+        raw_df = pd.read_excel(io.BytesIO(file_bytes), header=None)
+
+    vin_aliases = {"vin", "vehicleidentificationnumber", "serial", "serialnumber", "vinnumber"}
+    header_row_idx: Optional[int] = None
+    for idx in range(min(10, len(raw_df))):
+        row_norms = {
+            re.sub(r"[^a-z0-9]", "", str(val).lower())
+            for val in raw_df.iloc[idx].tolist()
+            if pd.notna(val)
+        }
+        if row_norms & vin_aliases:
+            header_row_idx = idx
+            break
+
+    if header_row_idx is not None:
+        df = raw_df.iloc[header_row_idx + 1 :].copy()
+        df.columns = [str(c).strip() for c in raw_df.iloc[header_row_idx].tolist()]
+    else:
+        seen = set()
+        fallback_vehicles: List[Dict[str, Any]] = []
+        for _, row in raw_df.iterrows():
+            for val in row.tolist():
+                if pd.isna(val):
+                    continue
+                token = re.sub(r"[^A-Z0-9]", "", str(val).upper())
+                if 15 <= len(token) <= 18 and any(c.isalpha() for c in token) and any(c.isdigit() for c in token):
+                    if token in seen:
+                        continue
+                    seen.add(token)
+                    validation = validate_vin_49_cfr_565(token)
+                    fallback_vehicles.append({
+                        "vin": validation["vin"],
+                        "year": None,
+                        "make": None,
+                        "model": None,
+                        "unit_number": None,
+                        "is_valid_vin": validation["is_valid"],
+                        "validation_error": validation["error"],
+                    })
+        if not fallback_vehicles:
+            raise HTTPException(
+                status_code=400,
+                detail="Could not locate a VIN column or valid vehicle rows in the uploaded file.",
+            )
+        return {"detected_fleet_name": None, "page_count": 1, "vehicles": fallback_vehicles}
 
     col_map: Dict[str, str] = {}
     for col in df.columns:
         norm = re.sub(r"[^a-z0-9]", "", str(col).lower())
-        if norm in {"vin", "vehicleidentificationnumber", "serial", "serialnumber", "vinnumber"}:
+        if norm in vin_aliases:
             col_map["vin"] = col
         elif norm in {"year", "yr", "modelyear"}:
             col_map["year"] = col
@@ -119,12 +178,6 @@ def _extract_from_tabular(file_bytes: bytes, filename: str) -> Dict[str, Any]:
             col_map["model"] = col
         elif norm in {"unit", "unitnumber", "unitno", "vehicle", "veh"}:
             col_map["unit_number"] = col
-
-    if "vin" not in col_map:
-        raise HTTPException(
-            status_code=400,
-            detail="Could not locate a VIN / Serial Number column in the uploaded spreadsheet.",
-        )
 
     seen = set()
     vehicles: List[Dict[str, Any]] = []
@@ -137,9 +190,16 @@ def _extract_from_tabular(file_bytes: bytes, filename: str) -> Dict[str, Any]:
             continue
         seen.add(validation["vin"])
 
+        year_val = None
+        if "year" in col_map and pd.notna(row.get(col_map["year"])):
+            try:
+                year_val = int(float(str(row[col_map["year"]]).strip()))
+            except ValueError:
+                year_val = None
+
         vehicles.append({
             "vin": validation["vin"],
-            "year": int(row[col_map["year"]]) if "year" in col_map and pd.notna(row.get(col_map["year"])) else None,
+            "year": year_val,
             "make": str(row[col_map["make"]]).strip() if "make" in col_map and pd.notna(row.get(col_map["make"])) else None,
             "model": str(row[col_map["model"]]).strip() if "model" in col_map and pd.notna(row.get(col_map["model"])) else None,
             "unit_number": str(row[col_map["unit_number"]]).strip() if "unit_number" in col_map and pd.notna(row.get(col_map["unit_number"])) else None,
@@ -155,10 +215,6 @@ async def preview_broker_schedule(
     file: UploadFile = File(...),
     fleet_name: Optional[str] = Form(None),
 ):
-    """
-    Step 1: Parse ACORD 127/129 PDF or CSV/XLSX schedule and run 49 CFR 565 VIN validation
-    before committing vehicles to Supabase or running NHTSA recall checks.
-    """
     filename = file.filename or "upload"
     content = await file.read()
 
@@ -179,4 +235,144 @@ async def preview_broker_schedule(
         "flagged_count": len(flagged_vehicles),
         "valid_vehicles": valid_vehicles,
         "flagged_vehicles": flagged_vehicles,
+    }
+
+
+class CommitVehicleItem(BaseModel):
+    vin: str
+    year: Optional[int] = None
+    make: Optional[str] = None
+    model: Optional[str] = None
+    unit_number: Optional[str] = None
+
+
+class BrokerScheduleCommitRequest(BaseModel):
+    brokerage_id: str
+    fleet_name: str
+    vehicles: List[CommitVehicleItem]
+
+
+async def _decode_and_check_nhtsa(client: httpx.AsyncClient, v: CommitVehicleItem) -> Dict[str, Any]:
+    vin = v.vin.strip().upper()
+    year = v.year
+    make = v.make
+    model = v.model
+
+    # 1. Decode missing Year/Make/Model via NHTSA vPIC (critical for ACORD 127 PDFs)
+    if not (year and make and model):
+        try:
+            vpic_res = await client.get(
+                f"https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/{vin}?format=json",
+                timeout=10.0,
+            )
+            if vpic_res.status_code == 200:
+                results = vpic_res.json().get("Results", [])
+                if results:
+                    row = results[0]
+                    if not year and str(row.get("ModelYear", "")).isdigit():
+                        year = int(row["ModelYear"])
+                    if not make and row.get("Make"):
+                        make = row["Make"].strip().title()
+                    if not model and row.get("Model"):
+                        model = row["Model"].strip()
+        except Exception:
+            pass
+
+    # 2. Check active NHTSA recalls by Year/Make/Model
+    recalls: List[Dict[str, Any]] = []
+    if year and make and model:
+        try:
+            rec_res = await client.get(
+                "https://api.nhtsa.gov/recalls/recallsByVehicle",
+                params={"make": make, "model": model, "modelYear": year},
+                timeout=10.0,
+            )
+            if rec_res.status_code == 200:
+                recalls = rec_res.json().get("results", []) or []
+        except Exception:
+            pass
+
+    return {
+        "vin": vin,
+        "year": year,
+        "make": make,
+        "model": model,
+        "unit_number": v.unit_number,
+        "open_recalls_count": len(recalls),
+        "recalls": [
+            {
+                "campaign_number": r.get("NHTSACampaignNumber"),
+                "component": r.get("Component"),
+                "summary": r.get("Summary"),
+                "consequence": r.get("Consequence"),
+                "remedy": r.get("Remedy"),
+            }
+            for r in recalls
+        ],
+    }
+
+
+@router.post("/import-schedule/commit")
+async def commit_broker_schedule(payload: BrokerScheduleCommitRequest):
+    """
+    Step 2: Create the client fleet under managed_fleets, decode VINs via NHTSA vPIC,
+    upsert into monitored_vehicles, and return immediate NHTSA recall findings.
+    """
+    valid_items = [v for v in payload.vehicles if validate_vin_49_cfr_565(v.vin)["is_valid"]]
+    if not valid_items:
+        raise HTTPException(status_code=400, detail="No valid 49 CFR 565 VINs provided to import.")
+
+    supabase = _get_supabase()
+
+    # Decode & scrub NHTSA recalls concurrently (bounded to 8 concurrent requests)
+    semaphore = asyncio.Semaphore(8)
+    async with httpx.AsyncClient() as client:
+        async def bounded_check(item: CommitVehicleItem):
+            async with semaphore:
+                return await _decode_and_check_nhtsa(client, item)
+
+        enriched_vehicles = await asyncio.gather(*(bounded_check(v) for v in valid_items))
+
+    # Create managed_fleets record under the broker's brokerage_id
+    fleet_res = (
+        supabase.table("managed_fleets")
+        .insert({
+            "brokerage_id": payload.brokerage_id,
+            "name": payload.fleet_name.strip(),
+            "status": "active",
+            "source": "acord_127_import",
+        })
+        .execute()
+    )
+    if not fleet_res.data:
+        raise HTTPException(status_code=500, detail="Failed to create managed fleet in Supabase.")
+
+    fleet_id = fleet_res.data[0]["id"]
+
+    # Upsert power units into monitored_vehicles
+    vehicle_rows = [
+        {
+            "fleet_id": fleet_id,
+            "vin": ev["vin"],
+            "year": ev["year"],
+            "make": ev["make"],
+            "model": ev["model"],
+            "unit_number": ev["unit_number"],
+            "active": True,
+        }
+        for ev in enriched_vehicles
+    ]
+    supabase.table("monitored_vehicles").upsert(
+        vehicle_rows, on_conflict="fleet_id,vin"
+    ).execute()
+
+    total_recalls = sum(ev["open_recalls_count"] for ev in enriched_vehicles)
+
+    return {
+        "status": "imported",
+        "fleet_id": fleet_id,
+        "fleet_name": payload.fleet_name.strip(),
+        "vehicles_imported": len(enriched_vehicles),
+        "total_open_recalls": total_recalls,
+        "vehicles": enriched_vehicles,
     }
