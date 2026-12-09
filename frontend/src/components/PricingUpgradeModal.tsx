@@ -71,9 +71,6 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
   portal = 'fleet',
   onSelectTier,
 }) => {
-  const [isCampaignG, setIsCampaignG] = useState<boolean>(() => {
-    return getActiveCampaignAttribution().isCampaignG;
-  });
   const [loadingTier, setLoadingTier] = useState<string | null>(null);
   const [checkoutEmail, setCheckoutEmail] = useState<string>('');
   const [checkoutCompany, setCheckoutCompany] = useState<string>('');
@@ -84,7 +81,6 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
     if (!isOpen) return;
     setCheckoutError(null);
     setPendingPlan(null);
-    setIsCampaignG(getActiveCampaignAttribution().isCampaignG);
 
     const hydrateIdentity = async () => {
       const { data: { user } } = await supabase.auth.getUser();
@@ -114,11 +110,9 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
       id: 'standard',
       name: 'Growth Fleet',
       subtitle: 'Compliance Essentials',
-      price: isCampaignG ? '$99' : '$495',
-      billing: isCampaignG ? 'Mo 1 ($495/mo after)' : '/mo',
-      badge: isCampaignG ? 'PILOT $99 INTRO' : undefined,
-      badgeClass: 'bg-emerald-500 text-slate-950',
-      buttonText: isCampaignG ? 'Start Pilot ($99 Mo 1)' : 'Select Growth Fleet',
+      price: '$495',
+      billing: '/mo',
+      buttonText: 'Select Growth Fleet',
       buttonClass: 'bg-slate-800 hover:bg-slate-700 text-slate-200',
       cardClass: 'border-slate-800 bg-slate-900/90',
       features: [
@@ -133,12 +127,12 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
       id: 'professional',
       name: 'Enterprise Fleet',
       subtitle: 'Multi-Hub Risk Defense',
-      price: isCampaignG ? '$99' : '$1,450',
-      billing: isCampaignG ? 'Mo 1 ($1,450/mo after)' : '/mo',
-      badge: isCampaignG ? 'PILOT $99 INTRO' : 'MOST POPULAR',
+      price: '$1,450',
+      billing: '/mo',
+      badge: 'MOST POPULAR',
       badgeClass: 'bg-[#06B6D4] text-slate-950',
       popular: true,
-      buttonText: isCampaignG ? 'Start Pilot ($99 Mo 1)' : 'Select Enterprise Fleet',
+      buttonText: 'Select Enterprise Fleet',
       buttonClass: 'bg-[#06B6D4] hover:bg-cyan-400 text-slate-950 font-bold',
       cardClass:
         'border-cyan-500/80 bg-gradient-to-b from-cyan-950/40 to-slate-900/90 shadow-xl shadow-cyan-950/50',
@@ -154,16 +148,12 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
       id: 'broker_practice',
       name: 'Brokerage Practice',
       subtitle: 'White-Label Command',
-      price: isCampaignG ? '$99' : '$995',
-      billing: isCampaignG ? 'Mo 1 ($995/mo after)' : '/mo',
-      badge: isCampaignG ? 'HOLIDAY PILOT — $99 MO 1' : 'AGENCY PARTNER',
+      price: '$995',
+      billing: '/mo',
+      badge: 'AGENCY PARTNER',
       badgeClass: 'bg-amber-500 text-slate-950',
-      incentiveCallout: isCampaignG
-        ? '$99 Month 1 → $995/mo Month 2, minus $100/mo per active fleet ($0/mo at 10 fleets)'
-        : '$100/mo credit per active fleet — drops to $0/mo at 10 fleets',
-      buttonText: isCampaignG
-        ? 'Start Brokerage Pilot ($99 Mo 1)'
-        : 'Select Brokerage Practice',
+      incentiveCallout: '$100/mo credit per active fleet — drops to $0/mo at 10 fleets',
+      buttonText: 'Select Brokerage Practice',
       buttonClass: 'bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold',
       cardClass: 'border-amber-500/40 bg-slate-900/90',
       features: [
@@ -216,7 +206,7 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
           plan_id: backendTierKey,
           ui_plan_id: plan.id,
           plan_name: plan.name,
-          price: plan.price,
+          price: plan.id === 'broker_practice' && campaignActive ? '$99' : plan.price,
           customer_email: emailToUse,
           company_name: companyToUse,
           utm_campaign: attribution.utm_campaign || undefined,
@@ -235,7 +225,9 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
           {
             email: emailToUse.trim().toLowerCase(),
             brokerage_name: companyToUse.trim() || `${portal.toUpperCase()} Workspace`,
-            portfolio_size: `Checkout: ${plan.name} (${plan.price})`,
+            portfolio_size: `Checkout: ${plan.name} (${
+              plan.id === 'broker_practice' && campaignActive ? '$99 intro' : plan.price
+            })`,
           },
           { onConflict: 'email' }
         );
@@ -334,9 +326,7 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
         <div className="flex justify-between items-center border-b border-slate-800 pb-3">
           <div>
             <span className="text-[10px] text-cyan-400 font-bold uppercase tracking-widest">
-              {isCampaignG
-                ? 'RecallLogic Holiday Pilot — $99 First Month Intro'
-                : 'RecallLogic Enterprise Risk & Compliance'}
+              RecallLogic Enterprise Risk &amp; Compliance
             </span>
             <h3 className="text-lg font-bold text-white uppercase tracking-wider mt-0.5">
               Select Deployment Tier
@@ -364,7 +354,7 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
           >
             <div className="flex justify-between items-center border-b border-slate-800 pb-2">
               <span className="text-xs font-bold text-cyan-400 uppercase">
-                Provision {pendingPlan.name} ({pendingPlan.price} {pendingPlan.billing})
+                Provision {pendingPlan.name} ({pendingPlan.price}/mo)
               </span>
               <button
                 type="button"
@@ -410,7 +400,7 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
             >
               {loadingTier === pendingPlan.id
                 ? 'Connecting to Stripe...'
-                : `Continue to Secure Stripe Checkout (${pendingPlan.price}) →`}
+                : `Continue to Secure Stripe Checkout (${pendingPlan.price}/mo) →`}
             </button>
           </form>
         ) : (
@@ -437,7 +427,7 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
                   </div>
 
                   <div>
-                    <div className="flex items-baseline gap-1 flex-wrap">
+                    <div className="flex items-baseline gap-0.5">
                       <span className="text-2xl font-black text-white font-mono">{plan.price}</span>
                       {plan.billing && (
                         <span className="text-[10px] text-slate-400 font-mono">{plan.billing}</span>

@@ -32,8 +32,6 @@ import {
   scrubVinsAndExportPdf,
 } from "../utils/exportLossControlPdf";
 
-const CAMPAIGN_G_ID = "campaign_g_warm_brokers_pilot";
-
 interface ClientAccount {
   id: string;
   name: string;
@@ -116,22 +114,7 @@ const SAMPLE_ACCOUNT_VINS: Record<
   ],
 };
 
-function checkIsCampaignG(): boolean {
-  const params = new URLSearchParams(window.location.search);
-  const campaign = (
-    params.get("utm_campaign") ||
-    params.get("campaign") ||
-    sessionStorage.getItem("rl_utm_campaign") ||
-    localStorage.getItem("rl_utm_campaign") ||
-    ""
-  )
-    .trim()
-    .toLowerCase();
-  return campaign === CAMPAIGN_G_ID;
-}
-
 export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => {
-  const [isCampaignG, setIsCampaignG] = useState<boolean>(() => checkIsCampaignG());
   const [clientAccounts, setClientAccounts] = useState<ClientAccount[]>([]);
   const [showScoreTooltip, setShowScoreTooltip] = useState<boolean>(false);
   const [showLiabilityTooltip, setShowLiabilityTooltip] = useState<boolean>(false);
@@ -192,7 +175,6 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       sessionStorage.setItem("rl_utm_campaign", urlCampaign);
       localStorage.setItem("rl_utm_campaign", urlCampaign);
     }
-    setIsCampaignG(checkIsCampaignG());
 
     const paramEmail = urlParams.get("email") || urlParams.get(";email");
     const rawCompany =
@@ -762,11 +744,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
             className="flex items-center gap-1.5 bg-amber-500/15 border border-amber-400/70 hover:bg-amber-500/25 text-amber-300 px-3 py-2 rounded-lg text-xs font-bold transition shadow-sm cursor-pointer font-mono whitespace-nowrap"
           >
             <CreditCard className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-            <span>
-              {isCampaignG
-                ? "Brokerage Pilot ($99 Mo 1 → $995/mo)"
-                : "Brokerage Plan ($995/mo)"}
-            </span>
+            <span>Brokerage Plan ($995/mo)</span>
           </button>
 
           <button
@@ -1143,9 +1121,7 @@ ${displayBrokerageName}`
                 onClick={() => handleOpenPricing("inspector_brokerage_plan")}
                 className="px-3.5 py-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/60 text-amber-300 text-xs font-mono font-bold transition cursor-pointer"
               >
-                {isCampaignG
-                  ? "Brokerage Pilot ($99 Mo 1 → $995/mo)"
-                  : "Brokerage Practice ($995/mo)"}
+                Brokerage Practice ($995/mo)
               </button>
               <button
                 type="button"
@@ -1161,9 +1137,7 @@ ${displayBrokerageName}`
           <div className="rounded-xl bg-amber-500/10 border border-amber-500/35 p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3 font-mono text-xs">
             <div>
               <p className="text-amber-200 font-bold">
-                {isCampaignG
-                  ? "Brokerage Practice Holiday Pilot: $99 Month 1 → $995/mo Month 2 — $100/mo credit per active client fleet ($0/mo net at 10 fleets)"
-                  : "Brokerage Practice: $995/mo — $100/mo credit per active client fleet ($0/mo net at 10 fleets)"}
+                Brokerage Practice: $995/mo — $100/mo credit per active client fleet ($0/mo net at 10 fleets)
               </p>
               <p className="text-[11px] text-slate-300 mt-0.5">
                 Use {displayBrokerageName} custody scrubs and certificates on renewals and BOR pitches to onboard active commercial fleets.
@@ -1639,9 +1613,7 @@ ${displayBrokerageName}`
                 <p className="text-slate-300 leading-relaxed">
                   Enter your brokerage details to generate a co-branded Custody PDF and provision your{" "}
                   <strong className="text-emerald-400">
-                    {isCampaignG
-                      ? "Brokerage Practice ($99 Month 1 → $995/mo — $100/mo credit per active fleet, $0/mo at 10 fleets)"
-                      : "Brokerage Practice ($995/mo — $100/mo credit per active fleet, $0/mo at 10 fleets)"}
+                    Brokerage Practice ($995/mo — $100/mo credit per active fleet, $0/mo at 10 fleets)
                   </strong>{" "}
                   workspace.
                 </p>
