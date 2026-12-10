@@ -1109,7 +1109,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       {/* Top Header & Breadcrumbs */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <div className="flex flex-wrap items-center gap-2 text-xs font-mono tracking-wider uppercase mb-1">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-mono tracking-wider uppercase mb-1.5">
             {resolvedFleetInfo.showBrokerBackLink && (
               <>
                 <button
@@ -1122,7 +1122,9 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                 <span className="text-slate-600">›</span>
               </>
             )}
-            <span className="text-cyan-300 font-bold">{resolvedFleetInfo.companyName}</span>
+            <span className="text-slate-400 font-semibold">
+              Fleet Custody &amp; Remediation Workspace
+            </span>
             <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-800 text-slate-300 border border-slate-700 uppercase">
               Role: {userRole}
             </span>
@@ -1133,9 +1135,14 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               Verified Audit Trail
             </span>
           </div>
-          <h1 className="text-2xl md:text-3xl font-extrabold text-white tracking-tight">
-            Fleet Custody &amp; Remediation Workspace
-          </h1>
+          <div className="flex flex-wrap items-baseline gap-3">
+            <h1 className="text-3xl md:text-4xl font-extrabold text-white tracking-tight">
+              {resolvedFleetInfo.companyName}
+            </h1>
+            <span className="text-xs font-mono uppercase tracking-wider text-cyan-400 font-semibold">
+              Active Fleet Custody Command
+            </span>
+          </div>
         </div>
 
         {/* Global Action Header */}
