@@ -469,6 +469,26 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       (hasValidSessionFleet ? sessionFleet : '') ||
       userCompany;
 
+    // Resolve Referring Broker Agency & Optional USDOT # for Co-Brand Pill
+    const rawBroker =
+      params.get('broker_name') ||
+      params.get('broker') ||
+      (isFromBroker ? params.get('company') : null) ||
+      sessionStorage.getItem('rl_referring_broker') ||
+      '';
+    const cleanBroker = decodeURIComponent(rawBroker)
+      .replace(/\]\(https?:.*$/i, '')
+      .replace(/[\]\)]+$/g, '')
+      .trim();
+    const hasValidBroker =
+      Boolean(cleanBroker) &&
+      !cleanBroker.includes('{{') &&
+      !cleanBroker.includes('}}');
+
+    const rawDot = (params.get('dot') || sessionStorage.getItem('rl_referring_dot') || '')
+      .replace(/[^0-9]/g, '')
+      .trim();
+
     const matchedProfile = DEMO_FLEET_PROFILES[targetName];
 
     return {
@@ -476,6 +496,8 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       tierName: matchedProfile?.tier || userTier,
       initialVehicles: matchedProfile?.vehicles || DEFAULT_VEHICLES,
       showBrokerBackLink: Boolean(onNavigatePortfolio || isFromBroker),
+      referringBroker: hasValidBroker ? cleanBroker : '',
+      usdotNumber: rawDot,
     };
   }, [userCompany, userTier, onNavigatePortfolio]);
 
@@ -518,7 +540,8 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     const urlCampaign = (params.get('utm_campaign') || params.get('campaign') || '').trim();
     const urlSource = (params.get('utm_source') || '').trim();
     const urlMedium = (params.get('utm_medium') || '').trim();
-    const urlBroker = (params.get('broker_name') || params.get('broker') || '').trim();
+    const urlBroker = resolvedFleetInfo.referringBroker;
+    const urlDot = resolvedFleetInfo.usdotNumber;
     const urlEmail = (params.get('email') || params.get(';email') || '')
       .replace(/[\]\)]+$/g, '')
       .trim()
@@ -540,6 +563,9 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       sessionStorage.setItem('rl_referring_broker', urlBroker);
       localStorage.setItem('rl_referring_broker', urlBroker);
       sessionStorage.setItem('broker_name', urlBroker);
+    }
+    if (urlDot) {
+      sessionStorage.setItem('rl_referring_dot', urlDot);
     }
     if (urlEmail && urlEmail.includes('@') && !urlEmail.includes('{{')) {
       sessionStorage.setItem('rl_prospect_email', urlEmail);
@@ -563,11 +589,18 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         fleet_name: resolvedFleetInfo.companyName,
         from_broker: resolvedFleetInfo.showBrokerBackLink,
         referring_broker: urlBroker || undefined,
+        usdot_number: urlDot || undefined,
         utm_campaign: urlCampaign || undefined,
         framing: 'single_chain_of_custody',
       },
     });
-  }, [activePersona, resolvedFleetInfo.companyName, resolvedFleetInfo.showBrokerBackLink]);
+  }, [
+    activePersona,
+    resolvedFleetInfo.companyName,
+    resolvedFleetInfo.showBrokerBackLink,
+    resolvedFleetInfo.referringBroker,
+    resolvedFleetInfo.usdotNumber,
+  ]);
 
   useEffect(() => {
     setVehicles(resolvedFleetInfo.initialVehicles);
@@ -745,7 +778,11 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       const attr = getSessionAttribution();
       const brokerUrl = new URL('/broker', window.location.origin);
       if (attr.prospect_email) brokerUrl.searchParams.set('email', attr.prospect_email);
-      if (attr.prospect_company) brokerUrl.searchParams.set('company', attr.prospect_company);
+      if (resolvedFleetInfo.referringBroker) {
+        brokerUrl.searchParams.set('company', resolvedFleetInfo.referringBroker);
+      } else if (attr.prospect_company) {
+        brokerUrl.searchParams.set('company', attr.prospect_company);
+      }
       window.location.href = brokerUrl.toString();
     }
   };
@@ -1021,6 +1058,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     const attr = getSessionAttribution();
     const targetFleet = resolvedFleetInfo.companyName || 'Vanguard Freight Lines';
     const broker =
+      resolvedFleetInfo.referringBroker ||
       sessionStorage.getItem('rl_referring_broker') ||
       attr.prospect_company ||
       sessionStorage.getItem('broker_name') ||
@@ -1134,6 +1172,12 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-950/80 text-emerald-400 border border-emerald-800/80 uppercase">
               Verified Audit Trail
             </span>
+            {resolvedFleetInfo.referringBroker && (
+              <span className="px-2.5 py-0.5 rounded text-[10px] font-bold bg-sky-950/90 text-sky-300 border border-sky-500/60 uppercase shadow-sm">
+                Prepared by {resolvedFleetInfo.referringBroker}
+                {resolvedFleetInfo.usdotNumber ? ` • USDOT #${resolvedFleetInfo.usdotNumber}` : ''}
+              </span>
+            )}
           </div>
           <div className="flex flex-wrap items-baseline gap-3">
             <h1 className="text-3xl md:text-4xl font-extrabold text-white tracking-tight">
