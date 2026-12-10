@@ -221,11 +221,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       localStorage.setItem('rl_referring_broker', urlBroker);
       sessionStorage.setItem('broker_name', urlBroker);
       setAuditBrokerName(urlBroker);
+      setActivePersona('broker');
     }
     if (urlFleet && !urlFleet.includes('{{')) {
       setAuditAccountName(urlFleet);
       setCompanyName(urlFleet);
-      setActivePersona('fleet');
+      if (!urlBroker) {
+        setActivePersona('fleet');
+      }
     }
 
     const fallbackEmail = (fallbackParams.get('email') || fallbackParams.get(';email') || '')
@@ -346,18 +349,60 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     };
   }, [auditedTasks]);
 
-  const liveFleetWorkspaceUrl = React.useMemo(() => {
-    const targetFleet =
-      auditAccountName.trim() || companyName.trim() || 'Prospective Commercial Fleet';
+  const effectiveAuditPersona = React.useMemo<'broker' | 'fleet'>(() => {
+    const hasBroker = Boolean(auditBrokerName.trim());
+    const hasFleet = Boolean(auditAccountName.trim());
+    if (hasBroker && !hasFleet) return 'broker';
+    if (hasFleet && !hasBroker) return 'fleet';
+    return activePersona;
+  }, [auditBrokerName, auditAccountName, activePersona]);
+
+  const workspaceHandoff = React.useMemo(() => {
     const targetBroker = auditBrokerName.trim() || brokerageName.trim();
+    const rawAccount = auditAccountName.trim();
+    const fallbackCompany =
+      companyName.trim() && companyName.trim().toLowerCase() !== targetBroker.toLowerCase()
+        ? companyName.trim()
+        : '';
+    const targetFleet = rawAccount || fallbackCompany || 'Prospective Commercial Fleet';
+    const cleanEmail = (email || brokerEmail || '').trim().toLowerCase();
+
+    if (effectiveAuditPersona === 'broker') {
+      const url = new URL('/broker', window.location.origin);
+      if (targetBroker) {
+        url.searchParams.set('company', targetBroker);
+      }
+      if (cleanEmail && cleanEmail.includes('@')) {
+        url.searchParams.set('email', cleanEmail);
+      }
+      return {
+        label: 'Open in Live /broker Command →',
+        href: `${url.pathname}${url.search}`,
+      };
+    }
+
     const url = new URL('/fleet', window.location.origin);
     url.searchParams.set('demo', 'true');
     url.searchParams.set('org', targetFleet);
     if (targetBroker) {
       url.searchParams.set('broker', targetBroker);
     }
-    return `${url.pathname}${url.search}`;
-  }, [auditAccountName, companyName, auditBrokerName, brokerageName]);
+    if (cleanEmail && cleanEmail.includes('@')) {
+      url.searchParams.set('email', cleanEmail);
+    }
+    return {
+      label: 'Open in Live /fleet Workspace →',
+      href: `${url.pathname}${url.search}`,
+    };
+  }, [
+    effectiveAuditPersona,
+    auditBrokerName,
+    brokerageName,
+    auditAccountName,
+    companyName,
+    email,
+    brokerEmail,
+  ]);
 
   const jumpToPersonaAndAudit = (persona: 'broker' | 'fleet') => {
     setActivePersona(persona);
@@ -487,12 +532,22 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       return;
     }
 
+    if (auditAccountName.trim() && !auditBrokerName.trim()) {
+      setActivePersona('fleet');
+    } else if (auditBrokerName.trim() && !auditAccountName.trim()) {
+      setActivePersona('broker');
+    }
+
     setIsAuditing(true);
     setAuditedTasks(null);
 
-    const targetAccount =
-      auditAccountName.trim() || companyName.trim() || 'Prospective Commercial Fleet';
     const targetBroker = auditBrokerName.trim() || brokerageName.trim() || undefined;
+    const rawAccount = auditAccountName.trim();
+    const fallbackCompany =
+      companyName.trim() && companyName.trim().toLowerCase() !== (targetBroker || '').toLowerCase()
+        ? companyName.trim()
+        : '';
+    const targetAccount = rawAccount || fallbackCompany || 'Prospective Commercial Fleet';
 
     trackEvent({
       event: 'vin_audit_submitted',
@@ -808,7 +863,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   ];
 
   const activeTierRecommendation =
-    activePersona === 'broker'
+    effectiveAuditPersona === 'broker'
       ? {
           tierName: 'Brokerage Practice ($995/mo)',
           detail: '$100/mo credit per active fleet ($0/mo at 10 fleets) — built for renewals, BOR pitches & underwriting proof.',
@@ -1181,7 +1236,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
           {scanError && <p className="text-red-400 text-xs font-mono">{scanError}</p>}
 
-          {/* LIVE AUDIT SUMMARY BAR WITH TIER CONVERSION PATH */}
+          {/* LIVE AUDIT SUMMARY BAR WITH CONTEXT-AWARE WORKSPACE & TIER ROUTING */}
           {auditedTasks && auditSummary && (
             <div
               className={`p-5 rounded-xl border text-xs font-mono space-y-4 shadow-2xl transition-all ${
@@ -1199,10 +1254,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </span>
                 <div className="flex flex-wrap items-center gap-2">
                   <a
-                    href={liveFleetWorkspaceUrl}
+                    href={workspaceHandoff.href}
                     className="px-3.5 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs rounded-lg transition"
                   >
-                    Open in Live /fleet Workspace →
+                    {workspaceHandoff.label}
                   </a>
                   <button
                     type="button"
@@ -1232,7 +1287,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={() => scrollToPricing(activePersona, 'audit_result_view_plans')}
+                    onClick={() => scrollToPricing(effectiveAuditPersona, 'audit_result_view_plans')}
                     className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-cyan-300 font-bold text-xs rounded-lg transition cursor-pointer"
                   >
                     Compare All Tiers ↓
