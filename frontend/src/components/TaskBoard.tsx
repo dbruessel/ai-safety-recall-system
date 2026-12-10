@@ -71,6 +71,28 @@ const FLEET_CUSTODY_STEPS = [
 const FLEETIO_ACCOUNT_SLUG =
   import.meta.env.VITE_FLEETIO_ACCOUNT_TOKEN || '0827581100';
 
+const formatDomainToFleetName = (emailStr: string): string => {
+  const domain = emailStr.split('@')[1]?.toLowerCase() || '';
+  const freeDomains = new Set([
+    'gmail.com',
+    'yahoo.com',
+    'outlook.com',
+    'hotmail.com',
+    'aol.com',
+    'icloud.com',
+    'live.com',
+    'msn.com',
+  ]);
+  if (!domain || freeDomains.has(domain)) return '';
+
+  const root = domain.split('.')[0].replace(/[-_]+/g, ' ').trim();
+  if (!root) return '';
+
+  return root.length <= 5
+    ? root.toUpperCase()
+    : root.replace(/\b\w/g, (c) => c.toUpperCase());
+};
+
 const DEFAULT_VEHICLES: MonitoredVehicle[] = [
   {
     id: 'veh-1',
@@ -406,10 +428,47 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   onOpenShareModal,
 }) => {
   const resolvedFleetInfo = useMemo(() => {
-    const params = new URLSearchParams(window.location.search);
-    const urlFleet = params.get('fleet') || params.get('org');
+    const rawSearch = window.location.search.replace(/&;/g, '&').replace(/\]\(https?:.*$/i, '');
+    const params = new URLSearchParams(rawSearch);
     const isFromBroker = params.get('from') === 'broker';
-    const targetName = urlFleet || userCompany;
+
+    const rawUrlFleet =
+      params.get('fleet') ||
+      params.get('org') ||
+      (!isFromBroker ? params.get('company') : null) ||
+      '';
+    const cleanUrlFleet = decodeURIComponent(rawUrlFleet)
+      .replace(/\]\(https?:.*$/i, '')
+      .replace(/[\]\)]+$/g, '')
+      .trim();
+    const hasValidUrlFleet =
+      Boolean(cleanUrlFleet) &&
+      !cleanUrlFleet.includes('{{') &&
+      !cleanUrlFleet.includes('}}');
+
+    const rawEmail = (params.get('email') || params.get(';email') || '')
+      .replace(/[\]\)]+$/g, '')
+      .trim()
+      .toLowerCase();
+    const derivedFromEmail =
+      !isFromBroker && rawEmail.includes('@') && !rawEmail.includes('{{')
+        ? formatDomainToFleetName(rawEmail)
+        : '';
+
+    const sessionFleet = !isFromBroker
+      ? (sessionStorage.getItem('rl_prospect_company') || '').trim()
+      : '';
+    const hasValidSessionFleet =
+      Boolean(sessionFleet) &&
+      !sessionFleet.includes('{{') &&
+      !sessionFleet.includes('}}');
+
+    const targetName =
+      (hasValidUrlFleet ? cleanUrlFleet : '') ||
+      derivedFromEmail ||
+      (hasValidSessionFleet ? sessionFleet : '') ||
+      userCompany;
+
     const matchedProfile = DEMO_FLEET_PROFILES[targetName];
 
     return {
@@ -453,12 +512,17 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   const activePersona = resolvedFleetInfo.showBrokerBackLink ? 'broker_to_fleet' : 'fleet';
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
+    const rawSearch = window.location.search.replace(/&;/g, '&').replace(/\]\(https?:.*$/i, '');
+    const params = new URLSearchParams(rawSearch);
+    const isFromBroker = params.get('from') === 'broker';
     const urlCampaign = (params.get('utm_campaign') || params.get('campaign') || '').trim();
     const urlSource = (params.get('utm_source') || '').trim();
     const urlMedium = (params.get('utm_medium') || '').trim();
     const urlBroker = (params.get('broker_name') || params.get('broker') || '').trim();
-    const urlFleet = (params.get('fleet') || params.get('org') || '').trim();
+    const urlEmail = (params.get('email') || params.get(';email') || '')
+      .replace(/[\]\)]+$/g, '')
+      .trim()
+      .toLowerCase();
 
     if (urlCampaign) {
       sessionStorage.setItem('rl_utm_campaign', urlCampaign);
@@ -477,8 +541,12 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       localStorage.setItem('rl_referring_broker', urlBroker);
       sessionStorage.setItem('broker_name', urlBroker);
     }
-    if (urlFleet) {
-      sessionStorage.setItem('rl_prospect_company', urlFleet);
+    if (urlEmail && urlEmail.includes('@') && !urlEmail.includes('{{')) {
+      sessionStorage.setItem('rl_prospect_email', urlEmail);
+      setRiskOfficerEmail(urlEmail);
+    }
+    if (!isFromBroker && resolvedFleetInfo.companyName && resolvedFleetInfo.companyName !== 'Vanguard Freight Lines') {
+      sessionStorage.setItem('rl_prospect_company', resolvedFleetInfo.companyName);
     }
 
     captureOutboundLead('fleet', 'Fleet Workspace Click').then(({ email }) => {

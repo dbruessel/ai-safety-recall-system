@@ -27,6 +27,28 @@ const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
 const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
+const formatDomainToCompanyName = (emailStr: string): string => {
+  const domain = emailStr.split('@')[1]?.toLowerCase() || '';
+  const freeDomains = new Set([
+    'gmail.com',
+    'yahoo.com',
+    'outlook.com',
+    'hotmail.com',
+    'aol.com',
+    'icloud.com',
+    'live.com',
+    'msn.com',
+  ]);
+  if (!domain || freeDomains.has(domain)) return '';
+
+  const root = domain.split('.')[0].replace(/[-_]+/g, ' ').trim();
+  if (!root) return '';
+
+  return root.length <= 5
+    ? root.toUpperCase()
+    : root.replace(/\b\w/g, (c) => c.toUpperCase());
+};
+
 const MainApp: React.FC = () => {
   const {
     user,
@@ -161,11 +183,16 @@ const MainApp: React.FC = () => {
     const cleanSearch = window.location.search.replace(/&;/g, '&').replace(/\]\(https?:.*$/i, '');
     const params = new URLSearchParams(cleanSearch);
 
-    if (validUrlCompany) {
-      sessionStorage.setItem('rl_prospect_company', validUrlCompany);
-    }
     if (validUrlEmail) {
       sessionStorage.setItem('rl_prospect_email', validUrlEmail);
+      const derivedCompany = formatDomainToCompanyName(validUrlEmail);
+      if (validUrlCompany) {
+        sessionStorage.setItem('rl_prospect_company', validUrlCompany);
+      } else if (derivedCompany) {
+        sessionStorage.setItem('rl_prospect_company', derivedCompany);
+      }
+    } else if (validUrlCompany) {
+      sessionStorage.setItem('rl_prospect_company', validUrlCompany);
     }
 
     // 1. SAFE BROKER & CAMPAIGN ATTRIBUTION CAPTURE
@@ -239,6 +266,8 @@ const MainApp: React.FC = () => {
       document.title = 'RecallLogic — Single Chain of Custody';
     }
   }, [
+    validUrlCompany,
+    validUrlEmail,
     isPrivacyPath,
     isSamsaraDocsPath,
     isFleetioDocsPath,
@@ -312,11 +341,8 @@ const MainApp: React.FC = () => {
           const activeUser = session?.user || user;
           if (activeUser?.email) {
             const userEmail = activeUser.email;
-            const prefix = userEmail.split('@')[0];
-            const fallbackName = `${prefix
-              .replace('.', ' ')
-              .replace('_', ' ')
-              .toUpperCase()} Fleet Co.`;
+            const domainOrg = formatDomainToCompanyName(userEmail);
+            const fallbackName = domainOrg || 'Vanguard Freight Lines';
             const finalOrgName = companyName || fallbackName;
 
             await supabase.from('organizations').upsert(
@@ -420,27 +446,35 @@ const MainApp: React.FC = () => {
     if (auditingFleetId) {
       return auditingFleetId;
     }
+    const domainDerivedOrg =
+      currentEmail && !currentEmail.includes('demo-')
+        ? formatDomainToCompanyName(currentEmail)
+        : '';
+
     if (isBrokerUser || isBrokerRoutePath) {
       return (
         validUrlCompany ||
+        domainDerivedOrg ||
         persistedProspectCompany ||
         companyName ||
         userProfile?.company_name ||
         'Apex Risk Brokers'
       );
     }
-    if (validUrlCompany || persistedProspectCompany) {
-      return validUrlCompany || persistedProspectCompany;
+    if (validUrlCompany) {
+      return validUrlCompany;
+    }
+    if (domainDerivedOrg) {
+      return domainDerivedOrg;
+    }
+    if (persistedProspectCompany) {
+      return persistedProspectCompany;
     }
     if (companyName && companyName.trim() !== '') {
       return companyName;
     }
     if (userProfile?.company_name && userProfile.company_name.trim() !== '') {
       return userProfile.company_name;
-    }
-    if (currentEmail && !currentEmail.includes('demo-')) {
-      const prefix = currentEmail.split('@')[0];
-      return `${prefix.replace('.', ' ').replace('_', ' ').toUpperCase()} Fleet Co.`;
     }
     return 'Vanguard Freight Lines';
   };
