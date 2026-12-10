@@ -99,8 +99,8 @@ const SAMPLE_TEASER_PROSPECTS = [
 const WORKFLOW_STEPS = [
   {
     step: 1,
-    title: "Triage Custody Gaps",
-    hint: "Isolate open recalls & ≤30d renewals",
+    title: "Triage & Escalate",
+    hint: "Dispatch 1-click renewal & stale defect alerts",
   },
   {
     step: 2,
@@ -110,12 +110,7 @@ const WORKFLOW_STEPS = [
   {
     step: 3,
     title: "Underwriter Packet",
-    hint: "Export carrier-ready custody & credit proof",
-  },
-  {
-    step: 4,
-    title: "1-Click Escalation",
-    hint: "Dispatch renewal closeout notice to insured",
+    hint: "Export carrier-ready custody & rate-credit proof",
   },
 ] as const;
 
@@ -267,8 +262,9 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     name: "Vanguard Freight Lines",
   });
 
-  // Top 4-step workflow bar state
+  // Top 3-step workflow bar state
   const [activeWorkflowStep, setActiveWorkflowStep] = useState<number>(1);
+  const radarSectionRef = useRef<HTMLDivElement | null>(null);
   const workflowWorkspaceRef = useRef<HTMLDivElement | null>(null);
   const triageSectionRef = useRef<HTMLDivElement | null>(null);
   const quickVinInputRef = useRef<HTMLInputElement | null>(null);
@@ -276,7 +272,6 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
   // Daily workflow triage & inspector states
   const [triageFilter, setTriageFilter] = useState<"ALL" | "ACTION" | "RENEWAL_30">("ALL");
   const [inspectedClientId, setInspectedClientId] = useState<string>("titan-hauling");
-  const [deliverableTab, setDeliverableTab] = useState<"underwriter" | "escalation">("escalation");
   const [quickVinInput, setQuickVinInput] = useState<string>("");
   const [quickScrubNote, setQuickScrubNote] = useState<string>("");
   const [copiedAccountId, setCopiedAccountId] = useState<string | null>(null);
@@ -775,7 +770,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
 
     if (stepNumber === 1) {
       setTriageFilter("ACTION");
-      triageSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      radarSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
       return;
     }
 
@@ -786,13 +781,6 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     }
 
     if (stepNumber === 3) {
-      setDeliverableTab("underwriter");
-      workflowWorkspaceRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-      return;
-    }
-
-    if (stepNumber === 4) {
-      setDeliverableTab("escalation");
       workflowWorkspaceRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     }
   };
@@ -856,8 +844,6 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
   ) => {
     const draftBody = buildEscalationDraft(account);
     setInspectedClientId(account.id);
-    setDeliverableTab("escalation");
-    setActiveWorkflowStep(4);
 
     try {
       await navigator.clipboard.writeText(draftBody);
@@ -1305,8 +1291,6 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     (inspectedAccount && SAMPLE_ACCOUNT_VINS[inspectedAccount.id]) ||
     SAMPLE_ACCOUNT_VINS["vanguard-freight"];
 
-  const followUpDraft = inspectedAccount ? buildEscalationDraft(inspectedAccount) : "";
-
   const parsedVinList = parseVinBatch(rawVinInput);
 
   const handleOpenIntegrationModal = (clientId: string, clientName: string) => {
@@ -1508,7 +1492,6 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
 
       {/* HEADER COMMAND BAR — CLEAN 2-ROW LAYOUT */}
       <div className="flex flex-col gap-3.5 mb-6 border-b border-slate-800 pb-5">
-        {/* ROW 1: Agency Identity (Left) + Growth, Plan & Client Sharing (Right) */}
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2.5">
@@ -1671,16 +1654,16 @@ ${displayBrokerageName}`
         </div>
       </div>
 
-      {/* TOP 4-STEP STREAMLINED WORKFLOW BAR */}
+      {/* TOP 3-STEP STREAMLINED WORKFLOW BAR */}
       <div className="mb-6 rounded-2xl bg-slate-900/90 border border-cyan-500/40 p-4 shadow-xl space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 font-mono">
           <div className="flex items-center gap-2 text-xs">
             <Sparkles className="w-4 h-4 text-cyan-400 shrink-0" />
             <span className="font-bold text-white uppercase tracking-wider">
-              Daily Broker Custody Workflow Sequence
+              Daily Broker Custody Workflow
             </span>
             <span className="text-slate-400 hidden md:inline">
-              — 4-step closeout &amp; renewal pipeline
+              — 3-step renewal &amp; closeout loop
             </span>
           </div>
           <span className="text-[11px] text-cyan-300">
@@ -1688,7 +1671,7 @@ ${displayBrokerageName}`
           </span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 font-mono">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 font-mono">
           {WORKFLOW_STEPS.map((item) => {
             const isActive = activeWorkflowStep === item.step;
             const isCompleted = activeWorkflowStep > item.step;
@@ -1735,8 +1718,11 @@ ${displayBrokerageName}`
         </div>
       </div>
 
-      {/* CONSOLIDATED 1-CLICK 90/60/30-DAY RENEWAL & STALE DEFECT ESCALATION RADAR */}
-      <div className="mb-6 rounded-2xl bg-gradient-to-r from-amber-950/40 via-slate-900/95 to-slate-900/95 border border-amber-500/40 p-5 shadow-xl space-y-4">
+      {/* SINGLE ACTION HUB: 90/60/30-DAY RENEWAL & STALE DEFECT ESCALATION RADAR */}
+      <div
+        ref={radarSectionRef}
+        className="mb-8 rounded-2xl bg-gradient-to-r from-amber-950/40 via-slate-900/95 to-slate-900/95 border border-amber-500/40 p-5 shadow-xl space-y-4 scroll-mt-6"
+      >
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex items-start gap-3">
             <div className="p-2 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-300 shrink-0 mt-0.5">
@@ -1745,7 +1731,7 @@ ${displayBrokerageName}`
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm font-mono font-extrabold text-white uppercase tracking-wider">
-                  90 / 60 / 30-Day Renewal &amp; Stale Defect Escalation Radar
+                  1. 90 / 60 / 30-Day Renewal &amp; Stale Defect Escalation Radar
                 </h2>
                 <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
                   {totalStaleOpenUnits} STALE DEFECT UNIT(S) &gt;14 DAYS
@@ -1787,7 +1773,12 @@ ${displayBrokerageName}`
               return (
                 <div
                   key={acc.id}
-                  className="p-3.5 rounded-xl bg-slate-950/90 border border-slate-800 hover:border-amber-500/50 transition flex flex-col justify-between gap-3"
+                  onClick={() => setInspectedClientId(acc.id)}
+                  className={`p-3.5 rounded-xl bg-slate-950/90 border transition flex flex-col justify-between gap-3 cursor-pointer ${
+                    acc.id === inspectedAccount?.id
+                      ? "border-cyan-400/80"
+                      : "border-slate-800 hover:border-amber-500/50"
+                  }`}
                 >
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
@@ -1805,7 +1796,10 @@ ${displayBrokerageName}`
                   </div>
 
                   {/* Single-Step Action Bar: 1-Click Email Dispatch + Instant Copy + Packet */}
-                  <div className="flex items-center gap-1.5">
+                  <div
+                    className="flex items-center gap-1.5"
+                    onClick={(e) => e.stopPropagation()}
+                  >
                     <button
                       type="button"
                       onClick={() => handleOneClickEscalationDispatch(acc, "email")}
@@ -1855,52 +1849,6 @@ ${displayBrokerageName}`
           </div>
         )}
       </div>
-
-      {/* CRITICAL CUSTODY EXPOSURE ALERT BANNER */}
-      {nuclearAlerts.length > 0 && (
-        <div className="mb-8 bg-red-950/60 border border-red-600/60 rounded-xl p-5 backdrop-blur-md">
-          <div className="flex items-start gap-4">
-            <ShieldAlert className="w-6 h-6 text-red-500 shrink-0 mt-0.5" />
-            <div className="flex-1">
-              <div className="flex flex-wrap justify-between items-center gap-2">
-                <h3 className="text-lg font-bold text-red-200">
-                  {nuclearAlerts.length} Open Recall Custody Alert(s) Detected in Portfolio
-                </h3>
-                <span className="bg-red-900/80 text-red-200 text-xs px-3 py-1 rounded font-mono font-semibold uppercase tracking-wider">
-                  CUSTODY &amp; UNDERWRITING FLAG
-                </span>
-              </div>
-              <p className="text-red-300/80 text-sm mt-1">
-                Accounts in your book have open safety recalls on safety-critical components without verified closeout in the custody log.
-              </p>
-
-              <div className="mt-4 space-y-2">
-                {nuclearAlerts.map(account => (
-                  <div key={account.id} className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 bg-red-900/30 border border-red-800/40 p-3 rounded-lg text-sm">
-                    <span className="font-semibold text-red-200">
-                      {account.name}: <span className="font-mono text-red-300">{account.nuclearCampaign || "Campaign #23V-891"}</span> ({account.nuclearComponent || "CRITICAL SAFETY COMPONENT"})
-                      {account.oldestOpenDefectDays ? (
-                        <span className="ml-2 text-xs font-mono text-amber-300">
-                          • Open {account.oldestOpenDefectDays}d (Renews in {account.renewalDays ?? 30}d)
-                        </span>
-                      ) : null}
-                    </span>
-                    <button
-                      onClick={() => {
-                        setInspectedClientId(account.id);
-                        handleAuditClient(account.name, "alert_banner");
-                      }}
-                      className="text-xs bg-red-600 hover:bg-red-500 text-white px-3 py-1.5 rounded font-medium transition cursor-pointer whitespace-nowrap shrink-0"
-                    >
-                      Audit Fleet Custody →
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* MACRO PORTFOLIO KPI METRICS */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
@@ -2051,7 +1999,7 @@ ${displayBrokerageName}`
         </div>
       </div>
 
-      {/* DAILY BROKER CUSTODY INSPECTOR (STEPS 2, 3 & 4) */}
+      {/* FOCUSED 2-COLUMN ACCOUNT DRILL-DOWN (STEPS 2 & 3) */}
       {inspectedAccount && (
         <div
           ref={workflowWorkspaceRef}
@@ -2060,7 +2008,7 @@ ${displayBrokerageName}`
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-800 pb-4">
             <div>
               <span className="text-[11px] font-mono text-cyan-400 uppercase tracking-wider">
-                ACTIVE ACCOUNT CUSTODY · {inspectedAccount.remediationStage || "Custody Monitoring Active"}
+                ACTIVE ACCOUNT DRILL-DOWN · {inspectedAccount.remediationStage || "Custody Monitoring Active"}
               </span>
               <h2 className="text-xl font-bold text-white mt-0.5">
                 {inspectedAccount.name}{" "}
@@ -2073,20 +2021,6 @@ ${displayBrokerageName}`
               </h2>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => handleOneClickEscalationDispatch(inspectedAccount, "email")}
-                className="px-3.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-mono font-bold transition cursor-pointer flex items-center gap-1.5 shadow-sm"
-              >
-                <Send className="w-3.5 h-3.5" /> 1-Click Send Escalation ↗
-              </button>
-              <button
-                type="button"
-                onClick={() => handleExportUnderwriterPacket(inspectedAccount, "underwriter_tab")}
-                className="px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-mono font-bold transition cursor-pointer flex items-center gap-1.5 shadow-sm"
-              >
-                <FolderCheck className="w-3.5 h-3.5" /> Submission Packet
-              </button>
               <button
                 type="button"
                 onClick={() => handleAuditClient(inspectedAccount.name, "account_card")}
@@ -2162,92 +2096,61 @@ ${displayBrokerageName}`
               )}
             </div>
 
-            {/* RIGHT: STREAMLINED UNDERWRITER PACKET & 1-CLICK ESCALATION (STEPS 3 & 4) */}
-            <div className="lg:col-span-5 bg-slate-950/80 border border-slate-800 rounded-xl p-4 flex flex-col justify-between space-y-4">
-              <div className="space-y-3">
-                <div className="flex gap-1.5 font-mono text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDeliverableTab("escalation");
-                      setActiveWorkflowStep(4);
-                    }}
-                    className={`flex-1 px-2.5 py-1.5 rounded font-bold cursor-pointer transition ${
-                      deliverableTab === "escalation"
-                        ? "bg-amber-400 text-slate-950"
-                        : "bg-slate-900 text-slate-400 hover:text-white"
-                    }`}
-                  >
-                    4. 1-Click Renewal Escalation
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDeliverableTab("underwriter");
-                      setActiveWorkflowStep(3);
-                    }}
-                    className={`flex-1 px-2.5 py-1.5 rounded font-bold cursor-pointer transition ${
-                      deliverableTab === "underwriter"
-                        ? "bg-cyan-500 text-slate-950"
-                        : "bg-slate-900 text-slate-400 hover:text-white"
-                    }`}
-                  >
-                    3. Underwriter Packet
-                  </button>
+            {/* RIGHT: DEDICATED UNDERWRITER SUBMISSION & CREDIT PACKET (STEP 3) */}
+            <div className="lg:col-span-5 bg-slate-950/80 border border-slate-800 rounded-xl p-5 flex flex-col justify-between space-y-4">
+              <div className="space-y-3 font-mono">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-emerald-400 uppercase tracking-wider">
+                    3. Underwriter Submission Packet
+                  </span>
+                  <span className="text-[11px] text-slate-400">
+                    Score {inspectedAccount.safetyScore}/100
+                  </span>
                 </div>
 
-                {deliverableTab === "escalation" ? (
-                  <div className="space-y-2 text-xs font-mono">
-                    <div className="flex items-center justify-between">
-                      <p className="text-amber-300 font-bold">
-                        Auto-Generated Insured Escalation
-                      </p>
-                      <span className="text-[10px] text-slate-400">
-                        Renews in {inspectedAccount.renewalDays ?? 30}d
-                      </span>
-                    </div>
-                    <textarea
-                      rows={5}
-                      readOnly
-                      value={followUpDraft}
-                      className="w-full bg-slate-900 border border-amber-500/40 rounded-lg p-2.5 text-[11px] text-slate-200 leading-relaxed outline-none"
-                    />
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  Generates a carrier-ready PDF bundling Executive Risk Summary,{" "}
+                  <strong className="text-white">{inspectedAccount.clearedRecalls} cleared</strong> vs.{" "}
+                  <strong className="text-red-300">{inspectedAccount.openRecalls} open</strong> recall VINs, and shop closeout milestones.
+                </p>
+
+                <div className="p-3 rounded-lg bg-slate-900 border border-slate-800 space-y-1.5 text-[11px]">
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Rate-Credit Posture:</span>
+                    <span className="text-cyan-300 font-bold">
+                      {inspectedAccount.underwriterDiscount || "Standard Review"}
+                    </span>
                   </div>
-                ) : (
-                  <div className="space-y-2 text-xs font-mono">
-                    <p className="text-white font-bold">
-                      Underwriter Submission &amp; Rate-Credit Proof
-                    </p>
-                    <p className="text-slate-300 text-[11px] leading-relaxed">
-                      Bundles Executive Risk Summary, {inspectedAccount.clearedRecalls} cleared vs. {inspectedAccount.openRecalls} open recall VINs, and shop closeout milestones for carrier marketing.
-                    </p>
-                    <div className="p-2.5 rounded bg-slate-900 border border-slate-800 text-[11px] text-cyan-300">
-                      Status: {inspectedAccount.underwriterDiscount || "Standard Underwriting Review"}
-                    </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Renewal Window:</span>
+                    <span className="text-amber-300 font-bold">
+                      {inspectedAccount.renewalDays ?? 30} Days Remaining
+                    </span>
                   </div>
-                )}
+                </div>
               </div>
 
-              <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-800/80">
+              <div className="space-y-2 pt-2 border-t border-slate-800/80 font-mono">
                 <button
                   type="button"
-                  onClick={() => handleOneClickEscalationDispatch(inspectedAccount, "email")}
-                  className="flex-1 py-2 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-mono font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                  onClick={() => handleExportUnderwriterPacket(inspectedAccount, "underwriter_tab")}
+                  className="w-full py-2.5 px-4 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition shadow-lg shadow-emerald-950/40"
                 >
-                  <Send className="w-3.5 h-3.5" /> Send Email + Copy ↗
+                  <FolderCheck className="w-4 h-4" /> Export Underwriter Submission Packet ↗
                 </button>
+
                 <button
                   type="button"
                   onClick={() => handleOneClickEscalationDispatch(inspectedAccount, "copy")}
-                  className="py-2 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-mono font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="w-full py-1.5 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition"
                 >
                   {copiedAccountId === inspectedAccount.id ? (
                     <>
-                      <Check className="w-3.5 h-3.5 text-emerald-400" /> Copied
+                      <Check className="w-3.5 h-3.5 text-emerald-400" /> Copied Escalation Note
                     </>
                   ) : (
                     <>
-                      <Copy className="w-3.5 h-3.5 text-cyan-400" /> Copy
+                      <Copy className="w-3.5 h-3.5 text-cyan-400" /> Copy Escalation Note Text
                     </>
                   )}
                 </button>
@@ -2257,11 +2160,11 @@ ${displayBrokerageName}`
         </div>
       )}
 
-      {/* CLIENT ACCOUNTS GRID WITH DAILY TRIAGE & RENEWAL FILTERS (STEP 1) */}
+      {/* CLIENT ACCOUNTS GRID WITH DAILY TRIAGE & RENEWAL FILTERS */}
       <div ref={triageSectionRef} className="mb-4 scroll-mt-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
           <h2 className="text-sm font-mono text-slate-400 uppercase tracking-wider">
-            1. {displayBrokerageName.toUpperCase()} — CLIENT ACCOUNTS &amp; RENEWAL TRIAGE
+            {displayBrokerageName.toUpperCase()} — CLIENT ACCOUNTS &amp; RENEWAL TRIAGE
           </h2>
           <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
             <button
