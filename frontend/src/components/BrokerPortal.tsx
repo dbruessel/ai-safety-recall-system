@@ -25,6 +25,9 @@ import {
   Truck,
   ExternalLink,
   FolderCheck,
+  Clock,
+  AlertTriangle,
+  Send,
 } from "lucide-react";
 import { FleetioIntegrationModal } from "./FleetioIntegrationModal";
 import { PricingUpgradeModal } from "./PricingUpgradeModal";
@@ -57,6 +60,8 @@ interface ClientAccount {
   maintenancePenalty?: number;
   telematicsPenalty?: number;
   renewalDays?: number;
+  oldestOpenDefectDays?: number;
+  staleOpenUnits?: number;
   remediationStage?: string;
 }
 
@@ -116,34 +121,127 @@ const WORKFLOW_STEPS = [
   {
     step: 5,
     title: "Closeout Follow-Up",
-    hint: "Copy action note & track shop verification",
+    hint: "Copy escalation note & track shop verification",
   },
 ] as const;
 
 const SAMPLE_ACCOUNT_VINS: Record<
   string,
-  Array<{ vin: string; unit: string; status: "OPEN" | "CLEARED"; severity: string; recall: string }>
+  Array<{
+    vin: string;
+    unit: string;
+    status: "OPEN" | "CLEARED";
+    severity: string;
+    recall: string;
+    daysOpen?: number;
+  }>
 > = {
   "vanguard-freight": [
-    { vin: "1FUJGLDR5MLKE1234", unit: "Unit #104 · \x2721 Freightliner Cascadia", status: "OPEN", severity: "EXPOSED ($250k)", recall: "#23V-891 Steering Drag Link" },
-    { vin: "1FT8W1Y85PKA54321", unit: "Unit #219 · \x2723 Ford F-550", status: "OPEN", severity: "EXPOSED ($50k)", recall: "#24V-112 Brake Line Routing" },
-    { vin: "4V4NC9EH5LN248192", unit: "Unit #088 · \x2720 Volvo VNL 860", status: "CLEARED", severity: "VERIFIED", recall: "No Open NHTSA Recalls" },
+    {
+      vin: "3AKJHHDR5KSKB7190",
+      unit: "Unit #104 · '21 Freightliner Cascadia",
+      status: "OPEN",
+      severity: "EXPOSED ($250k)",
+      recall: "#23V-891 Steering Drag Link",
+      daysOpen: 19,
+    },
+    {
+      vin: "1FTBW2CM5KKA84112",
+      unit: "Unit #219 · '23 Ford Transit 250",
+      status: "OPEN",
+      severity: "EXPOSED ($50k)",
+      recall: "#24V-012 Driveshaft Flex Coupling",
+      daysOpen: 11,
+    },
+    {
+      vin: "4V4NC9EHXKN904821",
+      unit: "Unit #088 · '20 Volvo VNL 860",
+      status: "CLEARED",
+      severity: "VERIFIED",
+      recall: "No Open NHTSA Recalls",
+      daysOpen: 0,
+    },
   ],
   "apex-logistics": [
-    { vin: "3AKJHHDR8NSLM4410", unit: "Unit #302 · \x2722 Freightliner Cascadia", status: "OPEN", severity: "EXPOSED ($250k)", recall: "#23V-891 Steering Drag Link" },
-    { vin: "1XPWD49X1ND778912", unit: "Unit #315 · \x2722 Peterbilt 579", status: "CLEARED", severity: "VERIFIED", recall: "Remedy #23V-402 Closed" },
+    {
+      vin: "3AKJHHDR8NSLM4410",
+      unit: "Unit #302 · '22 Freightliner Cascadia",
+      status: "OPEN",
+      severity: "EXPOSED ($250k)",
+      recall: "#23V-891 Steering Drag Link",
+      daysOpen: 22,
+    },
+    {
+      vin: "1XPWD49X1ND778912",
+      unit: "Unit #315 · '22 Peterbilt 579",
+      status: "CLEARED",
+      severity: "VERIFIED",
+      recall: "Remedy #23V-402 Closed",
+      daysOpen: 0,
+    },
   ],
   "titan-hauling": [
-    { vin: "1XKDD49X5PJ901234", unit: "Unit #501 · \x2723 Kenworth T680", status: "OPEN", severity: "EXPOSED ($250k)", recall: "#23V-838 Air Brake Diaphragm" },
-    { vin: "2NKHHM6X7PM883412", unit: "Unit #518 · \x2723 Peterbilt 567", status: "OPEN", severity: "EXPOSED ($250k)", recall: "#23V-838 Air Brake Diaphragm" },
+    {
+      vin: "1XKDD49X5PJ901234",
+      unit: "Unit #501 · '23 Kenworth T680",
+      status: "OPEN",
+      severity: "EXPOSED ($250k)",
+      recall: "#23V-838 Air Brake Diaphragm",
+      daysOpen: 34,
+    },
+    {
+      vin: "2NKHHM6X7PM883412",
+      unit: "Unit #518 · '23 Peterbilt 567",
+      status: "OPEN",
+      severity: "EXPOSED ($250k)",
+      recall: "#23V-838 Air Brake Diaphragm",
+      daysOpen: 27,
+    },
   ],
   "summit-regional": [
-    { vin: "1FUJHHDR6PLNB6651", unit: "Unit #701 · \x2723 Freightliner M2", status: "CLEARED", severity: "VERIFIED", recall: "0 Open Recalls · Cert Ready" },
+    {
+      vin: "1FUJHHDR6PLNB6651",
+      unit: "Unit #701 · '23 Freightliner M2",
+      status: "CLEARED",
+      severity: "VERIFIED",
+      recall: "0 Open Recalls · Cert Ready",
+      daysOpen: 0,
+    },
   ],
   "metro-delivery": [
-    { vin: "1F66F5KY4N0A11920", unit: "Unit #12 · \x2722 Ford Strip Chassis", status: "OPEN", severity: "EXPOSED ($10k)", recall: "#24E-019 Instrument Cluster" },
+    {
+      vin: "1F66F5KY4N0A11920",
+      unit: "Unit #12 · '22 Ford Strip Chassis",
+      status: "OPEN",
+      severity: "EXPOSED ($10k)",
+      recall: "#24E-019 Instrument Cluster",
+      daysOpen: 16,
+    },
   ],
 };
+
+function getRenewalUrgencyMeta(days?: number) {
+  const d = days ?? 60;
+  if (d <= 30) {
+    return {
+      bucket: "30D" as const,
+      label: `30D CRITICAL • Renews in ${d}d`,
+      badgeClass: "bg-red-950/90 text-red-300 border-red-600/80",
+    };
+  }
+  if (d <= 60) {
+    return {
+      bucket: "60D" as const,
+      label: `60D WINDOW • Renews in ${d}d`,
+      badgeClass: "bg-amber-950/80 text-amber-300 border-amber-600/70",
+    };
+  }
+  return {
+    bucket: "90D" as const,
+    label: `90D WATCH • Renews in ${d}d`,
+    badgeClass: "bg-sky-950/80 text-sky-300 border-sky-700/70",
+  };
+}
 
 export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => {
   const { user, userProfile } = useAuth();
@@ -152,7 +250,17 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
 
   const [clientAccounts, setClientAccounts] = useState<ClientAccount[]>([]);
   const [importedAccountVins, setImportedAccountVins] = useState<
-    Record<string, Array<{ vin: string; unit: string; status: "OPEN" | "CLEARED"; severity: string; recall: string }>>
+    Record<
+      string,
+      Array<{
+        vin: string;
+        unit: string;
+        status: "OPEN" | "CLEARED";
+        severity: string;
+        recall: string;
+        daysOpen?: number;
+      }>
+    >
   >({});
   const [showScoreTooltip, setShowScoreTooltip] = useState<boolean>(false);
   const [showLiabilityTooltip, setShowLiabilityTooltip] = useState<boolean>(false);
@@ -172,8 +280,8 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
   const quickVinInputRef = useRef<HTMLInputElement | null>(null);
 
   // Daily workflow triage & inspector states
-  const [actionNeededOnly, setActionNeededOnly] = useState<boolean>(false);
-  const [inspectedClientId, setInspectedClientId] = useState<string>("vanguard-freight");
+  const [triageFilter, setTriageFilter] = useState<"ALL" | "ACTION" | "RENEWAL_30">("ALL");
+  const [inspectedClientId, setInspectedClientId] = useState<string>("titan-hauling");
   const [deliverableTab, setDeliverableTab] = useState<"underwriter" | "client" | "followup">("underwriter");
   const [quickVinInput, setQuickVinInput] = useState<string>("");
   const [quickScrubNote, setQuickScrubNote] = useState<string>("");
@@ -191,7 +299,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
   const [isVinScrubModalOpen, setIsVinScrubModalOpen] = useState<boolean>(false);
   const [scrubAccountName, setScrubAccountName] = useState<string>("");
   const [rawVinInput, setRawVinInput] = useState<string>(
-    "1FUJGLDR5MLKE1234\n1FT8W1Y85PKA54321\n5YJ3E1EA7MF987654"
+    "3AKJHHDR5KSKB7190\n1FTBW2CM5KKA84112\n4V4NC9EHXKN904821"
   );
   const [isScrubbingVins, setIsScrubbingVins] = useState<boolean>(false);
 
@@ -242,7 +350,9 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
           recallPenalty: hasFlag ? Math.max(0, 100 - score) : 0,
           maintenancePenalty: 0,
           telematicsPenalty: 0,
-          renewalDays: 30,
+          renewalDays: 28,
+          oldestOpenDefectDays: hasFlag ? 16 : 0,
+          staleOpenUnits: hasFlag ? Math.max(1, openRecalls) : 0,
           remediationStage: hasFlag
             ? "ACORD 127 Scrubbed • Closeout Needed"
             : "ACORD 127 Verified • Renewal Ready",
@@ -265,7 +375,6 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     const rawSearch = window.location.search.replace(/&;/g, "&").replace(/\]\(https?:.*$/i, "");
     const urlParams = new URLSearchParams(rawSearch);
 
-    // Optional deep-link trigger to auto-open Prospect Risk Teaser modal
     if (urlParams.get("openTeaser") === "true") {
       setIsTeaserModalOpen(true);
     }
@@ -385,11 +494,11 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
 
     const fetchBrokerPortfolio = async () => {
       const mockClients = [
+        { id: "titan-hauling", name: "Titan Heavy Hauling Co.", tier: "PROFESSIONAL TIER" },
         { id: "vanguard-freight", name: "Vanguard Freight Lines", tier: "ENTERPRISE TIER" },
         { id: "apex-logistics", name: "Apex Logistics & Freight", tier: "ENTERPRISE TIER" },
+        { id: "metro-delivery", name: "Metro Last-Mile Delivery", tier: "GROWTH TIER" },
         { id: "summit-regional", name: "Summit Regional Transport", tier: "PROFESSIONAL TIER" },
-        { id: "titan-hauling", name: "Titan Heavy Hauling Co.", tier: "PROFESSIONAL TIER" },
-        { id: "metro-delivery", name: "Metro Last-Mile Delivery", tier: "GROWTH TIER" }
       ];
 
       const getFallbackAccount = (client: { id: string; name: string; tier: string }): ClientAccount => ({
@@ -498,15 +607,35 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
             : 0,
         telematicsPenalty: 0,
         renewalDays:
-          client.id === "vanguard-freight"
+          client.id === "titan-hauling"
+            ? 19
+            : client.id === "vanguard-freight"
             ? 24
             : client.id === "apex-logistics"
-            ? 38
-            : client.id === "titan-hauling"
+            ? 44
+            : client.id === "metro-delivery"
+            ? 56
+            : 78,
+        oldestOpenDefectDays:
+          client.id === "titan-hauling"
+            ? 34
+            : client.id === "apex-logistics"
+            ? 22
+            : client.id === "vanguard-freight"
             ? 19
             : client.id === "metro-delivery"
-            ? 45
-            : 62,
+            ? 16
+            : 0,
+        staleOpenUnits:
+          client.id === "titan-hauling"
+            ? 6
+            : client.id === "apex-logistics"
+            ? 2
+            : client.id === "vanguard-freight"
+            ? 1
+            : client.id === "metro-delivery"
+            ? 1
+            : 0,
         remediationStage:
           client.id === "titan-hauling"
             ? "Open Custody • Shop Closeout Needed"
@@ -530,27 +659,22 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
             const res = await fetch(`${API_BASE_URL}/dashboard/actuarial-score/${client.id}`);
             if (!res.ok) throw new Error("Failed to fetch actuarial metrics");
             const data = await res.json();
+            const fallback = getFallbackAccount(client);
 
             return {
-              id: client.id,
-              name: client.name,
-              tier: client.tier,
-              totalVins: data.total_vins || (client.id === "vanguard-freight" ? 84 : 100),
-              openRecalls: data.open_recalls ?? (client.id === "vanguard-freight" ? 2 : 0),
-              clearedRecalls: Math.max(0, (data.total_vins || 100) - (data.open_recalls || 0)),
-              safetyScore: data.safety_score ?? (client.id === "vanguard-freight" ? 82 : 85),
-              riskTier: data.risk_tier || (client.id === "vanguard-freight" ? "OPEN EXPOSURE" : "VERIFIED CUSTODY"),
-              nuclearLiabilityCount: data.nuclear_liability_count ?? (client.id === "vanguard-freight" ? 1 : 0),
-              financialExposureUsd: data.financial_exposure_usd ?? (client.id === "vanguard-freight" ? 250000 : 0),
-              underwriterDiscount: data.underwriter_discount_eligibility || (client.id === "vanguard-freight" ? "Pending Closeout Proof for 15% Credit" : "Standard Underwriting"),
-              hasNuclearRecall: (data.nuclear_liability_count ?? (client.id === "vanguard-freight" ? 1 : 0)) > 0,
-              nuclearCampaign: (data.nuclear_liability_count || client.id === "vanguard-freight") ? "Campaign #23V-891" : undefined,
-              nuclearComponent: (data.nuclear_liability_count || client.id === "vanguard-freight") ? "STEERING AXLE DRAG LINK" : undefined,
-              recallPenalty: data.breakdown?.recall_penalty ?? 11,
-              maintenancePenalty: data.breakdown?.maintenance_penalty ?? 7,
+              ...fallback,
+              totalVins: data.total_vins || fallback.totalVins,
+              openRecalls: data.open_recalls ?? fallback.openRecalls,
+              clearedRecalls: Math.max(0, (data.total_vins || fallback.totalVins) - (data.open_recalls ?? fallback.openRecalls)),
+              safetyScore: data.safety_score ?? fallback.safetyScore,
+              riskTier: data.risk_tier || fallback.riskTier,
+              nuclearLiabilityCount: data.nuclear_liability_count ?? fallback.nuclearLiabilityCount,
+              financialExposureUsd: data.financial_exposure_usd ?? fallback.financialExposureUsd,
+              underwriterDiscount: data.underwriter_discount_eligibility || fallback.underwriterDiscount,
+              hasNuclearRecall: (data.nuclear_liability_count ?? fallback.nuclearLiabilityCount ?? 0) > 0,
+              recallPenalty: data.breakdown?.recall_penalty ?? fallback.recallPenalty,
+              maintenancePenalty: data.breakdown?.maintenance_penalty ?? fallback.maintenancePenalty,
               telematicsPenalty: data.breakdown?.telematics_penalty ?? 0,
-              renewalDays: 30,
-              remediationStage: "Custody Monitoring Active",
             };
           } catch {
             return getFallbackAccount(client);
@@ -607,7 +731,9 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       recallPenalty: Math.max(0, 100 - (result.safety_score ?? 100)),
       maintenancePenalty: 0,
       telematicsPenalty: 0,
-      renewalDays: 30,
+      renewalDays: 28,
+      oldestOpenDefectDays: hasFlag ? 16 : 0,
+      staleOpenUnits: hasFlag ? Math.max(1, result.total_open_recalls || 1) : 0,
       remediationStage:
         result.import_mode === "diff_update" && result.diff_metrics
           ? `Mid-Term Diff (+${result.diff_metrics.added_count} / −${result.diff_metrics.removed_count}) • ${
@@ -635,6 +761,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
             ev.open_recalls_count > 0
               ? `#${ev.recalls?.[0]?.campaign_number || "NHTSA"} (${ev.open_recalls_count} open)`
               : "0 Open NHTSA Recalls",
+          daysOpen: ev.open_recalls_count > 0 ? 16 : 0,
         })),
       }));
     }
@@ -652,7 +779,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     });
 
     if (stepNumber === 1) {
-      setActionNeededOnly(true);
+      setTriageFilter("ACTION");
       triageSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
       return;
     }
@@ -686,6 +813,22 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
   const nuclearAlerts = clientAccounts.filter(a => a.hasNuclearRecall);
   const actionNeededCount = clientAccounts.filter(a => a.openRecalls > 0 || a.hasNuclearRecall).length;
 
+  // Feature #3: 90/60/30-Day Renewal & Stale Defect Escalation Calculations
+  const renewal30Accounts = clientAccounts.filter((a) => (a.renewalDays ?? 60) <= 30);
+  const renewal60Accounts = clientAccounts.filter(
+    (a) => (a.renewalDays ?? 60) > 30 && (a.renewalDays ?? 60) <= 60
+  );
+  const renewal90Accounts = clientAccounts.filter(
+    (a) => (a.renewalDays ?? 60) > 60 && (a.renewalDays ?? 60) <= 90
+  );
+  const staleEscalationAccounts = clientAccounts.filter(
+    (a) => a.openRecalls > 0 && ((a.oldestOpenDefectDays ?? 0) >= 14 || (a.renewalDays ?? 60) <= 30)
+  );
+  const totalStaleOpenUnits = clientAccounts.reduce(
+    (sum, acc) => sum + (acc.staleOpenUnits ?? (acc.openRecalls > 0 ? 1 : 0)),
+    0
+  );
+
   const avgRecallDeduction = Math.round(clientAccounts.reduce((acc, curr) => acc + (curr.recallPenalty || 0), 0) / (clientAccounts.length || 1));
   const avgMaintDeduction = Math.round(clientAccounts.reduce((acc, curr) => acc + (curr.maintenancePenalty || 0), 0) / (clientAccounts.length || 1));
 
@@ -702,6 +845,25 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     inviteUrl.searchParams.set("broker", brokerSlug);
     inviteUrl.searchParams.set("broker_name", displayBrokerageName);
     return inviteUrl.toString();
+  };
+
+  const handleTriggerRenewalEscalation = (account: ClientAccount) => {
+    setInspectedClientId(account.id);
+    setDeliverableTab("followup");
+    setActiveWorkflowStep(5);
+    trackEvent({
+      event: "broker_renewal_escalation_triggered",
+      portal: "broker",
+      metadata: {
+        is_high_intent: true,
+        brokerage_name: displayBrokerageName,
+        account_name: account.name,
+        renewal_days: account.renewalDays ?? 30,
+        oldest_open_defect_days: account.oldestOpenDefectDays ?? 0,
+        open_recalls: account.openRecalls,
+      },
+    });
+    workflowWorkspaceRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
   // Feature #1: One-Click Submission-Ready Underwriter Packet Generator
@@ -1107,9 +1269,11 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     reportWindow.document.close();
   };
 
-  const visibleAccounts = actionNeededOnly
-    ? clientAccounts.filter((a) => a.openRecalls > 0 || a.hasNuclearRecall)
-    : clientAccounts;
+  const visibleAccounts = clientAccounts.filter((a) => {
+    if (triageFilter === "ACTION") return a.openRecalls > 0 || a.hasNuclearRecall;
+    if (triageFilter === "RENEWAL_30") return (a.renewalDays ?? 60) <= 30;
+    return true;
+  });
 
   const inspectedAccount =
     clientAccounts.find((a) => a.id === inspectedClientId) || clientAccounts[0];
@@ -1120,7 +1284,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     SAMPLE_ACCOUNT_VINS["vanguard-freight"];
 
   const followUpDraft = inspectedAccount
-    ? `Hi ${inspectedAccount.name} Team — ahead of your renewal (${inspectedAccount.renewalDays ?? 30} days out), ${displayBrokerageName} reviewed the recall chain of custody across your ${inspectedAccount.totalVins} monitored VINs. We flagged ${inspectedAccount.openRecalls} open recall item(s)${inspectedAccount.nuclearCampaign ? ` (including ${inspectedAccount.nuclearCampaign})` : ""}. Once shop closeout and verification are logged, we can attach your Custody Certificate to support underwriting and renewal rate-credit review.`
+    ? `Hi ${inspectedAccount.name} Safety & Risk Team — we are ${inspectedAccount.renewalDays ?? 30} days out from your commercial auto renewal. ${displayBrokerageName} audited your ${inspectedAccount.totalVins}-VIN custody log and flagged ${inspectedAccount.openRecalls} open NHTSA safety recall(s)${inspectedAccount.nuclearCampaign ? ` (${inspectedAccount.nuclearCampaign})` : ""}${(inspectedAccount.oldestOpenDefectDays ?? 0) >= 14 ? ` — oldest open defect now at ${inspectedAccount.oldestOpenDefectDays} days` : ""}. Please route the flagged unit(s) to shop closeout and log completion in RecallLogic so we can attach your verified Custody Certificate to the carrier underwriting packet and protect your 15% loss-control credit.`
     : "";
 
   const parsedVinList = parseVinBatch(rawVinInput);
@@ -1347,7 +1511,6 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
 
       {/* HEADER COMMAND BAR */}
       <div className="flex flex-col gap-4 mb-6 border-b border-slate-800 pb-5">
-        {/* Top Row: Agency Title & Status Badges */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2.5">
@@ -1364,7 +1527,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
               </span>
             </div>
             <p className="text-slate-400 text-sm mt-1.5">
-              Renewal &amp; BOR VIN scrubs, open recall custody triage, underwriter packets, and client follow-ups for {displayBrokerageName}.
+              Renewal &amp; BOR VIN scrubs, 90/60/30-day renewal escalation alerts, underwriter packets, and client follow-ups for {displayBrokerageName}.
             </p>
           </div>
         </div>
@@ -1570,6 +1733,86 @@ ${displayBrokerageName}`
         </div>
       </div>
 
+      {/* FEATURE #3: 90/60/30-DAY RENEWAL & STALE DEFECT ESCALATION RADAR */}
+      <div className="mb-6 rounded-2xl bg-gradient-to-r from-amber-950/40 via-slate-900/95 to-slate-900/95 border border-amber-500/40 p-5 shadow-xl space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="p-2 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-300 shrink-0 mt-0.5">
+              <Clock className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-mono font-extrabold text-white uppercase tracking-wider">
+                  90 / 60 / 30-Day Renewal &amp; Stale Defect Escalation Radar
+                </h2>
+                <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                  {totalStaleOpenUnits} STALE DEFECT UNIT(S) &gt;14 DAYS
+                </span>
+              </div>
+              <p className="text-xs text-slate-300 mt-1">
+                Tracks approaching renewal deadlines alongside unclosed NHTSA recalls so producers lock in verified shop closeout proof before carrier marketing.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setTriageFilter("RENEWAL_30");
+                triageSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+              }}
+              className="px-3 py-1.5 rounded-lg bg-red-950/80 hover:bg-red-900/80 text-red-300 border border-red-600/70 font-bold cursor-pointer transition"
+            >
+              ≤30d Critical ({renewal30Accounts.length})
+            </button>
+            <span className="px-3 py-1.5 rounded-lg bg-amber-950/70 text-amber-300 border border-amber-700/60 font-bold">
+              31–60d Window ({renewal60Accounts.length})
+            </span>
+            <span className="px-3 py-1.5 rounded-lg bg-sky-950/70 text-sky-300 border border-sky-700/60 font-bold">
+              61–90d Watch ({renewal90Accounts.length})
+            </span>
+          </div>
+        </div>
+
+        {staleEscalationAccounts.length > 0 && (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 font-mono text-xs">
+            {staleEscalationAccounts.slice(0, 3).map((acc) => {
+              const urgency = getRenewalUrgencyMeta(acc.renewalDays);
+              return (
+                <div
+                  key={acc.id}
+                  className="p-3.5 rounded-xl bg-slate-950/90 border border-slate-800 hover:border-amber-500/50 transition flex flex-col justify-between gap-3"
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${urgency.badgeClass}`}>
+                        {urgency.label}
+                      </span>
+                      <span className="text-[10px] text-rose-400 font-bold flex items-center gap-1">
+                        <AlertTriangle className="w-3 h-3" /> {acc.oldestOpenDefectDays ?? 15}d Stale
+                      </span>
+                    </div>
+                    <p className="font-bold text-white text-xs truncate">{acc.name}</p>
+                    <p className="text-[11px] text-slate-400 leading-snug">
+                      {acc.openRecalls} open recall(s) · {acc.nuclearCampaign || "NHTSA Defect"} · ${(acc.financialExposureUsd || 0).toLocaleString()} exposure
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleTriggerRenewalEscalation(acc)}
+                    className="w-full py-1.5 px-3 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-amber-200 font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition"
+                  >
+                    <Send className="w-3 h-3" /> Escalate Renewal Closeout →
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
       {/* CRITICAL CUSTODY EXPOSURE ALERT BANNER */}
       {nuclearAlerts.length > 0 && (
         <div className="mb-8 bg-red-950/60 border border-red-600/60 rounded-xl p-5 backdrop-blur-md">
@@ -1593,6 +1836,11 @@ ${displayBrokerageName}`
                   <div key={account.id} className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 bg-red-900/30 border border-red-800/40 p-3 rounded-lg text-sm">
                     <span className="font-semibold text-red-200">
                       {account.name}: <span className="font-mono text-red-300">{account.nuclearCampaign || "Campaign #23V-891"}</span> ({account.nuclearComponent || "CRITICAL SAFETY COMPONENT"})
+                      {account.oldestOpenDefectDays ? (
+                        <span className="ml-2 text-xs font-mono text-amber-300">
+                          • Open {account.oldestOpenDefectDays}d (Renews in {account.renewalDays ?? 30}d)
+                        </span>
+                      ) : null}
                     </span>
                     <button
                       onClick={() => {
@@ -1735,16 +1983,16 @@ ${displayBrokerageName}`
                   <span className="text-red-400 font-bold">{nuclearAlerts.length} ACTIVE</span>
                 </div>
                 <div className="flex justify-between text-slate-300">
+                  <span>Titan Heavy Hauling (Campaign #23V-838):</span>
+                  <span className="text-red-400 font-bold">$500,000</span>
+                </div>
+                <div className="flex justify-between text-slate-300">
                   <span>Vanguard Freight (Campaign #23V-891):</span>
                   <span className="text-red-400 font-bold">$250,000</span>
                 </div>
                 <div className="flex justify-between text-slate-300">
                   <span>Apex Logistics (Campaign #23V-891):</span>
                   <span className="text-red-400 font-bold">$250,000</span>
-                </div>
-                <div className="flex justify-between text-slate-300">
-                  <span>Titan Heavy Hauling (Campaign #23V-838):</span>
-                  <span className="text-red-400 font-bold">$500,000</span>
                 </div>
                 <div className="flex justify-between text-red-400 border-t border-slate-800 pt-1 font-bold">
                   <span>TOTAL OPEN EXPOSURE:</span>
@@ -1775,6 +2023,9 @@ ${displayBrokerageName}`
                 {inspectedAccount.name}{" "}
                 <span className="text-xs font-mono font-normal text-slate-400">
                   · Renewal in {inspectedAccount.renewalDays ?? 30} days · {inspectedAccount.openRecalls} Open Recall(s)
+                  {(inspectedAccount.oldestOpenDefectDays ?? 0) > 0
+                    ? ` · Oldest defect open ${inspectedAccount.oldestOpenDefectDays}d`
+                    : ""}
                 </span>
               </h2>
             </div>
@@ -1853,7 +2104,12 @@ ${displayBrokerageName}`
                       <p className="text-white font-bold">
                         {row.vin} <span className="text-slate-400 font-normal">· {row.unit}</span>
                       </p>
-                      <p className="text-[11px] text-slate-400 mt-0.5">{row.recall}</p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        {row.recall}
+                        {row.status === "OPEN" && (row.daysOpen ?? 0) > 0
+                          ? ` • Open ${row.daysOpen}d (Stale Escalation)`
+                          : ""}
+                      </p>
                     </div>
                     <span
                       className={`px-2.5 py-1 rounded text-[10px] font-bold shrink-0 ${
@@ -1889,7 +2145,7 @@ ${displayBrokerageName}`
               )}
             </div>
 
-            {/* RIGHT: UNDERWRITER RECORD, CLIENT BRIEF & FOLLOW-UP (STEPS 3, 4 & 5) */}
+            {/* RIGHT: UNDERWRITER RECORD, CLIENT BRIEF & RENEWAL ESCALATION (STEPS 3, 4 & 5) */}
             <div className="lg:col-span-5 bg-slate-950/80 border border-slate-800 rounded-xl p-4 flex flex-col justify-between space-y-4">
               <div className="space-y-3">
                 <div className="flex gap-1.5 font-mono text-[11px]">
@@ -1929,11 +2185,11 @@ ${displayBrokerageName}`
                     }}
                     className={`px-2.5 py-1.5 rounded font-bold cursor-pointer transition ${
                       deliverableTab === "followup"
-                        ? "bg-cyan-500 text-slate-950"
+                        ? "bg-amber-400 text-slate-950"
                         : "bg-slate-900 text-slate-400 hover:text-white"
                     }`}
                   >
-                    5. Follow-Up
+                    5. Renewal Escalation
                   </button>
                 </div>
 
@@ -1967,14 +2223,19 @@ ${displayBrokerageName}`
 
                 {deliverableTab === "followup" && (
                   <div className="space-y-2 text-xs font-mono">
-                    <p className="text-white font-bold">
-                      Renewal Closeout &amp; Follow-Up Note
-                    </p>
+                    <div className="flex items-center justify-between">
+                      <p className="text-amber-300 font-bold">
+                        Renewal &amp; Stale Defect Escalation Notice
+                      </p>
+                      <span className="text-[10px] text-slate-400">
+                        Renews in {inspectedAccount.renewalDays ?? 30}d
+                      </span>
+                    </div>
                     <textarea
                       rows={4}
                       readOnly
                       value={followUpDraft}
-                      className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-[11px] text-slate-200 leading-relaxed outline-none"
+                      className="w-full bg-slate-900 border border-amber-500/40 rounded-lg p-2.5 text-[11px] text-slate-200 leading-relaxed outline-none"
                     />
                   </div>
                 )}
@@ -1988,11 +2249,11 @@ ${displayBrokerageName}`
                 >
                   {copiedFollowUp ? (
                     <>
-                      <Check className="w-3.5 h-3.5 text-emerald-400" /> Copied Note
+                      <Check className="w-3.5 h-3.5 text-emerald-400" /> Copied Notice
                     </>
                   ) : (
                     <>
-                      <Copy className="w-3.5 h-3.5 text-cyan-400" /> Copy Follow-Up
+                      <Copy className="w-3.5 h-3.5 text-cyan-400" /> Copy Escalation Note
                     </>
                   )}
                 </button>
@@ -2009,18 +2270,18 @@ ${displayBrokerageName}`
         </div>
       )}
 
-      {/* CLIENT ACCOUNTS GRID WITH DAILY TRIAGE FILTER (STEP 1) */}
+      {/* CLIENT ACCOUNTS GRID WITH DAILY TRIAGE & RENEWAL FILTERS (STEP 1) */}
       <div ref={triageSectionRef} className="mb-4 scroll-mt-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
           <h2 className="text-sm font-mono text-slate-400 uppercase tracking-wider">
-            1. {displayBrokerageName.toUpperCase()} — CLIENT ACCOUNTS &amp; CUSTODY TRIAGE
+            1. {displayBrokerageName.toUpperCase()} — CLIENT ACCOUNTS &amp; RENEWAL TRIAGE
           </h2>
-          <div className="flex items-center gap-2 font-mono text-xs">
+          <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
             <button
               type="button"
-              onClick={() => setActionNeededOnly(false)}
+              onClick={() => setTriageFilter("ALL")}
               className={`px-3 py-1.5 rounded-lg border cursor-pointer transition ${
-                !actionNeededOnly
+                triageFilter === "ALL"
                   ? "bg-cyan-500 text-slate-950 border-cyan-400 font-bold"
                   : "bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-700"
               }`}
@@ -2030,16 +2291,30 @@ ${displayBrokerageName}`
             <button
               type="button"
               onClick={() => {
-                setActionNeededOnly(true);
+                setTriageFilter("ACTION");
                 setActiveWorkflowStep(1);
               }}
               className={`px-3 py-1.5 rounded-lg border cursor-pointer transition ${
-                actionNeededOnly
+                triageFilter === "ACTION"
                   ? "bg-amber-400 text-slate-950 border-amber-300 font-bold"
                   : "bg-slate-900 text-amber-300 border-slate-800 hover:border-amber-500/50"
               }`}
             >
               Needs Action Today ({actionNeededCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTriageFilter("RENEWAL_30");
+                setActiveWorkflowStep(1);
+              }}
+              className={`px-3 py-1.5 rounded-lg border cursor-pointer transition ${
+                triageFilter === "RENEWAL_30"
+                  ? "bg-red-500 text-white border-red-400 font-bold"
+                  : "bg-slate-900 text-red-300 border-slate-800 hover:border-red-500/50"
+              }`}
+            >
+              ≤30d Renewal Window ({renewal30Accounts.length})
             </button>
           </div>
         </div>
@@ -2047,6 +2322,7 @@ ${displayBrokerageName}`
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {visibleAccounts.map((account) => {
             const tierBadge = getTierBadgeDetails(account.safetyScore, account.hasNuclearRecall);
+            const renewalUrgency = getRenewalUrgencyMeta(account.renewalDays);
             const isInspected = account.id === inspectedAccount?.id;
 
             return (
@@ -2060,20 +2336,23 @@ ${displayBrokerageName}`
                     : "border-slate-800 hover:border-slate-700"
                 }`}
               >
-                <div className="flex justify-between items-start mb-2">
+                <div className="flex justify-between items-start mb-2 gap-2">
                   <div>
                     <h3 className="text-lg font-bold text-white">{account.name}</h3>
-                    <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                    <div className="flex flex-wrap items-center gap-2 mt-1">
                       <span className="text-slate-400 text-xs font-mono uppercase">{account.tier}</span>
-                      {account.renewalDays !== undefined && (
-                        <span className="text-[10px] font-mono text-amber-300 bg-amber-950/60 border border-amber-800/60 px-1.5 py-0.5 rounded">
-                          Renews in {account.renewalDays}d
+                      <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded border ${renewalUrgency.badgeClass}`}>
+                        {renewalUrgency.label}
+                      </span>
+                      {(account.oldestOpenDefectDays ?? 0) >= 14 && (
+                        <span className="text-[10px] font-mono font-bold text-rose-300 bg-rose-950/80 border border-rose-700/70 px-2 py-0.5 rounded">
+                          Stale Defect: {account.oldestOpenDefectDays}d Open
                         </span>
                       )}
                     </div>
                   </div>
 
-                  <div className="text-right">
+                  <div className="text-right shrink-0">
                     <span className={`text-xs font-bold px-3 py-1 rounded-full border whitespace-nowrap ${
                       account.safetyScore >= 85 && !account.hasNuclearRecall
                         ? "bg-emerald-950 text-emerald-400 border-emerald-800"
@@ -2123,7 +2402,7 @@ ${displayBrokerageName}`
                       <div>
                         <span className="font-bold text-cyan-300">Custody &amp; Renewal Action:</span>
                         <p className="text-slate-300 mt-0.5 leading-normal">
-                          Completing and verifying <strong className="text-white font-mono">{account.nuclearCampaign || "active recall"}</strong> closes <strong className="text-red-300">${(account.financialExposureUsd || 0).toLocaleString()}</strong> in open recall exposure and strengthens renewal readiness.
+                          Completing and verifying <strong className="text-white font-mono">{account.nuclearCampaign || "active recall"}</strong> before the <strong className="text-amber-300">{account.renewalDays ?? 30}-day renewal deadline</strong> closes <strong className="text-red-300">${(account.financialExposureUsd || 0).toLocaleString()}</strong> in open recall exposure.
                         </p>
                       </div>
                     </div>
@@ -2160,6 +2439,15 @@ ${displayBrokerageName}`
                     {isInspected ? "• Inspecting Above" : "Inspect VINs & Packet"}
                   </button>
                   <div className="flex flex-wrap gap-2">
+                    {account.openRecalls > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => handleTriggerRenewalEscalation(account)}
+                        className="text-xs font-mono font-bold text-amber-200 hover:text-amber-100 bg-amber-950/80 border border-amber-500/50 px-2.5 py-1 rounded transition flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                      >
+                        <Send className="w-3 h-3 text-amber-300" /> Escalate
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => handleExportUnderwriterPacket(account, "account_card")}
