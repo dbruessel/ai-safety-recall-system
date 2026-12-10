@@ -506,7 +506,7 @@ async def commit_broker_schedule(payload: ScheduleCommitRequest):
             "punitive_exposure": punitive_exposure,
             "status": fleet_status,
             "ecosystem_feeds": ["ACORD_127_IMPORT"],
-            "last_audit_at": now_iso,
+            "updated_at": now_iso,
         }
 
         fleet_id = payload.existing_fleet_id
@@ -540,22 +540,10 @@ async def commit_broker_schedule(payload: ScheduleCommitRequest):
             for v in enriched_vehicles
         ]
 
-        # Try composite upsert first; if no unique index exists on (profile_id, vin), delete+insert cleanly
-        try:
-            sb.table("monitored_vehicles").upsert(
-                vehicle_rows,
-                on_conflict="profile_id,vin",
-            ).execute()
-        except Exception:
-            vins_to_replace = [r["vin"] for r in vehicle_rows]
-            (
-                sb.table("monitored_vehicles")
-                .delete()
-                .eq("profile_id", payload.master_profile_id)
-                .in_("vin", vins_to_replace)
-                .execute()
-            )
-            sb.table("monitored_vehicles").insert(vehicle_rows).execute()
+        sb.table("monitored_vehicles").upsert(
+            vehicle_rows,
+            on_conflict="profile_id,vin",
+        ).execute()
 
         return {
             "status": "diff_updated" if payload.import_mode == "diff_update" else "imported",
