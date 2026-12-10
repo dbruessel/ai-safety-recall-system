@@ -1506,9 +1506,10 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 px-6 py-6 md:px-8 relative">
 
-      {/* HEADER COMMAND BAR */}
-      <div className="flex flex-col gap-4 mb-6 border-b border-slate-800 pb-5">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      {/* HEADER COMMAND BAR — CLEAN 2-ROW LAYOUT */}
+      <div className="flex flex-col gap-3.5 mb-6 border-b border-slate-800 pb-5">
+        {/* ROW 1: Agency Identity (Left) + Growth, Plan & Client Sharing (Right) */}
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2.5">
               <Building2 className="w-7 h-7 text-cyan-400 shrink-0" />
@@ -1523,113 +1524,74 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
                 NHTSA Custody Active
               </span>
             </div>
-            <p className="text-slate-400 text-sm mt-1.5">
+            <p className="text-slate-400 text-sm mt-1">
               Renewal &amp; BOR VIN scrubs, 1-click renewal escalation dispatches, underwriter packets, and client follow-ups for {displayBrokerageName}.
             </p>
           </div>
-        </div>
 
-        {/* Bottom Row: Cleanly Wrapped Action Toolbar */}
-        <div className="flex flex-wrap items-center gap-2.5 pt-1">
-          <button
-            type="button"
-            onClick={() => {
-              trackEvent({
-                event: "prospect_teaser_modal_opened",
-                portal: "broker",
-                metadata: { source: "header_button", brokerage_name: displayBrokerageName },
-              });
-              setIsTeaserModalOpen(true);
-            }}
-            className="flex items-center gap-1.5 bg-sky-500 hover:bg-sky-400 text-slate-950 px-3.5 py-2 rounded-lg text-xs font-bold transition shadow-lg shadow-sky-500/20 cursor-pointer whitespace-nowrap"
-          >
-            <Sparkles className="w-3.5 h-3.5 shrink-0" /> Win New BOR: Prospect Risk Teaser
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleOpenPricing("header_button")}
-            className="flex items-center gap-1.5 bg-amber-500/15 border border-amber-400/70 hover:bg-amber-500/25 text-amber-300 px-3 py-2 rounded-lg text-xs font-bold transition shadow-sm cursor-pointer font-mono whitespace-nowrap"
-          >
-            <CreditCard className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-            <span>Brokerage Plan ($995/mo)</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              trackEvent({
-                event: "schedule_import_modal_opened",
-                portal: "broker",
-                metadata: { source: "header_button" },
-              });
-              setIsScheduleImportOpen(true);
-            }}
-            className="flex items-center gap-1.5 bg-sky-950/80 border border-sky-400/60 hover:bg-sky-900/70 text-sky-200 px-3 py-2 rounded-lg text-xs font-bold transition shadow-sm shadow-sky-950 cursor-pointer whitespace-nowrap"
-          >
-            <Upload className="w-3.5 h-3.5 text-sky-400 shrink-0" /> Import ACORD 127 / Schedule
-          </button>
-
-          <button
-            onClick={() => handleOpenIntegrationModal("vanguard-freight", "Vanguard Freight Lines")}
-            className="flex items-center gap-1.5 bg-slate-900 border border-cyan-500/50 hover:bg-slate-800 text-cyan-300 px-3 py-2 rounded-lg text-xs font-semibold transition shadow-sm shadow-cyan-950 cursor-pointer whitespace-nowrap"
-          >
-            <Plug className="w-3.5 h-3.5 text-cyan-400 shrink-0" /> Upload Roster (CSV / API)
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              trackEvent({
-                event: "vin_scrub_modal_opened",
-                portal: "broker",
-                metadata: { source: "header_button" },
-              });
-              setIsVinScrubModalOpen(true);
-            }}
-            className="flex items-center gap-1.5 bg-slate-900 border border-emerald-500/50 hover:bg-slate-800 text-emerald-300 px-3 py-2 rounded-lg text-xs font-semibold transition shadow-sm cursor-pointer whitespace-nowrap"
-          >
-            <Search className="w-3.5 h-3.5 text-emerald-400 shrink-0" /> Scrub 25 VINs → PDF
-          </button>
-
-          <div className="flex items-center bg-slate-900 border border-slate-700 rounded-lg p-0.5 whitespace-nowrap">
-            <button
-              type="button"
-              onClick={async () => {
-                const onboardingLink = buildBrokerInviteUrl();
-                trackEvent({
-                  event: "broker_onboarding_link_copied",
-                  portal: "broker",
-                  metadata: { brokerage_name: displayBrokerageName },
-                });
-                try {
-                  await navigator.clipboard.writeText(onboardingLink);
-                  setIsCopied(true);
-                  setTimeout(() => setIsCopied(false), 2500);
-                } catch (err) {
-                  console.error("Clipboard copy failed:", err);
-                }
-              }}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:text-white hover:bg-slate-800 rounded transition cursor-pointer"
-              title="Copy client onboarding URL to clipboard"
-            >
-              <Share2 className={`w-3.5 h-3.5 ${isCopied ? "text-emerald-400" : "text-cyan-400"}`} />
-              <span>{isCopied ? "Copied" : "Share Link"}</span>
-            </button>
-
-            <span className="text-slate-700">|</span>
-
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => {
                 trackEvent({
-                  event: "broker_email_draft_opened",
+                  event: "prospect_teaser_modal_opened",
                   portal: "broker",
-                  metadata: { brokerage_name: displayBrokerageName },
+                  metadata: { source: "header_button", brokerage_name: displayBrokerageName },
                 });
-                const onboardingLink = buildBrokerInviteUrl();
-                const subject = encodeURIComponent("Single Chain of Custody Review & Renewal Readiness");
-                const body = encodeURIComponent(
+                setIsTeaserModalOpen(true);
+              }}
+              className="flex items-center gap-1.5 bg-sky-500 hover:bg-sky-400 text-slate-950 px-3.5 py-2 rounded-lg text-xs font-bold transition shadow-lg shadow-sky-500/20 cursor-pointer whitespace-nowrap"
+            >
+              <Sparkles className="w-3.5 h-3.5 shrink-0" /> Win New BOR: Prospect Risk Teaser
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleOpenPricing("header_button")}
+              className="flex items-center gap-1.5 bg-amber-500/15 border border-amber-400/70 hover:bg-amber-500/25 text-amber-300 px-3 py-2 rounded-lg text-xs font-bold transition shadow-sm cursor-pointer font-mono whitespace-nowrap"
+            >
+              <CreditCard className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              <span>Brokerage Plan ($995/mo)</span>
+            </button>
+
+            <div className="flex items-center bg-slate-900 border border-slate-700 rounded-lg p-0.5 whitespace-nowrap">
+              <button
+                type="button"
+                onClick={async () => {
+                  const onboardingLink = buildBrokerInviteUrl();
+                  trackEvent({
+                    event: "broker_onboarding_link_copied",
+                    portal: "broker",
+                    metadata: { brokerage_name: displayBrokerageName },
+                  });
+                  try {
+                    await navigator.clipboard.writeText(onboardingLink);
+                    setIsCopied(true);
+                    setTimeout(() => setIsCopied(false), 2500);
+                  } catch (err) {
+                    console.error("Clipboard copy failed:", err);
+                  }
+                }}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:text-white hover:bg-slate-800 rounded transition cursor-pointer"
+                title="Copy client onboarding URL to clipboard"
+              >
+                <Share2 className={`w-3.5 h-3.5 ${isCopied ? "text-emerald-400" : "text-cyan-400"}`} />
+                <span>{isCopied ? "Copied" : "Share Link"}</span>
+              </button>
+
+              <span className="text-slate-700">|</span>
+
+              <button
+                type="button"
+                onClick={() => {
+                  trackEvent({
+                    event: "broker_email_draft_opened",
+                    portal: "broker",
+                    metadata: { brokerage_name: displayBrokerageName },
+                  });
+                  const onboardingLink = buildBrokerInviteUrl();
+                  const subject = encodeURIComponent("Single Chain of Custody Review & Renewal Readiness");
+                  const body = encodeURIComponent(
 `Hi Team,
 
 Ahead of upcoming commercial auto renewal and BOR discussions, ${displayBrokerageName} has prepared a Single Chain of Custody recall review for your fleet.
@@ -1640,14 +1602,57 @@ ${onboardingLink}
 Best regards,
 Commercial Transportation Risk Division
 ${displayBrokerageName}`
-                );
-                window.location.href = `mailto:?subject=${subject}&body=${body}`;
+                  );
+                  window.location.href = `mailto:?subject=${subject}&body=${body}`;
+                }}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-cyan-300 hover:text-cyan-200 hover:bg-cyan-950/40 rounded transition cursor-pointer"
+                title="Open pre-drafted client email invitation in Outlook / Gmail"
+              >
+                <Mail className="w-3.5 h-3.5 text-cyan-400" />
+                <span>Invite Client ↗</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* ROW 2: Schedule Ingestion & Audit Tools (Left) + Portfolio PDF Export (Right) */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-slate-800/70">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                trackEvent({
+                  event: "schedule_import_modal_opened",
+                  portal: "broker",
+                  metadata: { source: "header_button" },
+                });
+                setIsScheduleImportOpen(true);
               }}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-cyan-300 hover:text-cyan-200 hover:bg-cyan-950/40 rounded transition cursor-pointer"
-              title="Open pre-drafted client email invitation in Outlook / Gmail"
+              className="flex items-center gap-1.5 bg-sky-950/80 border border-sky-400/60 hover:bg-sky-900/70 text-sky-200 px-3 py-1.5 rounded-lg text-xs font-bold transition shadow-sm shadow-sky-950 cursor-pointer whitespace-nowrap"
             >
-              <Mail className="w-3.5 h-3.5 text-cyan-400" />
-              <span>Invite Client ↗</span>
+              <Upload className="w-3.5 h-3.5 text-sky-400 shrink-0" /> Import ACORD 127 / Schedule
+            </button>
+
+            <button
+              onClick={() => handleOpenIntegrationModal("vanguard-freight", "Vanguard Freight Lines")}
+              className="flex items-center gap-1.5 bg-slate-900 border border-cyan-500/50 hover:bg-slate-800 text-cyan-300 px-3 py-1.5 rounded-lg text-xs font-semibold transition shadow-sm shadow-cyan-950 cursor-pointer whitespace-nowrap"
+            >
+              <Plug className="w-3.5 h-3.5 text-cyan-400 shrink-0" /> Upload Roster (CSV / API)
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                trackEvent({
+                  event: "vin_scrub_modal_opened",
+                  portal: "broker",
+                  metadata: { source: "header_button" },
+                });
+                setIsVinScrubModalOpen(true);
+              }}
+              className="flex items-center gap-1.5 bg-slate-900 border border-emerald-500/50 hover:bg-slate-800 text-emerald-300 px-3 py-1.5 rounded-lg text-xs font-semibold transition shadow-sm cursor-pointer whitespace-nowrap"
+            >
+              <Search className="w-3.5 h-3.5 text-emerald-400 shrink-0" /> Scrub 25 VINs → PDF
             </button>
           </div>
 
@@ -1659,7 +1664,7 @@ ${displayBrokerageName}`
               });
               setIsLeadModalOpen(true);
             }}
-            className="flex items-center gap-1.5 bg-cyan-600 hover:bg-cyan-500 text-white px-3.5 py-2 rounded-lg text-xs font-semibold shadow-lg shadow-cyan-900/40 transition cursor-pointer whitespace-nowrap ml-auto"
+            className="flex items-center gap-1.5 bg-cyan-600 hover:bg-cyan-500 text-white px-3.5 py-1.5 rounded-lg text-xs font-semibold shadow-lg shadow-cyan-900/40 transition cursor-pointer whitespace-nowrap"
           >
             <FileText className="w-3.5 h-3.5 shrink-0" /> Export Portfolio Custody PDF
           </button>
