@@ -448,118 +448,135 @@ async def commit_broker_schedule(payload: ScheduleCommitRequest):
     if not payload.vehicles:
         raise HTTPException(status_code=400, detail="No valid vehicles provided for import.")
 
-    sb = get_supabase()
-    clean_fleet_name = payload.fleet_name.strip()
+    try:
+        sb = get_supabase()
+        clean_fleet_name = payload.fleet_name.strip()
 
-    prior_vins_set = set()
-    if payload.import_mode == "diff_update":
-        prior_res = (
-            sb.table("monitored_vehicles")
-            .select("vin")
-            .eq("profile_id", payload.master_profile_id)
-            .eq("division", clean_fleet_name)
-            .execute()
-        )
-        prior_vins_set = {r["vin"].upper() for r in (prior_res.data or []) if r.get("vin")}
+        prior_vins_set = set()
+        if payload.import_mode == "diff_update":
+            prior_res = (
+                sb.table("monitored_vehicles")
+                .select("vin")
+                .eq("profile_id", payload.master_profile_id)
+                .eq("division", clean_fleet_name)
+                .execute()
+            )
+            prior_vins_set = {r["vin"].upper() for r in (prior_res.data or []) if r.get("vin")}
 
-    async with httpx.AsyncClient() as client:
-        tasks = [
-            decode_and_scrub_vin(client, v.model_dump())
-            for v in payload.vehicles[:250]
-        ]
-        enriched_vehicles = await asyncio.gather(*tasks)
+        async with httpx.AsyncClient() as client:
+            tasks = [
+                decode_and_scrub_vin(client, v.model_dump())
+                for v in payload.vehicles[:250]
+            ]
+            enriched_vehicles = await asyncio.gather(*tasks)
 
-    for ev in enriched_vehicles:
-        ev["is_newly_added"] = (
-            payload.import_mode == "diff_update" and ev["vin"] not in prior_vins_set
-        )
+        for ev in enriched_vehicles:
+            ev["is_newly_added"] = (
+                payload.import_mode == "diff_update" and ev["vin"] not in prior_vins_set
+            )
 
-    total_open_recalls = sum(v["open_recalls_count"] for v in enriched_vehicles)
-    newly_added_vehicles = [v for v in enriched_vehicles if v["is_newly_added"]]
-    newly_added_open_recalls = sum(v["open_recalls_count"] for v in newly_added_vehicles)
+        total_open_recalls = sum(v["open_recalls_count"] for v in enriched_vehicles)
+        newly_added_vehicles = [v for v in enriched_vehicles if v["is_newly_added"]]
+        newly_added_open_recalls = sum(v["open_recalls_count"] for v in newly_added_vehicles)
 
-    uploaded_vins_set = {v["vin"] for v in enriched_vehicles}
-    removed_vins = sorted(list(prior_vins_set - uploaded_vins_set))
-    if payload.import_mode == "diff_update" and payload.remove_missing_vins and removed_vins:
-        (
-            sb.table("monitored_vehicles")
-            .delete()
-            .eq("profile_id", payload.master_profile_id)
-            .eq("division", clean_fleet_name)
-            .in_("vin", removed_vins)
-            .execute()
-        )
+        uploaded_vins_set = {v["vin"] for v in enriched_vehicles}
+        removed_vins = sorted(list(prior_vins_set - uploaded_vins_set))
+        if payload.import_mode == "diff_update" and payload.remove_missing_vins and removed_vins:
+            (
+                sb.table("monitored_vehicles")
+                .delete()
+                .eq("profile_id", payload.master_profile_id)
+                .eq("division", clean_fleet_name)
+                .in_("vin", removed_vins)
+                .execute()
+            )
 
-    punitive_exposure = total_open_recalls * 250000
-    safety_score = max(0, min(100, 100 - (total_open_recalls * 4)))
-    fleet_status = "review_required" if total_open_recalls > 0 else "active"
+        punitive_exposure = total_open_recalls * 250000
+        safety_score = max(0, min(100, 100 - (total_open_recalls * 4)))
+        fleet_status = "review_required" if total_open_recalls > 0 else "active"
 
-    now_iso = datetime.now(timezone.utc).isoformat()
-    fleet_record = {
-        "master_profile_id": payload.master_profile_id,
-        "fleet_name": clean_fleet_name,
-        "dot_number": payload.dot_number.strip() if payload.dot_number else None,
-        "underwriter_rep": payload.underwriter_rep.strip() if payload.underwriter_rep else None,
-        "vin_count": len(enriched_vehicles),
-        "safety_score": safety_score,
-        "punitive_exposure": punitive_exposure,
-        "status": fleet_status,
-        "ecosystem_feeds": ["ACORD_127_IMPORT"],
-        "last_audit_at": now_iso,
-    }
-
-    fleet_id = payload.existing_fleet_id
-    if payload.import_mode == "diff_update" and fleet_id:
-        fleet_res = (
-            sb.table("managed_fleets")
-            .update(fleet_record)
-            .eq("id", fleet_id)
-            .execute()
-        )
-        if not fleet_res.data:
-            fleet_res = sb.table("managed_fleets").insert(fleet_record).execute()
-            fleet_id = fleet_res.data[0]["id"] if fleet_res.data else fleet_id
-    else:
-        fleet_res = sb.table("managed_fleets").insert(fleet_record).execute()
-        if not fleet_res.data:
-            raise HTTPException(status_code=500, detail="Failed to create managed_fleets record.")
-        fleet_id = fleet_res.data[0]["id"]
-
-    vehicle_rows = [
-        {
-            "profile_id": payload.master_profile_id,
-            "vin": v["vin"],
-            "year": v["year"],
-            "make": v["make"],
-            "model": v["model"],
-            "terminal": v["unit_number"] or "Main Terminal",
-            "division": clean_fleet_name,
-            "telematics_provider": "acord_127_import",
+        now_iso = datetime.now(timezone.utc).isoformat()
+        fleet_record = {
+            "master_profile_id": payload.master_profile_id,
+            "fleet_name": clean_fleet_name,
+            "dot_number": payload.dot_number.strip() if payload.dot_number else None,
+            "underwriter_rep": payload.underwriter_rep.strip() if payload.underwriter_rep else None,
+            "vin_count": len(enriched_vehicles),
+            "safety_score": safety_score,
+            "punitive_exposure": punitive_exposure,
+            "status": fleet_status,
+            "ecosystem_feeds": ["ACORD_127_IMPORT"],
+            "last_audit_at": now_iso,
         }
-        for v in enriched_vehicles
-    ]
 
-    sb.table("monitored_vehicles").upsert(
-        vehicle_rows,
-        on_conflict="profile_id,vin",
-    ).execute()
+        fleet_id = payload.existing_fleet_id
+        if payload.import_mode == "diff_update" and fleet_id:
+            fleet_res = (
+                sb.table("managed_fleets")
+                .update(fleet_record)
+                .eq("id", fleet_id)
+                .execute()
+            )
+            if not fleet_res.data:
+                fleet_res = sb.table("managed_fleets").insert(fleet_record).execute()
+                fleet_id = fleet_res.data[0]["id"] if fleet_res.data else fleet_id
+        else:
+            fleet_res = sb.table("managed_fleets").insert(fleet_record).execute()
+            if not fleet_res.data:
+                raise HTTPException(status_code=500, detail="Failed to create managed_fleets record.")
+            fleet_id = fleet_res.data[0]["id"]
 
-    return {
-        "status": "diff_updated" if payload.import_mode == "diff_update" else "imported",
-        "import_mode": payload.import_mode,
-        "fleet_id": fleet_id,
-        "fleet_name": clean_fleet_name,
-        "fleet_status": fleet_status,
-        "safety_score": safety_score,
-        "punitive_exposure": punitive_exposure,
-        "vehicles_imported": len(enriched_vehicles),
-        "total_open_recalls": total_open_recalls,
-        "diff_metrics": {
-            "added_count": len(newly_added_vehicles),
-            "added_open_recalls": newly_added_open_recalls,
-            "removed_count": len(removed_vins) if payload.remove_missing_vins else 0,
-            "removed_vins": removed_vins if payload.remove_missing_vins else [],
-            "unchanged_count": len(enriched_vehicles) - len(newly_added_vehicles),
-        } if payload.import_mode == "diff_update" else None,
-        "vehicles": enriched_vehicles,
-    }
+        vehicle_rows = [
+            {
+                "profile_id": payload.master_profile_id,
+                "vin": v["vin"],
+                "year": v["year"],
+                "make": v["make"],
+                "model": v["model"],
+                "terminal": v["unit_number"] or "Main Terminal",
+                "division": clean_fleet_name,
+                "telematics_provider": "acord_127_import",
+            }
+            for v in enriched_vehicles
+        ]
+
+        # Try composite upsert first; if no unique index exists on (profile_id, vin), delete+insert cleanly
+        try:
+            sb.table("monitored_vehicles").upsert(
+                vehicle_rows,
+                on_conflict="profile_id,vin",
+            ).execute()
+        except Exception:
+            vins_to_replace = [r["vin"] for r in vehicle_rows]
+            (
+                sb.table("monitored_vehicles")
+                .delete()
+                .eq("profile_id", payload.master_profile_id)
+                .in_("vin", vins_to_replace)
+                .execute()
+            )
+            sb.table("monitored_vehicles").insert(vehicle_rows).execute()
+
+        return {
+            "status": "diff_updated" if payload.import_mode == "diff_update" else "imported",
+            "import_mode": payload.import_mode,
+            "fleet_id": fleet_id,
+            "fleet_name": clean_fleet_name,
+            "fleet_status": fleet_status,
+            "safety_score": safety_score,
+            "punitive_exposure": punitive_exposure,
+            "vehicles_imported": len(enriched_vehicles),
+            "total_open_recalls": total_open_recalls,
+            "diff_metrics": {
+                "added_count": len(newly_added_vehicles),
+                "added_open_recalls": newly_added_open_recalls,
+                "removed_count": len(removed_vins) if payload.remove_missing_vins else 0,
+                "removed_vins": removed_vins if payload.remove_missing_vins else [],
+                "unchanged_count": len(enriched_vehicles) - len(newly_added_vehicles),
+            } if payload.import_mode == "diff_update" else None,
+            "vehicles": enriched_vehicles,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Schedule commit error: {str(exc)}")
