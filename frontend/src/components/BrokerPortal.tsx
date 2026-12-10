@@ -24,6 +24,7 @@ import {
   Upload,
   Truck,
   ExternalLink,
+  FolderCheck,
 } from "lucide-react";
 import { FleetioIntegrationModal } from "./FleetioIntegrationModal";
 import { PricingUpgradeModal } from "./PricingUpgradeModal";
@@ -263,6 +264,11 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
 
     const rawSearch = window.location.search.replace(/&;/g, "&").replace(/\]\(https?:.*$/i, "");
     const urlParams = new URLSearchParams(rawSearch);
+
+    // Optional deep-link trigger to auto-open Prospect Risk Teaser modal
+    if (urlParams.get("openTeaser") === "true") {
+      setIsTeaserModalOpen(true);
+    }
 
     const urlCampaign = (
       urlParams.get("utm_campaign") || urlParams.get("campaign") || ""
@@ -696,6 +702,197 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     inviteUrl.searchParams.set("broker", brokerSlug);
     inviteUrl.searchParams.set("broker_name", displayBrokerageName);
     return inviteUrl.toString();
+  };
+
+  // Feature #1: One-Click Submission-Ready Underwriter Packet Generator
+  const handleExportUnderwriterPacket = (
+    account: ClientAccount,
+    source: "account_card" | "underwriter_tab"
+  ) => {
+    const accountVins =
+      importedAccountVins[account.id] ||
+      SAMPLE_ACCOUNT_VINS[account.id] ||
+      SAMPLE_ACCOUNT_VINS["vanguard-freight"];
+
+    trackEvent({
+      event: "underwriter_submission_packet_exported",
+      portal: "broker",
+      metadata: {
+        is_high_intent: true,
+        source,
+        brokerage_name: displayBrokerageName,
+        broker_email: leadEmail || user?.email || null,
+        account_name: account.name,
+        safety_score: account.safetyScore,
+        open_recalls: account.openRecalls,
+        total_vins: account.totalVins,
+      },
+    });
+
+    const packetWindow = window.open("", "_blank", "width=960,height=1150");
+    if (!packetWindow) return;
+
+    const today = new Date().toLocaleDateString("en-US", {
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+    });
+
+    const fleetAuditUrl = new URL("/fleet", window.location.origin);
+    fleetAuditUrl.searchParams.set("demo", "true");
+    fleetAuditUrl.searchParams.set("org", account.name);
+    fleetAuditUrl.searchParams.set("company", displayBrokerageName);
+    fleetAuditUrl.searchParams.set("from", "broker");
+
+    const openVinRows = accountVins.filter((v) => v.status === "OPEN");
+    const creditPosture =
+      account.safetyScore >= 85 && !account.hasNuclearRecall
+        ? "ELIGIBLE FOR UP TO 15% LOSS-CONTROL / SCHEDULE CREDIT"
+        : "ACTIVE REMEDIATION IN CUSTODY — CONDITIONAL CREDIT REVIEW";
+
+    packetWindow.document.write(`
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <title>Underwriter Submission Packet - ${account.name} (${displayBrokerageName})</title>
+          <style>
+            @page { size: letter; margin: 0.55in; }
+            body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; margin: 0; padding: 32px; line-height: 1.45; font-size: 13px; }
+            .top-banner { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #0f172a; padding-bottom: 16px; margin-bottom: 20px; }
+            .pill { display: inline-block; background: #0f172a; color: #38bdf8; font-weight: 700; font-size: 10px; padding: 4px 10px; border-radius: 4px; text-transform: uppercase; letter-spacing: 0.06em; }
+            h1 { font-size: 22px; margin: 8px 0 4px; color: #0f172a; }
+            .meta { color: #475569; font-size: 12px; }
+            .section-title { font-size: 13px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; color: #0f172a; border-bottom: 1.5px solid #cbd5e1; padding-bottom: 6px; margin: 22px 0 12px; }
+            .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 18px; }
+            .kpi { border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px; background: #f8fafc; }
+            .kpi-label { font-size: 10px; text-transform: uppercase; color: #64748b; font-weight: 700; }
+            .kpi-val { font-size: 20px; font-weight: 800; margin-top: 4px; color: #0f172a; }
+            .kpi-val.good { color: #059669; }
+            .kpi-val.warn { color: #dc2626; }
+            .credit-box { background: #f0fdf4; border: 1px solid #86efac; border-left: 4px solid #16a34a; padding: 12px 14px; border-radius: 6px; margin-bottom: 16px; }
+            .credit-box.pending { background: #fffbeb; border-color: #fde68a; border-left-color: #d97706; }
+            table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12px; }
+            th, td { border: 1px solid #cbd5e1; padding: 8px 10px; text-align: left; }
+            th { background: #0f172a; color: #ffffff; font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; }
+            tr:nth-child(even) td { background: #f8fafc; }
+            .tag-open { background: #fef2f2; color: #dc2626; font-weight: 700; padding: 2px 6px; border-radius: 4px; border: 1px solid #fecaca; font-size: 10px; }
+            .tag-clear { background: #ecfdf5; color: #059669; font-weight: 700; padding: 2px 6px; border-radius: 4px; border: 1px solid #a7f3d0; font-size: 10px; }
+            .footer { margin-top: 28px; padding-top: 12px; border-top: 1px solid #cbd5e1; font-size: 11px; color: #475569; display: flex; justify-content: space-between; }
+          </style>
+        </head>
+        <body>
+          <div class="top-banner">
+            <div>
+              <span class="pill">Commercial Auto Underwriting Submission Packet</span>
+              <h1>${account.name}</h1>
+              <div class="meta">
+                Submitted by <strong>${displayBrokerageName}</strong> • Renewal Window: <strong>${account.renewalDays ?? 30} Days</strong> • Classification: ${account.tier}
+              </div>
+            </div>
+            <div style="text-align: right;">
+              <div style="font-weight: 800; font-size: 15px;">RecallLogic</div>
+              <div class="meta">Single Chain of Custody Certificate</div>
+              <div class="meta">Issued: ${today}</div>
+            </div>
+          </div>
+
+          <div class="section-title">1. Executive Risk Summary &amp; Underwriter Credit Eligibility</div>
+          <div class="kpi-grid">
+            <div class="kpi">
+              <div class="kpi-label">Custody Score</div>
+              <div class="kpi-val ${account.safetyScore >= 85 ? "good" : ""}">${account.safetyScore} / 100</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">Monitored Schedule</div>
+              <div class="kpi-val">${account.totalVins} VINs</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">Cleared / Verified</div>
+              <div class="kpi-val good">${account.clearedRecalls} Units</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">Open Safety Recalls</div>
+              <div class="kpi-val ${account.openRecalls > 0 ? "warn" : "good"}">${account.openRecalls} Open</div>
+            </div>
+          </div>
+
+          <div class="credit-box ${account.hasNuclearRecall ? "pending" : ""}">
+            <strong>Loss-Control &amp; Schedule Rating Posture:</strong> ${creditPosture}<br/>
+            <span style="font-size: 12px; color: #334155;">
+              ${displayBrokerageName} maintains continuous NHTSA recall verification and maintenance closeout tracking across this schedule. All open safety campaigns are logged in a timestamped Single Chain of Custody prior to policy binding.
+            </span>
+          </div>
+
+          <div class="section-title">2. VIN Custody Certificate &amp; Federal NHTSA Audit Sample</div>
+          <table>
+            <thead>
+              <tr>
+                <th>VIN</th>
+                <th>Equipment / Unit</th>
+                <th>Federal NHTSA Campaign</th>
+                <th>Custody State</th>
+                <th>Audit Posture</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${accountVins
+                .map(
+                  (v) => `
+                <tr>
+                  <td style="font-family: monospace; font-weight: 700;">${v.vin}</td>
+                  <td>${v.unit}</td>
+                  <td>${v.recall}</td>
+                  <td><span class="${v.status === "OPEN" ? "tag-open" : "tag-clear"}">${v.status}</span></td>
+                  <td>${v.severity}</td>
+                </tr>`
+                )
+                .join("")}
+            </tbody>
+          </table>
+
+          <div class="section-title">3. Open-Recall Remediation &amp; Shop Closeout Schedule</div>
+          ${
+            openVinRows.length > 0
+              ? `<table>
+                  <thead>
+                    <tr>
+                      <th>Flagged VIN</th>
+                      <th>Campaign &amp; Defect</th>
+                      <th>Active Custody Control</th>
+                      <th>Target Closeout Window</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${openVinRows
+                      .map(
+                        (v) => `
+                      <tr>
+                        <td style="font-family: monospace; font-weight: 700;">${v.vin}</td>
+                        <td>${v.recall}</td>
+                        <td>Routed to dealer/shop work order; mileage &amp; repair verification tracked in RecallLogic</td>
+                        <td>Prior to Binding (${Math.min(14, account.renewalDays ?? 14)} Days)</td>
+                      </tr>`
+                      )
+                      .join("")}
+                  </tbody>
+                </table>`
+              : `<p style="color: #059669; font-weight: 600;">Zero open NHTSA safety recalls remain on this schedule. All units verified clean for carrier binding.</p>`
+          }
+
+          <div style="margin-top: 20px; padding: 12px 14px; background: #f1f5f9; border-radius: 6px; font-size: 12px;">
+            <strong>Live Underwriter Verification Portal:</strong> Carriers and loss-control engineers may inspect real-time closeout status at:<br/>
+            <span style="font-family: monospace; color: #0369a1;">${fleetAuditUrl.toString()}</span>
+          </div>
+
+          <div class="footer">
+            <span>Underwriter Submission Packet • Prepared by ${displayBrokerageName}</span>
+            <span>Verified via RecallLogic Single Chain of Custody</span>
+          </div>
+          <script>window.onload = () => { window.print(); };</script>
+        </body>
+      </html>
+    `);
+    packetWindow.document.close();
   };
 
   // Prospect Risk Teaser Generators
@@ -1584,6 +1781,13 @@ ${displayBrokerageName}`
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
+                onClick={() => handleExportUnderwriterPacket(inspectedAccount, "underwriter_tab")}
+                className="px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-mono font-bold transition cursor-pointer flex items-center gap-1.5 shadow-sm"
+              >
+                <FolderCheck className="w-3.5 h-3.5" /> Export Submission Packet
+              </button>
+              <button
+                type="button"
                 onClick={() => handleOpenPricing("inspector_brokerage_plan")}
                 className="px-3.5 py-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/60 text-amber-300 text-xs font-mono font-bold transition cursor-pointer"
               >
@@ -1739,7 +1943,7 @@ ${displayBrokerageName}`
                       Underwriter Submission &amp; Custody Proof
                     </p>
                     <p className="text-slate-300 text-[11px] leading-relaxed">
-                      Shows {inspectedAccount.clearedRecalls} cleared units vs. {inspectedAccount.openRecalls} open recall(s) and tracks verified remediation readiness for underwriting and renewal credits.
+                      Bundles Executive Risk Summary, {inspectedAccount.clearedRecalls} cleared vs. {inspectedAccount.openRecalls} open recall VINs, and shop closeout milestones for carrier marketing.
                     </p>
                     <div className="p-2.5 rounded bg-slate-900 border border-slate-800 text-[11px] text-cyan-300">
                       Status: {inspectedAccount.underwriterDiscount || "Standard Underwriting Review"}
@@ -1794,16 +1998,10 @@ ${displayBrokerageName}`
                 </button>
                 <button
                   type="button"
-                  onClick={() =>
-                    exportLossControlPdf(
-                      inspectedAccount.name,
-                      undefined,
-                      displayBrokerageName
-                    )
-                  }
-                  className="py-2 px-3 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/50 text-cyan-300 text-xs font-mono font-bold cursor-pointer"
+                  onClick={() => handleExportUnderwriterPacket(inspectedAccount, "underwriter_tab")}
+                  className="py-2 px-3 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/50 text-emerald-300 text-xs font-mono font-bold cursor-pointer flex items-center gap-1"
                 >
-                  Preview Cert PDF ↗
+                  <FolderCheck className="w-3.5 h-3.5" /> Submission Packet ↗
                 </button>
               </div>
             </div>
@@ -1949,7 +2147,7 @@ ${displayBrokerageName}`
                   </div>
                 </div>
 
-                <div className="flex justify-between items-center mt-4 pt-3 border-t border-slate-800/60 gap-2">
+                <div className="flex flex-wrap justify-between items-center mt-4 pt-3 border-t border-slate-800/60 gap-2">
                   <button
                     type="button"
                     onClick={() => {
@@ -1961,7 +2159,15 @@ ${displayBrokerageName}`
                   >
                     {isInspected ? "• Inspecting Above" : "Inspect VINs & Packet"}
                   </button>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleExportUnderwriterPacket(account, "account_card")}
+                      className="text-xs font-mono font-bold text-emerald-300 hover:text-emerald-200 bg-emerald-950/70 border border-emerald-600/60 px-2.5 py-1 rounded transition flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                      title="Generate 1-click Underwriter Submission Packet PDF"
+                    >
+                      <FolderCheck className="w-3 h-3 text-emerald-400" /> Submission Packet
+                    </button>
                     <button
                       onClick={() => handleOpenIntegrationModal(account.id, account.name)}
                       className="text-xs font-medium text-slate-400 hover:text-cyan-300 border border-slate-800 px-2.5 py-1 rounded transition flex items-center gap-1 cursor-pointer whitespace-nowrap"
@@ -2082,6 +2288,8 @@ ${displayBrokerageName}`
                   >
                     {isGeneratingTeaser
                       ? "Scrubbing Federal NHTSA Campaigns..."
+                      : teaserResult
+                      ? "Update Co-Branded Prospect Risk Teaser"
                       : "Generate Co-Branded Prospect Risk Teaser"}
                   </button>
                 </div>
