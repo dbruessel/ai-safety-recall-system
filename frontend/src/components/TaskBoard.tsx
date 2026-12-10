@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { supabase } from '../supabaseClient';
-import { Loader2, Download, CreditCard, Sparkles } from 'lucide-react';
+import { Loader2, Download, CreditCard, Sparkles, Upload } from 'lucide-react';
 import { trackEvent, captureOutboundLead, getSessionAttribution } from '../utils/telemetry';
 import { PricingUpgradeModal } from './PricingUpgradeModal';
 
@@ -38,6 +38,13 @@ interface TaskBoardProps {
   userRole?: string;
   onNavigatePortfolio?: () => void;
   onOpenShareModal?: () => void;
+}
+
+interface ParsedRosterRow {
+  vin: string;
+  unit?: string;
+  terminal?: string;
+  division?: string;
 }
 
 const FLEET_CUSTODY_STEPS = [
@@ -91,6 +98,87 @@ const formatDomainToFleetName = (emailStr: string): string => {
   return root.length <= 5
     ? root.toUpperCase()
     : root.replace(/\b\w/g, (c) => c.toUpperCase());
+};
+
+const VIN_REGEX = /^[A-HJ-NPR-Z0-9]{17}$/;
+
+const parseSmartRosterText = (raw: string): ParsedRosterRow[] => {
+  const lines = raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  if (lines.length === 0) return [];
+
+  const splitRow = (line: string) =>
+    line.includes('\t')
+      ? line.split('\t').map((c) => c.replace(/^["']|["']$/g, '').trim())
+      : line.split(',').map((c) => c.replace(/^["']|["']$/g, '').trim());
+
+  const firstCells = splitRow(lines[0]);
+  const lowerHeaders = firstCells.map((h) => h.toLowerCase());
+  const hasHeader = lowerHeaders.some(
+    (h) =>
+      h === 'vin' ||
+      h.includes('vehicle identification') ||
+      h.includes('unit') ||
+      h.includes('terminal')
+  );
+
+  const vinColIdx = lowerHeaders.findIndex(
+    (h) => h === 'vin' || h.includes('vin') || h.includes('vehicle identification')
+  );
+  const unitColIdx = lowerHeaders.findIndex(
+    (h) => h.includes('unit') || h.includes('truck') || h.includes('asset') || h.includes('vehicle #')
+  );
+  const terminalColIdx = lowerHeaders.findIndex(
+    (h) => h.includes('terminal') || h.includes('hub') || h.includes('location') || h.includes('yard') || h.includes('domicile')
+  );
+  const divisionColIdx = lowerHeaders.findIndex(
+    (h) => h.includes('division') || h.includes('region') || h.includes('fleet') || h.includes('group')
+  );
+
+  const dataLines = hasHeader ? lines.slice(1) : lines;
+  const seen = new Set<string>();
+  const parsed: ParsedRosterRow[] = [];
+
+  for (const line of dataLines) {
+    const cells = splitRow(line);
+    let foundVin = '';
+
+    if (vinColIdx >= 0 && cells[vinColIdx]) {
+      const candidate = cells[vinColIdx].toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (VIN_REGEX.test(candidate)) foundVin = candidate;
+    }
+
+    if (!foundVin) {
+      for (const cell of cells) {
+        const candidate = cell.toUpperCase().replace(/[^A-Z0-9]/g, '');
+        if (VIN_REGEX.test(candidate)) {
+          foundVin = candidate;
+          break;
+        }
+      }
+    }
+
+    if (!foundVin || seen.has(foundVin)) continue;
+    seen.add(foundVin);
+
+    const nonVinCells = cells.filter(
+      (c) => c.toUpperCase().replace(/[^A-Z0-9]/g, '') !== foundVin
+    );
+
+    const unit =
+      (unitColIdx >= 0 ? cells[unitColIdx] : nonVinCells[0]) || undefined;
+    const terminal =
+      (terminalColIdx >= 0 ? cells[terminalColIdx] : nonVinCells[1]) || undefined;
+    const division =
+      (divisionColIdx >= 0 ? cells[divisionColIdx] : nonVinCells[2]) || undefined;
+
+    parsed.push({ vin: foundVin, unit, terminal, division });
+  }
+
+  return parsed;
 };
 
 const DEFAULT_VEHICLES: MonitoredVehicle[] = [
@@ -469,7 +557,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       (hasValidSessionFleet ? sessionFleet : '') ||
       userCompany;
 
-    // Resolve Referring Broker Agency & Optional USDOT # for Co-Brand Pill
     const rawBroker =
       params.get('broker_name') ||
       params.get('broker') ||
@@ -512,11 +599,16 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   const [activeWorkflowStep, setActiveWorkflowStep] = useState<number>(1);
   const capacitySectionRef = useRef<HTMLDivElement | null>(null);
   const rosterTableRef = useRef<HTMLDivElement | null>(null);
+  const csvFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [isScanOpen, setIsScanOpen] = useState(false);
   const [isScanningNhtsa, setIsScanningNhtsa] = useState(false);
   const [scanFeedbackBanner, setScanFeedbackBanner] = useState<string | null>(null);
   const [isImportOpen, setIsImportOpen] = useState(false);
+  const [isDraggingCsv, setIsDraggingCsv] = useState(false);
+  const [uploadedCsvFileName, setUploadedCsvFileName] = useState<string | null>(null);
+  const [isBulkScrubbingCsv, setIsBulkScrubbingCsv] = useState(false);
+  const [bulkScrubProgress, setBulkScrubProgress] = useState<string>('');
   const [isInternalShareOpen, setIsInternalShareOpen] = useState(false);
   const [isPricingOpen, setIsPricingOpen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -736,6 +828,11 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   const availableSlots = Math.max(0, vehicleLimit - vehicles.length);
   const capacityPercent = Math.min(100, Math.round((vehicles.length / vehicleLimit) * 100));
 
+  const parsedRosterRows = useMemo(
+    () => parseSmartRosterText(csvRawText),
+    [csvRawText]
+  );
+
   const getFleetioWorkOrderUrl = (vehicle?: MonitoredVehicle) => {
     const slug = getActiveFleetioSlug();
     if (vehicle?.fleetio_wo_url) {
@@ -833,14 +930,12 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     }, 900);
   };
 
-  const handleAddVin = async () => {
-    const cleanVin = scanVinInput.trim().toUpperCase();
-    if (!cleanVin) return;
-
-    setIsScanningNhtsa(true);
-    setActiveWorkflowStep(1);
-    const slug = getActiveFleetioSlug();
-
+  const scrubSingleVinWithNhtsa = async (
+    row: ParsedRosterRow,
+    fallbackIndex: number,
+    slug: string
+  ): Promise<{ vehicle: MonitoredVehicle; recallCount: number }> => {
+    const cleanVin = row.vin.trim().toUpperCase();
     let decodedMake = 'COMMERCIAL';
     let decodedModel = 'POWER UNIT';
     let decodedYear = 2023;
@@ -857,12 +952,12 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       );
       if (vpicRes.ok) {
         const vpicData = await vpicRes.json();
-        const row = vpicData?.Results?.[0];
-        if (row) {
-          if (row.Make) decodedMake = String(row.Make).toUpperCase().trim();
-          if (row.Model) decodedModel = String(row.Model).toUpperCase().trim();
-          if (row.ModelYear && !isNaN(Number(row.ModelYear))) {
-            decodedYear = Number(row.ModelYear);
+        const item = vpicData?.Results?.[0];
+        if (item) {
+          if (item.Make) decodedMake = String(item.Make).toUpperCase().trim();
+          if (item.Model) decodedModel = String(item.Model).toUpperCase().trim();
+          if (item.ModelYear && !isNaN(Number(item.ModelYear))) {
+            decodedYear = Number(item.ModelYear);
           }
         }
       }
@@ -910,17 +1005,17 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       console.warn('NHTSA live lookup fallback triggered:', err);
     }
 
-    const newEntry: MonitoredVehicle = {
-      id: `veh-${Date.now()}`,
+    const vehicle: MonitoredVehicle = {
+      id: `veh-${Date.now()}-${fallbackIndex}`,
       vin: cleanVin,
-      unit_number: `UNIT-${vehicles.length + 101}`,
+      unit_number: row.unit || `UNIT-${vehicles.length + fallbackIndex + 101}`,
       make: decodedMake,
       model: decodedModel,
       year: decodedYear,
       terminal:
-        scanTerminalInput.trim() ||
+        row.terminal ||
         (selectedTerminal !== 'ALL' ? selectedTerminal : 'Dallas Hub (TX)'),
-      division: 'Live NHTSA Custody Check',
+      division: row.division || 'Live NHTSA Custody Scrub',
       campaign_id: topCampaign,
       safety_recall_details: topDetails,
       compliance_status: isCriticalOpen ? 'OPEN' : 'CLEARED',
@@ -937,16 +1032,37 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         : `https://secure.fleetio.com/${slug}/work_orders/25`,
     };
 
+    return { vehicle, recallCount };
+  };
+
+  const handleAddVin = async () => {
+    const cleanVin = scanVinInput.trim().toUpperCase();
+    if (!cleanVin) return;
+
+    setIsScanningNhtsa(true);
+    setActiveWorkflowStep(1);
+    const slug = getActiveFleetioSlug();
+
+    const { vehicle: newEntry, recallCount } = await scrubSingleVinWithNhtsa(
+      {
+        vin: cleanVin,
+        terminal: scanTerminalInput.trim() || undefined,
+      },
+      0,
+      slug
+    );
+
     trackEvent({
       event: 'live_vin_scanned',
       portal: 'fleet',
       metadata: {
+        is_high_intent: true,
         persona: activePersona,
         workflow_step: 1,
         vin: cleanVin,
-        decoded_make: decodedMake,
-        decoded_model: decodedModel,
-        decoded_year: decodedYear,
+        decoded_make: newEntry.make,
+        decoded_model: newEntry.model,
+        decoded_year: newEntry.year,
         recalls_found: recallCount,
         punitive_exposure: newEntry.punitive_exposure,
       },
@@ -954,9 +1070,9 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
     setVehicles((prev) => [newEntry, ...prev]);
     setScanFeedbackBanner(
-      isCriticalOpen
-        ? `Custody Created: ${decodedYear} ${decodedMake} ${decodedModel} (${cleanVin}) matched ${recallCount} open recall(s) — $250,000 exposure flagged.`
-        : `Custody Checked: ${decodedYear} ${decodedMake} ${decodedModel} (${cleanVin}) shows 0 open NHTSA recalls.`
+      newEntry.compliance_status === 'OPEN'
+        ? `Custody Created: ${newEntry.year} ${newEntry.make} ${newEntry.model} (${cleanVin}) matched ${recallCount} open recall(s) — $250,000 exposure flagged.`
+        : `Custody Checked: ${newEntry.year} ${newEntry.make} ${newEntry.model} (${cleanVin}) shows 0 open NHTSA recalls.`
     );
     setIsScanningNhtsa(false);
     setScanVinInput('');
@@ -964,53 +1080,66 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     setIsScanOpen(false);
   };
 
-  const handleCsvImport = () => {
-    if (!csvRawText.trim()) return;
+  const handleCsvFileSelected = (file?: File | null) => {
+    if (!file) return;
+    setUploadedCsvFileName(file.name);
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const text = typeof ev.target?.result === 'string' ? ev.target.result : '';
+      if (text) {
+        setCsvRawText(text);
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const handleCsvImport = async () => {
+    if (parsedRosterRows.length === 0) return;
+
+    setIsBulkScrubbingCsv(true);
     setActiveWorkflowStep(1);
     const slug = getActiveFleetioSlug();
-    const lines = csvRawText.trim().split('\n');
-    const imported: MonitoredVehicle[] = [];
+    const batch = parsedRosterRows.slice(0, 25);
+    const importedVehicles: MonitoredVehicle[] = [];
+    let openUnitsCount = 0;
 
-    lines.forEach((line, idx) => {
-      const parts = line.split(',').map((p) => p.trim());
-      if (parts[0] && parts[0].length >= 11) {
-        const vin = parts[0].toUpperCase();
-        const unit = parts[1] || `UNIT-${vehicles.length + idx + 101}`;
-        const terminal =
-          parts[2] || (selectedTerminal !== 'ALL' ? selectedTerminal : 'Dallas Hub (TX)');
-        const division = parts[3] || 'Southwest Division';
-
-        imported.push({
-          id: `veh-csv-${Date.now()}-${idx}`,
-          vin,
-          unit_number: unit,
-          make: 'COMMERCIAL',
-          model: 'POWER UNIT',
-          year: 2023,
-          terminal,
-          division,
-          campaign_id: 'CLEAN',
-          safety_recall_details: 'No Open NHTSA Defect Campaigns',
-          compliance_status: 'CLEARED',
-          punitive_exposure: 0,
-          miles_since_detection: 0,
-          days_open: 0,
-          ecosystem_feeds: ['CSV ROSTER', 'CUSTODY LOG'],
-          remedy_logistics: 'Custody Logged • Roster Imported',
-          work_order_id: 'WO #25',
-          fleetio_wo_url: `https://secure.fleetio.com/${slug}/work_orders/25`,
-        });
+    for (let i = 0; i < batch.length; i++) {
+      setBulkScrubProgress(`Scrubbing NHTSA ${i + 1} / ${batch.length}...`);
+      const { vehicle } = await scrubSingleVinWithNhtsa(batch[i], i, slug);
+      if (vehicle.compliance_status === 'OPEN') {
+        openUnitsCount += 1;
       }
-    });
-
-    if (imported.length > 0) {
-      setVehicles([...imported, ...vehicles]);
-      trackEvent({
-        event: 'bulk_csv_imported',
-        portal: 'fleet',
-        metadata: { persona: activePersona, workflow_step: 1, count: imported.length },
-      });
+      importedVehicles.push(vehicle);
     }
+
+    if (importedVehicles.length > 0) {
+      setVehicles((prev) => [...importedVehicles, ...prev]);
+      const totalBatchExposure = openUnitsCount * 250000;
+
+      trackEvent({
+        event: 'bulk_csv_nhtsa_scrubbed',
+        portal: 'fleet',
+        metadata: {
+          is_high_intent: true,
+          persona: activePersona,
+          workflow_step: 1,
+          file_name: uploadedCsvFileName || 'pasted_roster',
+          total_scrubbed: importedVehicles.length,
+          open_units_found: openUnitsCount,
+          flagged_exposure_usd: totalBatchExposure,
+        },
+      });
+
+      setScanFeedbackBanner(
+        openUnitsCount > 0
+          ? `Roster Scrub Complete (${importedVehicles.length} VINs): ${openUnitsCount} unit(s) flagged with open federal NHTSA recalls ($${totalBatchExposure.toLocaleString()} exposure).`
+          : `Roster Scrub Complete (${importedVehicles.length} VINs): 0 open federal NHTSA recalls detected across uploaded units.`
+      );
+    }
+
+    setIsBulkScrubbingCsv(false);
+    setBulkScrubProgress('');
+    setUploadedCsvFileName(null);
     setCsvRawText('');
     setIsImportOpen(false);
   };
@@ -1292,7 +1421,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         </div>
       </div>
 
-      {/* Live VIN Scan Result Feedback Banner */}
+      {/* Live VIN Scan / Roster Scrub Result Feedback Banner */}
       {scanFeedbackBanner && (
         <div className="p-3.5 rounded-xl bg-cyan-950/60 border border-cyan-500/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs font-mono text-cyan-200">
           <span>{scanFeedbackBanner}</span>
@@ -1446,9 +1575,9 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                     });
                     setIsImportOpen(true);
                   }}
-                  className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded border border-slate-700 transition cursor-pointer"
+                  className="px-2.5 py-1 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-xs font-bold font-mono rounded border border-emerald-500/50 transition cursor-pointer"
                 >
-                  + Import (.CSV)
+                  + Drop Roster (.CSV)
                 </button>
               </div>
             </div>
@@ -1812,41 +1941,115 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         </div>
       )}
 
-      {/* Modal 2: Bulk CSV Import with Terminal Mapping */}
+      {/* Modal 2: Drag-and-Drop Fleet Roster Uploader with Live NHTSA Batch Scrub */}
       {isImportOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-xl max-w-lg w-full p-6 shadow-2xl">
-            <h3 className="text-lg font-bold text-white mb-2">Bulk CSV VIN Roster Import</h3>
-            <p className="text-xs text-slate-400 mb-4">
-              Paste rows formatted as: <code className="text-cyan-400">VIN, Unit#, Terminal, Division</code>
-            </p>
+          <div className="bg-slate-900 border border-emerald-500/40 rounded-xl max-w-xl w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <span className="text-[10px] font-mono uppercase tracking-wider text-emerald-400 font-bold">
+                  Instant Federal NHTSA Batch Scrub
+                </span>
+                <h3 className="text-lg font-bold text-white">
+                  Upload or Paste Fleet VIN Roster (.CSV)
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Auto-detects VIN, Unit #, Terminal, and Division columns from Fleetio, Samsara, Geotab, or DOT spreadsheets and checks live federal NHTSA recalls.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isBulkScrubbingCsv}
+                onClick={() => setIsImportOpen(false)}
+                className="text-slate-400 hover:text-white text-sm font-mono cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
 
-            <textarea
-              rows={6}
-              value={csvRawText}
-              onChange={(e) => setCsvRawText(e.target.value)}
-              placeholder={`3AKJHHDR5KSKB7190, UNIT-501, Dallas Hub (TX), Southwest Division\n1FTBW2CM5KKA84112, UNIT-502, Chicago Terminal (IL), Midwest Division`}
-              className="w-full p-3 bg-slate-950 border border-slate-800 rounded-lg text-xs font-mono text-slate-200 placeholder-slate-600 focus:outline-none focus:border-cyan-500"
-            />
+            {/* Drag & Drop File Zone */}
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDraggingCsv(true);
+              }}
+              onDragLeave={() => setIsDraggingCsv(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDraggingCsv(false);
+                handleCsvFileSelected(e.dataTransfer.files?.[0]);
+              }}
+              onClick={() => csvFileInputRef.current?.click()}
+              className={`border-2 border-dashed rounded-xl p-5 text-center cursor-pointer transition ${
+                isDraggingCsv
+                  ? 'border-emerald-400 bg-emerald-950/30'
+                  : 'border-slate-700 hover:border-cyan-500/60 bg-slate-950/70'
+              }`}
+            >
+              <input
+                ref={csvFileInputRef}
+                type="file"
+                accept=".csv,.txt"
+                onChange={(e) => handleCsvFileSelected(e.target.files?.[0])}
+                className="hidden"
+              />
+              <Upload className="w-6 h-6 text-emerald-400 mx-auto mb-1.5" />
+              <p className="text-xs font-bold text-slate-200 font-mono">
+                {uploadedCsvFileName
+                  ? `Loaded: ${uploadedCsvFileName}`
+                  : 'Drag & drop your fleet .CSV file here, or click to browse'}
+              </p>
+              <p className="text-[11px] text-slate-500 mt-1">
+                Scrubs up to 25 VINs per batch directly against live NHTSA vPIC &amp; Safety Recall APIs
+              </p>
+            </div>
 
-            <div className="flex items-center justify-between mt-4">
+            <div>
+              <div className="flex items-center justify-between mb-1 text-[11px] font-mono">
+                <span className="text-slate-400">Or paste CSV / spreadsheet rows:</span>
+                <span className="text-emerald-400 font-bold">
+                  {parsedRosterRows.length} unique VIN{parsedRosterRows.length === 1 ? '' : 's'} detected
+                  {parsedRosterRows.length > 25 ? ' (scrubbing first 25)' : ''}
+                </span>
+              </div>
+              <textarea
+                rows={5}
+                value={csvRawText}
+                onChange={(e) => setCsvRawText(e.target.value)}
+                placeholder={`VIN, Unit#, Terminal, Division\n3AKJHHDR5KSKB7190, UNIT-501, Dallas Hub (TX), Southwest Division\n1FTBW2CM5KKA84112, UNIT-502, Chicago Terminal (IL), Midwest Division`}
+                className="w-full p-3 bg-slate-950 border border-slate-800 rounded-lg text-xs font-mono text-slate-200 placeholder-slate-600 focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+
+            <div className="flex items-center justify-between pt-1">
               <span className="text-[11px] text-slate-500 font-mono">
-                Remaining capacity: {availableSlots.toLocaleString()} units
+                Remaining pool slots: {availableSlots.toLocaleString()}
               </span>
               <div className="flex gap-2">
                 <button
                   type="button"
+                  disabled={isBulkScrubbingCsv}
                   onClick={() => setIsImportOpen(false)}
-                  className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded text-xs transition cursor-pointer"
+                  className="px-4 py-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-300 rounded text-xs transition cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
+                  disabled={isBulkScrubbingCsv || parsedRosterRows.length === 0}
                   onClick={handleCsvImport}
-                  className="px-4 py-2 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold rounded text-xs transition cursor-pointer"
+                  className="flex items-center gap-2 px-4 py-2 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold rounded text-xs transition cursor-pointer font-mono"
                 >
-                  Import Power Units
+                  {isBulkScrubbingCsv ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>{bulkScrubProgress || 'Scrubbing NHTSA...'}</span>
+                    </>
+                  ) : (
+                    <span>
+                      Run Live NHTSA Scrub ({Math.min(25, parsedRosterRows.length)} VINs)
+                    </span>
+                  )}
                 </button>
               </div>
             </div>
