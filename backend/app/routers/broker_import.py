@@ -492,7 +492,8 @@ async def commit_broker_schedule(payload: ScheduleCommitRequest):
             )
 
         punitive_exposure = total_open_recalls * 250000
-        safety_score = max(0, min(100, 100 - (total_open_recalls * 4)))
+        recalls_per_unit = total_open_recalls / max(1, len(enriched_vehicles))
+        safety_score = max(25, min(100, round(100 - (recalls_per_unit * 3))))
         fleet_status = "review_required" if total_open_recalls > 0 else "active"
 
         now_iso = datetime.now(timezone.utc).isoformat()
