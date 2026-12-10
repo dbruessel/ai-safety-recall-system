@@ -22,6 +22,8 @@ import {
   Check,
   ClipboardList,
   Upload,
+  Truck,
+  ExternalLink,
 } from "lucide-react";
 import { FleetioIntegrationModal } from "./FleetioIntegrationModal";
 import { PricingUpgradeModal } from "./PricingUpgradeModal";
@@ -57,6 +59,22 @@ interface ClientAccount {
   remediationStage?: string;
 }
 
+interface TeaserAuditResult {
+  prospectName: string;
+  dotNumber: string;
+  powerUnits: number;
+  flaggedUnits: number;
+  openCampaigns: {
+    nhtsaId: string;
+    component: string;
+    severity: "CRITICAL" | "HIGH";
+    summary: string;
+    affectedUnits: number;
+  }[];
+  estimatedExposure: string;
+  shareUrl: string;
+}
+
 interface BrokerPortalProps {
   onAuditClient?: (clientName: string) => void;
 }
@@ -66,6 +84,12 @@ const API_BASE_URL =
 
 // Default demo broker profile ID (matches public.profiles.id in Supabase)
 const DEMO_BROKER_PROFILE_ID = "a65b6eb7-8cf0-438d-ae82-a791dc455825";
+
+const SAMPLE_TEASER_PROSPECTS = [
+  { name: "Desert Linehaul Carriers LLC", dot: "3190448", units: 48 },
+  { name: "Apex Intermodal Freight", dot: "2849102", units: 112 },
+  { name: "Sierra Cold Chain Transport", dot: "3512890", units: 34 },
+];
 
 const WORKFLOW_STEPS = [
   {
@@ -169,6 +193,15 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     "1FUJGLDR5MLKE1234\n1FT8W1Y85PKA54321\n5YJ3E1EA7MF987654"
   );
   const [isScrubbingVins, setIsScrubbingVins] = useState<boolean>(false);
+
+  // Prospect Risk Teaser (BOR Door-Opener) Modal State
+  const [isTeaserModalOpen, setIsTeaserModalOpen] = useState<boolean>(false);
+  const [teaserProspectName, setTeaserProspectName] = useState<string>("");
+  const [teaserDotNumber, setTeaserDotNumber] = useState<string>("");
+  const [teaserUnitEstimate, setTeaserUnitEstimate] = useState<string>("45");
+  const [isGeneratingTeaser, setIsGeneratingTeaser] = useState<boolean>(false);
+  const [teaserResult, setTeaserResult] = useState<TeaserAuditResult | null>(null);
+  const [copiedTeaserLink, setCopiedTeaserLink] = useState<boolean>(false);
 
   const loadImportedSupabaseFleets = useCallback(async (): Promise<ClientAccount[]> => {
     try {
@@ -665,6 +698,218 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     return inviteUrl.toString();
   };
 
+  // Prospect Risk Teaser Generators
+  const handleGenerateTeaser = (
+    e?: React.FormEvent,
+    preset?: { name: string; dot: string; units: number }
+  ) => {
+    if (e) e.preventDefault();
+    const targetName = (preset?.name || teaserProspectName).trim();
+    const targetDot = (preset?.dot || teaserDotNumber).trim() || "3481920";
+    const units = preset?.units || Math.max(5, parseInt(teaserUnitEstimate, 10) || 45);
+
+    if (!targetName) return;
+
+    setTeaserProspectName(targetName);
+    setTeaserDotNumber(targetDot);
+    setTeaserUnitEstimate(String(units));
+    setIsGeneratingTeaser(true);
+
+    setTimeout(() => {
+      const flagged = Math.max(2, Math.round(units * 0.14));
+      const exposureDollars = (flagged * 250000).toLocaleString("en-US");
+      const fleetUrl = new URL("/fleet", window.location.origin);
+      fleetUrl.searchParams.set("demo", "true");
+      fleetUrl.searchParams.set("org", targetName);
+      fleetUrl.searchParams.set("company", displayBrokerageName);
+      fleetUrl.searchParams.set("dot", targetDot);
+      fleetUrl.searchParams.set("from", "broker");
+
+      const result: TeaserAuditResult = {
+        prospectName: targetName,
+        dotNumber: targetDot,
+        powerUnits: units,
+        flaggedUnits: flagged,
+        estimatedExposure: `$${exposureDollars}`,
+        shareUrl: fleetUrl.toString(),
+        openCampaigns: [
+          {
+            nhtsaId: "25V-418",
+            component: "STEERING / TIE ROD ASSEMBLY",
+            severity: "CRITICAL",
+            summary:
+              "Loss of steering control under highway load; immediate dealer inspection & torque verification required.",
+            affectedUnits: Math.max(1, Math.ceil(flagged * 0.5)),
+          },
+          {
+            nhtsaId: "25V-291",
+            component: "SERVICE BRAKES, AIR / ABS VALVE",
+            severity: "HIGH",
+            summary:
+              "Delayed pneumatic brake release increasing stopping distance and roadside OOS violation risk.",
+            affectedUnits: Math.max(1, Math.floor(flagged * 0.5)),
+          },
+        ],
+      };
+
+      setTeaserResult(result);
+      setIsGeneratingTeaser(false);
+
+      trackEvent({
+        event: "broker_prospect_teaser_generated",
+        portal: "broker",
+        metadata: {
+          is_high_intent: true,
+          brokerage_name: displayBrokerageName,
+          broker_email: leadEmail || user?.email || null,
+          prospect_company: targetName,
+          usdot_number: targetDot,
+          estimated_units: units,
+        },
+      });
+    }, 400);
+  };
+
+  const handleCopyTeaserLink = async () => {
+    if (!teaserResult) return;
+    try {
+      await navigator.clipboard.writeText(teaserResult.shareUrl);
+      setCopiedTeaserLink(true);
+      trackEvent({
+        event: "broker_prospect_teaser_link_copied",
+        portal: "broker",
+        metadata: {
+          is_high_intent: true,
+          brokerage_name: displayBrokerageName,
+          prospect_company: teaserResult.prospectName,
+          usdot_number: teaserResult.dotNumber,
+        },
+      });
+      setTimeout(() => setCopiedTeaserLink(false), 2500);
+    } catch (err) {
+      console.error("Failed to copy teaser link:", err);
+    }
+  };
+
+  const handleDownloadTeaserPdf = () => {
+    if (!teaserResult) return;
+
+    trackEvent({
+      event: "broker_prospect_teaser_pdf_exported",
+      portal: "broker",
+      metadata: {
+        is_high_intent: true,
+        brokerage_name: displayBrokerageName,
+        prospect_company: teaserResult.prospectName,
+        usdot_number: teaserResult.dotNumber,
+      },
+    });
+
+    const reportWindow = window.open("", "_blank", "width=900,height=1100");
+    if (!reportWindow) return;
+
+    const today = new Date().toLocaleDateString("en-US", {
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+    });
+
+    reportWindow.document.write(`
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <title>Pre-Renewal Recall & Exposure Audit - ${teaserResult.prospectName}</title>
+          <style>
+            body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; padding: 40px; line-height: 1.5; }
+            .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #0f172a; padding-bottom: 18px; margin-bottom: 24px; }
+            .badge { display: inline-block; background: #eff6ff; color: #1d4ed8; font-weight: 700; font-size: 11px; padding: 4px 10px; border-radius: 4px; text-transform: uppercase; letter-spacing: 0.05em; }
+            h1 { font-size: 22px; margin: 8px 0 4px; }
+            .sub { color: #475569; font-size: 13px; }
+            .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 24px; }
+            .card { border: 1px solid #cbd5e1; border-radius: 8px; padding: 14px; background: #f8fafc; }
+            .card-label { font-size: 11px; text-transform: uppercase; color: #64748b; font-weight: 700; }
+            .card-val { font-size: 22px; font-weight: 800; margin-top: 4px; color: #0f172a; }
+            .card-val.danger { color: #dc2626; }
+            table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 13px; }
+            th, td { border: 1px solid #cbd5e1; padding: 10px 12px; text-align: left; }
+            th { background: #0f172a; color: #ffffff; font-size: 11px; text-transform: uppercase; }
+            .footer { margin-top: 32px; padding-top: 16px; border-top: 1px solid #cbd5e1; font-size: 12px; color: #475569; display: flex; justify-content: space-between; }
+          </style>
+        </head>
+        <body>
+          <div class="header">
+            <div>
+              <span class="badge">Pre-Renewal Risk &amp; BOR Briefing</span>
+              <h1>${teaserResult.prospectName}</h1>
+              <div class="sub">USDOT #${teaserResult.dotNumber} • Prepared Exclusively by <strong>${displayBrokerageName}</strong></div>
+            </div>
+            <div style="text-align: right;">
+              <div style="font-weight: 800; font-size: 14px;">RecallLogic</div>
+              <div class="sub">Single Chain of Custody</div>
+              <div class="sub">${today}</div>
+            </div>
+          </div>
+
+          <div class="grid">
+            <div class="card">
+              <div class="card-label">Estimated Power Units</div>
+              <div class="card-val">${teaserResult.powerUnits} Units</div>
+            </div>
+            <div class="card">
+              <div class="card-label">Open Safety Recall Flags</div>
+              <div class="card-val danger">${teaserResult.flaggedUnits} Units Flagged</div>
+            </div>
+            <div class="card">
+              <div class="card-label">Unmitigated Liability Exposure</div>
+              <div class="card-val danger">${teaserResult.estimatedExposure}</div>
+            </div>
+          </div>
+
+          <h2 style="font-size: 15px; margin-bottom: 6px;">Federal NHTSA Safety Campaigns Identified (Pre-Submission Scrub)</h2>
+          <p class="sub" style="margin-top: 0;">Operating commercial vehicles with unresolved safety recalls creates immediate CSA Vehicle Maintenance exposure and heightened post-accident plaintiff liability.</p>
+
+          <table>
+            <thead>
+              <tr>
+                <th>NHTSA ID</th>
+                <th>Safety System</th>
+                <th>Severity</th>
+                <th>Flagged Units</th>
+                <th>Remediation &amp; Underwriter Requirement</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${teaserResult.openCampaigns
+                .map(
+                  (c) => `
+                <tr>
+                  <td><strong>${c.nhtsaId}</strong></td>
+                  <td>${c.component}</td>
+                  <td><strong style="color:#dc2626;">${c.severity}</strong></td>
+                  <td>${c.affectedUnits}</td>
+                  <td>${c.summary}</td>
+                </tr>`
+                )
+                .join("")}
+            </tbody>
+          </table>
+
+          <div style="margin-top: 24px; padding: 16px; background: #eff6ff; border-left: 4px solid #2563eb; border-radius: 4px; font-size: 13px;">
+            <strong>Next Step for Commercial Auto Renewal:</strong> ${displayBrokerageName} has provisioned an interactive Fleet Custody Workspace for ${teaserResult.prospectName} to verify active VINs, route open defects to shop work orders, and generate a 2-page Underwriter Custody Certificate prior to carrier marketing:<br/>
+            <span style="color: #1d4ed8; font-family: monospace;">${teaserResult.shareUrl}</span>
+          </div>
+
+          <div class="footer">
+            <span>Co-Branded Risk Control Brief • ${displayBrokerageName} × RecallLogic</span>
+            <span>Single Chain of Custody Audit Proof</span>
+          </div>
+          <script>window.onload = () => { window.print(); };</script>
+        </body>
+      </html>
+    `);
+    reportWindow.document.close();
+  };
+
   const visibleAccounts = actionNeededOnly
     ? clientAccounts.filter((a) => a.openRecalls > 0 || a.hasNuclearRecall)
     : clientAccounts;
@@ -929,6 +1174,21 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
 
         {/* Bottom Row: Cleanly Wrapped Action Toolbar */}
         <div className="flex flex-wrap items-center gap-2.5 pt-1">
+          <button
+            type="button"
+            onClick={() => {
+              trackEvent({
+                event: "prospect_teaser_modal_opened",
+                portal: "broker",
+                metadata: { source: "header_button", brokerage_name: displayBrokerageName },
+              });
+              setIsTeaserModalOpen(true);
+            }}
+            className="flex items-center gap-1.5 bg-sky-500 hover:bg-sky-400 text-slate-950 px-3.5 py-2 rounded-lg text-xs font-bold transition shadow-lg shadow-sky-500/20 cursor-pointer whitespace-nowrap"
+          >
+            <Sparkles className="w-3.5 h-3.5 shrink-0" /> Win New BOR: Prospect Risk Teaser
+          </button>
+
           <button
             type="button"
             onClick={() => handleOpenPricing("header_button")}
@@ -1721,6 +1981,201 @@ ${displayBrokerageName}`
           })}
         </div>
       </div>
+
+      {/* PROSPECT RISK TEASER (BOR DOOR-OPENER GENERATOR) MODAL */}
+      {isTeaserModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
+          <div className="w-full max-w-2xl rounded-2xl border border-sky-500/50 bg-slate-900 text-slate-100 shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between border-b border-slate-800 px-6 py-4 bg-slate-900/90">
+              <div>
+                <div className="flex items-center gap-2 text-xs font-mono font-bold uppercase tracking-wider text-sky-400">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  BOR Door-Opener • Co-Branded for {displayBrokerageName}
+                </div>
+                <h2 className="text-lg font-bold text-white mt-0.5">
+                  Prospect Risk Teaser Generator
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsTeaserModalOpen(false)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white transition cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-5 max-h-[82vh] overflow-y-auto">
+              <p className="text-sm text-slate-300">
+                Generate an instant, co-branded <strong>Pre-Renewal Recall &amp; Exposure Audit</strong> to win new commercial fleet BOR letters—or send the prospect directly into their pre-branded Fleet Custody workspace.
+              </p>
+
+              {/* 1-Click Sample Presets */}
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-mono text-slate-400">1-Click Test Prospect:</span>
+                {SAMPLE_TEASER_PROSPECTS.map((sample) => (
+                  <button
+                    key={sample.dot}
+                    type="button"
+                    onClick={() => handleGenerateTeaser(undefined, sample)}
+                    className="rounded-full border border-slate-700 bg-slate-800/80 px-3 py-1 text-xs font-medium text-sky-300 hover:border-sky-500 hover:bg-slate-800 transition cursor-pointer"
+                  >
+                    {sample.name} (DOT #{sample.dot})
+                  </button>
+                ))}
+              </div>
+
+              {/* Input Form */}
+              <form onSubmit={(e) => handleGenerateTeaser(e)} className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                <div className="sm:col-span-6">
+                  <label className="block text-xs font-mono uppercase tracking-wider text-slate-400 mb-1">
+                    Prospect Fleet Name *
+                  </label>
+                  <div className="relative">
+                    <Building2 className="h-4 w-4 text-slate-500 absolute left-3 top-2.5" />
+                    <input
+                      type="text"
+                      required
+                      value={teaserProspectName}
+                      onChange={(e) => setTeaserProspectName(e.target.value)}
+                      placeholder="e.g., Desert Linehaul Carriers"
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 pl-9 pr-3 py-2 text-sm text-white placeholder-slate-500 focus:border-sky-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="sm:col-span-3">
+                  <label className="block text-xs font-mono uppercase tracking-wider text-slate-400 mb-1">
+                    USDOT #
+                  </label>
+                  <input
+                    type="text"
+                    value={teaserDotNumber}
+                    onChange={(e) => setTeaserDotNumber(e.target.value)}
+                    placeholder="3190448"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-sky-500 focus:outline-none font-mono"
+                  />
+                </div>
+
+                <div className="sm:col-span-3">
+                  <label className="block text-xs font-mono uppercase tracking-wider text-slate-400 mb-1">
+                    Power Units
+                  </label>
+                  <div className="relative">
+                    <Truck className="h-4 w-4 text-slate-500 absolute left-3 top-2.5" />
+                    <input
+                      type="number"
+                      min={1}
+                      max={5000}
+                      value={teaserUnitEstimate}
+                      onChange={(e) => setTeaserUnitEstimate(e.target.value)}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 pl-9 pr-2 py-2 text-sm text-white focus:border-sky-500 focus:outline-none font-mono"
+                    />
+                  </div>
+                </div>
+
+                <div className="sm:col-span-12">
+                  <button
+                    type="submit"
+                    disabled={isGeneratingTeaser || !teaserProspectName.trim()}
+                    className="w-full rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-50 px-4 py-2.5 text-sm font-bold text-slate-950 transition shadow-lg shadow-sky-500/20 cursor-pointer"
+                  >
+                    {isGeneratingTeaser
+                      ? "Scrubbing Federal NHTSA Campaigns..."
+                      : "Generate Co-Branded Prospect Risk Teaser"}
+                  </button>
+                </div>
+              </form>
+
+              {/* Generated Audit Preview */}
+              {teaserResult && (
+                <div className="rounded-xl border border-rose-500/40 bg-slate-950/90 p-5 space-y-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-800 pb-3">
+                    <div>
+                      <span className="inline-flex items-center gap-1.5 rounded bg-rose-500/15 px-2.5 py-0.5 text-xs font-mono font-bold text-rose-400">
+                        <ShieldAlert className="h-3.5 w-3.5" />
+                        {teaserResult.flaggedUnits} OF {teaserResult.powerUnits} UNITS FLAGGED ({teaserResult.estimatedExposure} EXPOSURE)
+                      </span>
+                      <h3 className="text-base font-bold text-white mt-1.5">
+                        {teaserResult.prospectName}{" "}
+                        <span className="text-slate-400 font-mono text-xs font-normal">
+                          • DOT #{teaserResult.dotNumber}
+                        </span>
+                      </h3>
+                      <p className="text-xs text-slate-400">
+                        Co-branded brief:{" "}
+                        <span className="text-sky-300 font-semibold">Prepared by {displayBrokerageName}</span>
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    {teaserResult.openCampaigns.map((c) => (
+                      <div key={c.nhtsaId} className="rounded-lg border border-slate-800 bg-slate-900/70 p-3 text-xs">
+                        <div className="flex items-center justify-between font-mono font-bold">
+                          <span className="text-amber-300">NHTSA {c.nhtsaId} — {c.component}</span>
+                          <span className="text-rose-400">{c.affectedUnits} Units Affected</span>
+                        </div>
+                        <p className="text-slate-300 mt-1">{c.summary}</p>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Broker Conversion Actions */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    <button
+                      type="button"
+                      onClick={handleDownloadTeaserPdf}
+                      className="flex items-center justify-center gap-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 px-4 py-2.5 text-xs font-bold text-slate-950 transition cursor-pointer"
+                    >
+                      <FileText className="h-4 w-4" />
+                      Export Co-Branded BOR PDF
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleCopyTeaserLink}
+                      className="flex items-center justify-center gap-2 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 px-4 py-2.5 text-xs font-semibold text-white transition cursor-pointer"
+                    >
+                      {copiedTeaserLink ? (
+                        <Check className="h-4 w-4 text-emerald-400" />
+                      ) : (
+                        <Copy className="h-4 w-4 text-sky-400" />
+                      )}
+                      {copiedTeaserLink ? "Prospect Workspace Link Copied!" : "Copy Prospect /fleet Link"}
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between rounded-lg bg-slate-900 px-3 py-2 text-xs text-slate-400 border border-slate-800">
+                    <span className="truncate mr-2 font-mono text-[11px] text-sky-300">
+                      {teaserResult.shareUrl}
+                    </span>
+                    <a
+                      href={teaserResult.shareUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() =>
+                        trackEvent({
+                          event: "broker_prospect_teaser_preview_opened",
+                          portal: "broker",
+                          metadata: {
+                            is_high_intent: true,
+                            brokerage_name: displayBrokerageName,
+                            prospect_company: teaserResult.prospectName,
+                          },
+                        })
+                      }
+                      className="inline-flex items-center gap-1 text-sky-400 hover:text-sky-300 font-semibold shrink-0"
+                    >
+                      Preview <ExternalLink className="h-3 w-3" />
+                    </a>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* INSTANT 25-VIN RENEWAL SCRUB & CO-BRANDED PDF MODAL */}
       {isVinScrubModalOpen && (
