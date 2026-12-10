@@ -258,6 +258,28 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       sanitizedCompany.includes("{{") ||
       sanitizedCompany.includes("}}");
 
+    const formatDomainToBrokerage = (emailStr: string): string => {
+      const domain = emailStr.split("@")[1]?.toLowerCase() || "";
+      const freeDomains = new Set([
+        "gmail.com",
+        "yahoo.com",
+        "outlook.com",
+        "hotmail.com",
+        "aol.com",
+        "icloud.com",
+        "live.com",
+        "msn.com",
+      ]);
+      if (!domain || freeDomains.has(domain)) return "";
+
+      const root = domain.split(".")[0].replace(/[-_]+/g, " ").trim();
+      if (!root) return "";
+
+      return root.length <= 5
+        ? root.toUpperCase()
+        : root.replace(/\b\w/g, (c) => c.toUpperCase());
+    };
+
     const sessionCompany = (sessionStorage.getItem("rl_prospect_company") || "").trim();
     const sessionEmail = (sessionStorage.getItem("rl_prospect_email") || "").trim().toLowerCase();
 
@@ -273,33 +295,53 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
 
     if (paramEmail && paramEmail.includes("@") && !paramEmail.includes("{{")) {
       const cleanEmail = paramEmail.replace(/[\]\)]+$/g, "").trim().toLowerCase();
-      const cleanCompany = !isUnreplacedTemplateVar
-        ? sanitizedCompany
-        : sessionCompany || "Independent Brokerage / MGA";
       setLeadEmail(cleanEmail);
-      setLeadBrokerage(cleanCompany);
+      sessionStorage.setItem("rl_prospect_email", cleanEmail);
 
-      supabase
-        .from("broker_leads")
-        .upsert(
+      (async () => {
+        const { data: existingLead } = await supabase
+          .from("broker_leads")
+          .select("brokerage_name")
+          .eq("email", cleanEmail)
+          .maybeSingle();
+
+        const storedName = existingLead?.brokerage_name?.trim();
+        const hasStoredRealName =
+          storedName &&
+          storedName !== "Independent Brokerage / MGA" &&
+          storedName !== "Independent Brokerage";
+
+        const derivedFromDomain = formatDomainToBrokerage(cleanEmail);
+        const resolvedCompany = !isUnreplacedTemplateVar
+          ? sanitizedCompany
+          : hasStoredRealName
+          ? storedName
+          : sessionCompany || derivedFromDomain || "Independent Brokerage / MGA";
+
+        setLeadBrokerage(resolvedCompany);
+        if (resolvedCompany !== "Independent Brokerage / MGA") {
+          sessionStorage.setItem("rl_prospect_company", resolvedCompany);
+        }
+
+        const { error } = await supabase.from("broker_leads").upsert(
           {
             email: cleanEmail,
-            brokerage_name: cleanCompany,
+            brokerage_name: resolvedCompany,
             portfolio_size: "Sandbox Click",
           },
-          { onConflict: "email", ignoreDuplicates: true }
-        )
-        .then(({ error }) => {
-          if (error) {
-            console.error("Auto broker_leads capture failed:", error);
-          } else {
-            trackEvent({
-              event: "broker_lead_auto_captured",
-              portal: "broker",
-              metadata: { email: cleanEmail, brokerage_name: cleanCompany },
-            });
-          }
-        });
+          { onConflict: "email" }
+        );
+
+        if (error) {
+          console.error("Auto broker_leads capture failed:", error);
+        } else {
+          trackEvent({
+            event: "broker_lead_auto_captured",
+            portal: "broker",
+            metadata: { email: cleanEmail, brokerage_name: resolvedCompany },
+          });
+        }
+      })();
     }
 
     const fetchBrokerPortfolio = async () => {
