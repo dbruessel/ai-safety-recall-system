@@ -24,14 +24,27 @@ from supabase import Client, create_client
 
 router = APIRouter(prefix="/api/broker", tags=["Broker Schedule Importer"])
 
-SUPABASE_URL = os.getenv("SUPABASE_URL", "")
-SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY") or os.getenv("SUPABASE_ANON_KEY", "")
-
 
 def get_supabase() -> Client:
-    if not SUPABASE_URL or not SUPABASE_KEY:
-        raise HTTPException(status_code=500, detail="Supabase credentials not configured on server.")
-    return create_client(SUPABASE_URL, SUPABASE_KEY)
+    url = (
+        os.getenv("SUPABASE_URL")
+        or os.getenv("VITE_SUPABASE_URL")
+        or ""
+    ).strip()
+    key = (
+        os.getenv("SUPABASE_SERVICE_KEY")
+        or os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+        or os.getenv("SUPABASE_KEY")
+        or os.getenv("SUPABASE_ANON_KEY")
+        or ""
+    ).strip()
+
+    if not url or not key:
+        raise HTTPException(
+            status_code=500,
+            detail="Supabase credentials not configured on server.",
+        )
+    return create_client(url, key)
 
 
 # ---------------------------------------------------------------------------
@@ -132,7 +145,17 @@ def _extract_rows_from_table(headers: List[str], rows: List[List[Any]]) -> List[
 
 def parse_csv_bytes(content: bytes) -> List[Dict[str, Any]]:
     text = content.decode("utf-8-sig", errors="replace")
-    sample = "\n".join(text.splitlines()[:5])
+
+    # Unwrap lines where an entire CSV row was wrapped in outer quotes by Excel/Notepad
+    cleaned_lines = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith('"') and stripped.endswith('"') and "," in stripped:
+            stripped = stripped[1:-1].replace('""', '"')
+        cleaned_lines.append(stripped)
+    text = "\n".join(cleaned_lines)
+
+    sample = "\n".join(cleaned_lines[:5])
 
     # Auto-detect delimiter (tab, semicolon, pipe, or comma)
     delimiter = ","
