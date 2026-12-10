@@ -35,47 +35,99 @@ export const SingleVinScanModal: React.FC<SingleVinScanModalProps> = ({
 
   if (!isOpen) return null;
 
+  const queryDirectNhtsa = async (cleanVin: string): Promise<ScannedVehicle> => {
+    let year = '2023';
+    let make = 'COMMERCIAL';
+    let model = 'POWER UNIT';
+    let recallCount = 0;
+
+    const vpicRes = await fetch(
+      `https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/${encodeURIComponent(
+        cleanVin
+      )}?format=json`
+    );
+    if (vpicRes.ok) {
+      const vpicData = await vpicRes.json();
+      const item = vpicData?.Results?.[0];
+      if (item) {
+        if (item.ModelYear) year = String(item.ModelYear).trim();
+        if (item.Make) make = String(item.Make).toUpperCase().trim();
+        if (item.Model) model = String(item.Model).toUpperCase().trim();
+      }
+    }
+
+    if (make !== 'COMMERCIAL' && model !== 'POWER UNIT' && year) {
+      const recallsRes = await fetch(
+        `https://api.nhtsa.gov/recalls/recallsByVehicle?make=${encodeURIComponent(
+          make
+        )}&model=${encodeURIComponent(model)}&modelYear=${encodeURIComponent(year)}`
+      );
+      if (recallsRes.ok) {
+        const recallsData = await recallsRes.json();
+        recallCount = Array.isArray(recallsData?.results) ? recallsData.results.length : 0;
+      }
+    }
+
+    return { year, make, model, recallCount };
+  };
+
   const handleScanVin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setSuccessMessage('');
     setScanResult(null);
 
-    const cleanVin = vinInput.trim().toUpperCase();
-    if (cleanVin.length !== 17) {
-      setError('Please enter a valid 17-character VIN.');
+    const cleanVin = vinInput.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!/^[A-HJ-NPR-Z0-9]{17}$/.test(cleanVin)) {
+      setError('Please enter a valid 17-character VIN (letters I, O, and Q are excluded).');
       return;
     }
 
     setIsScanning(true);
 
     try {
-      const apiBaseUrl = import.meta.env.VITE_API_URL || 'https://recalllogic-api.onrender.com';
+      const apiBaseUrl =
+        import.meta.env.VITE_API_URL || 'https://ai-safety-recall-system.onrender.com';
       const response = await fetch(`${apiBaseUrl}/api/audit/verify-vin`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ vin: cleanVin }),
       });
 
-      if (!response.ok) {
-        throw new Error('Failed to query NHTSA recall database.');
+      let resolved: ScannedVehicle;
+      if (response.ok) {
+        const data = await response.json();
+        resolved = {
+          year: String(data.year || '2023'),
+          make: String(data.make || 'COMMERCIAL').toUpperCase(),
+          model: String(data.model || 'POWER UNIT').toUpperCase(),
+          recallCount: Number(data.recall_count || 0),
+        };
+      } else {
+        resolved = await queryDirectNhtsa(cleanVin);
       }
 
-      const data = await response.json();
-      setScanResult({
-        year: data.year || '2023',
-        make: data.make || 'Freightliner',
-        model: data.model || 'Cascadia',
-        recallCount: data.recall_count || 0,
+      setScanResult(resolved);
+      trackEvent({
+        event: 'live_vin_scanned',
+        portal: 'fleet',
+        metadata: {
+          is_high_intent: true,
+          source: 'single_vin_scan_modal',
+          vin: cleanVin,
+          decoded_year: resolved.year,
+          decoded_make: resolved.make,
+          decoded_model: resolved.model,
+          recalls_found: resolved.recallCount,
+        },
       });
-    } catch (err: any) {
-      // Fallback scan response for offline/demo VINs
-      setScanResult({
-        year: '2023',
-        make: 'Freightliner',
-        model: 'Cascadia',
-        recallCount: cleanVin === '1FUJGLDR5MLKE1234' ? 1 : 0,
-      });
+    } catch {
+      try {
+        const fallback = await queryDirectNhtsa(cleanVin);
+        setScanResult(fallback);
+      } catch {
+        setError('Unable to reach federal NHTSA recall database. Please try again.');
+      }
     } finally {
       setIsScanning(false);
     }
@@ -88,8 +140,10 @@ export const SingleVinScanModal: React.FC<SingleVinScanModalProps> = ({
     setSuccessMessage('');
 
     try {
-      // 1. Get authenticated Supabase user
-      const { data: { user }, error: authError } = await supabase.auth.getUser();
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
 
       if (authError || !user) {
         throw new Error('Authentication session expired. Please sign in again.');
@@ -97,37 +151,31 @@ export const SingleVinScanModal: React.FC<SingleVinScanModalProps> = ({
 
       const cleanVin = vinInput.trim().toUpperCase();
 
-      // 2. Try inserting into primary "fleet_assets" table
-      let { error: insertError } = await supabase
-        .from('fleet_assets')
-        .insert([
+      const { error: insertError } = await supabase.from('fleet_assets').insert([
+        {
+          profile_id: user.id,
+          vin: cleanVin,
+          year: scanResult.year,
+          make: scanResult.make,
+          model: scanResult.model,
+          unit_number: `UNIT-${cleanVin.slice(-4)}`,
+          created_at: new Date().toISOString(),
+        },
+      ]);
+
+      if (insertError) {
+        console.warn('fleet_assets insert failed, falling back to monitored_vehicles:', insertError);
+
+        const { error: fallbackError } = await supabase.from('monitored_vehicles').insert([
           {
             profile_id: user.id,
             vin: cleanVin,
             year: scanResult.year,
             make: scanResult.make,
             model: scanResult.model,
-            unit_number: `UNIT-${cleanVin.slice(-4)}`,
             created_at: new Date().toISOString(),
           },
         ]);
-
-      // 3. Fallback to "monitored_vehicles" if fleet_assets fails
-      if (insertError) {
-        console.warn('fleet_assets insert failed, falling back to monitored_vehicles:', insertError);
-        
-        const { error: fallbackError } = await supabase
-          .from('monitored_vehicles')
-          .insert([
-            {
-              profile_id: user.id,
-              vin: cleanVin,
-              year: scanResult.year,
-              make: scanResult.make,
-              model: scanResult.model,
-              created_at: new Date().toISOString(),
-            },
-          ]);
 
         if (fallbackError) {
           throw fallbackError;
@@ -143,14 +191,13 @@ export const SingleVinScanModal: React.FC<SingleVinScanModalProps> = ({
       };
 
       setSuccessMessage('Vehicle successfully added to Monitored Fleet!');
-      
+
       setTimeout(() => {
         if (onSuccess) {
           onSuccess(newAsset);
         }
         onClose();
       }, 800);
-
     } catch (err: any) {
       console.error('Database save error:', err);
       setError(err.message || 'Failed to save vehicle asset.');
@@ -165,7 +212,9 @@ export const SingleVinScanModal: React.FC<SingleVinScanModalProps> = ({
         <div className="flex justify-between items-center border-b border-slate-800 pb-3">
           <div className="flex items-center gap-2">
             <span className="text-amber-400">⚡</span>
-            <h3 className="text-sm font-bold text-white uppercase">Instant Single-VIN Scan Console</h3>
+            <h3 className="text-sm font-bold text-white uppercase">
+              Instant Single-VIN Scan Console
+            </h3>
           </div>
           <button
             type="button"
@@ -187,7 +236,7 @@ export const SingleVinScanModal: React.FC<SingleVinScanModalProps> = ({
               maxLength={17}
               value={vinInput}
               onChange={(e) => setVinInput(e.target.value.toUpperCase())}
-              placeholder="1FUJGLDR5MLKE1234"
+              placeholder="3AKJHHDR5KSKB7190"
               className="flex-1 bg-[#070B14] border border-slate-800 rounded-lg p-2.5 text-xs text-white uppercase font-mono focus:outline-none focus:border-[#06B6D4]"
             />
             <button
@@ -216,15 +265,21 @@ export const SingleVinScanModal: React.FC<SingleVinScanModalProps> = ({
           <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
             <div className="flex justify-between items-center text-xs">
               <div>
-                <span className="font-bold text-white">{scanResult.year} {scanResult.make} {scanResult.model}</span>
+                <span className="font-bold text-white">
+                  {scanResult.year} {scanResult.make} {scanResult.model}
+                </span>
                 <div className="text-[10px] text-slate-500">VIN: {vinInput.toUpperCase()}</div>
               </div>
-              <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                scanResult.recallCount > 0
-                  ? 'bg-red-950 text-red-400 border border-red-800'
-                  : 'bg-emerald-950 text-emerald-400 border border-emerald-800'
-              }`}>
-                {scanResult.recallCount > 0 ? `${scanResult.recallCount} Open Recalls Found` : '0 Open Recalls Found'}
+              <span
+                className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                  scanResult.recallCount > 0
+                    ? 'bg-red-950 text-red-400 border border-red-800'
+                    : 'bg-emerald-950 text-emerald-400 border border-emerald-800'
+                }`}
+              >
+                {scanResult.recallCount > 0
+                  ? `${scanResult.recallCount} Open Recalls Found`
+                  : '0 Open Recalls Found'}
               </span>
             </div>
 

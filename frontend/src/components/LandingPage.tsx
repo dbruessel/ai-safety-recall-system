@@ -10,6 +10,18 @@ import {
 
 const CAMPAIGN_G_ID = 'campaign_g_warm_brokers_pilot';
 
+const SAMPLE_COMMERCIAL_VINS =
+  '3AKJHHDR5KSKB7190\n1FTBW2CM5KKA84112\n4V4NC9EHXKN904821';
+
+const VIN_17_REGEX = /\b[A-HJ-NPR-Z0-9]{17}\b/g;
+
+function extractSmartVinsFromText(raw: string): string[] {
+  const fromParser = parseVinBatch(raw);
+  const regexMatches = (raw.toUpperCase().match(VIN_17_REGEX) || []);
+  const combined = Array.from(new Set([...fromParser, ...regexMatches]));
+  return combined.slice(0, 25);
+}
+
 export interface LandingPageProps {
   onSignIn: () => void;
   onSelectTier?: (
@@ -163,15 +175,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [ingestMode, setIngestMode] = useState<'paste' | 'upload'>('paste');
   const [auditAccountName, setAuditAccountName] = useState<string>('');
   const [auditBrokerName, setAuditBrokerName] = useState<string>('');
-  const [pastedText, setPastedText] = useState<string>(
-    '1FUJGLDR5MLKE1234\n1FT8W1Y85PKA54321\n4V4NC9EH5LN248192'
-  );
+  const [pastedText, setPastedText] = useState<string>(SAMPLE_COMMERCIAL_VINS);
   const [auditedTasks, setAuditedTasks] = useState<PdfVehicleTask[] | null>(null);
   const [isAuditing, setIsAuditing] = useState<boolean>(false);
   const [scanError, setScanError] = useState<string>('');
   const [isDragging, setIsDragging] = useState<boolean>(false);
 
-  const parsedVins = parseVinBatch(pastedText);
+  const parsedVins = extractSmartVinsFromText(pastedText);
 
   useEffect(() => {
     trackEvent({
@@ -187,8 +197,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     ).trim();
     const urlSource = (fallbackParams.get('utm_source') || '').trim();
     const urlMedium = (fallbackParams.get('utm_medium') || '').trim();
-    const urlBroker = (
+    const urlBroker = decodeURIComponent(
       fallbackParams.get('broker_name') || fallbackParams.get('broker') || ''
+    ).trim();
+    const urlFleet = decodeURIComponent(
+      fallbackParams.get('fleet') || fallbackParams.get('org') || ''
     ).trim();
 
     if (urlCampaign) {
@@ -207,6 +220,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       sessionStorage.setItem('rl_referring_broker', urlBroker);
       localStorage.setItem('rl_referring_broker', urlBroker);
       sessionStorage.setItem('broker_name', urlBroker);
+      setAuditBrokerName(urlBroker);
+    }
+    if (urlFleet && !urlFleet.includes('{{')) {
+      setAuditAccountName(urlFleet);
+      setCompanyName(urlFleet);
+      setActivePersona('fleet');
     }
 
     const fallbackEmail = (fallbackParams.get('email') || fallbackParams.get(';email') || '')
@@ -227,7 +246,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     if (fallbackCompany && !fallbackCompany.includes('{{')) {
       setBrokerageName(fallbackCompany);
       setCompanyName(fallbackCompany);
-      setAuditBrokerName(fallbackCompany);
+      if (!urlBroker) {
+        setAuditBrokerName(fallbackCompany);
+      }
     }
 
     captureOutboundLead('landing', 'Landing Page Click').then(
@@ -245,7 +266,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         if (cleanCompany && !cleanCompany.includes('{{')) {
           setBrokerageName(cleanCompany);
           setCompanyName(cleanCompany);
-          setAuditBrokerName(cleanCompany);
+          setAuditBrokerName((prev) => prev || cleanCompany);
         }
       }
     );
@@ -324,6 +345,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       totalExposure,
     };
   }, [auditedTasks]);
+
+  const liveFleetWorkspaceUrl = React.useMemo(() => {
+    const targetFleet =
+      auditAccountName.trim() || companyName.trim() || 'Prospective Commercial Fleet';
+    const targetBroker = auditBrokerName.trim() || brokerageName.trim();
+    const url = new URL('/fleet', window.location.origin);
+    url.searchParams.set('demo', 'true');
+    url.searchParams.set('org', targetFleet);
+    if (targetBroker) {
+      url.searchParams.set('broker', targetBroker);
+    }
+    return `${url.pathname}${url.search}`;
+  }, [auditAccountName, companyName, auditBrokerName, brokerageName]);
 
   const jumpToPersonaAndAudit = (persona: 'broker' | 'fleet') => {
     setActivePersona(persona);
@@ -446,10 +480,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
   const runLiveVinBatchAudit = async (rawInput: string, exportPdfImmediately: boolean) => {
     setScanError('');
-    const uniqueVins = parseVinBatch(rawInput);
+    const uniqueVins = extractSmartVinsFromText(rawInput);
 
     if (uniqueVins.length === 0) {
-      setScanError('No valid 17-character VINs found. Paste up to 25 VINs and try again.');
+      setScanError('No valid 17-character VINs found. Paste or upload up to 25 VINs and try again.');
       return;
     }
 
@@ -464,6 +498,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       event: 'vin_audit_submitted',
       portal: 'landing',
       metadata: {
+        is_high_intent: true,
         vin_count: uniqueVins.length,
         account_name: targetAccount,
         brokerage_name: targetBroker || 'direct',
@@ -486,6 +521,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         event: 'certificate_exported',
         portal: 'landing',
         metadata: {
+          is_high_intent: true,
           vin_count: uniqueVins.length,
           open_recalls: openCount,
           account_name: targetAccount,
@@ -526,7 +562,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const processVinFile = async (file: File) => {
     try {
       const text = await file.text();
-      setPastedText(text.toUpperCase());
+      const extracted = extractSmartVinsFromText(text);
+      if (extracted.length > 0) {
+        setPastedText(extracted.join('\n'));
+      } else {
+        setPastedText(text.toUpperCase());
+      }
       await runLiveVinBatchAudit(text, true);
     } catch {
       setScanError('Failed to parse file. Please upload a valid .csv or .txt VIN roster.');
@@ -1072,9 +1113,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             {ingestMode === 'paste' && (
               <button
                 type="button"
-                onClick={() =>
-                  setPastedText('1FUJGLDR5MLKE1234\n1FT8W1Y85PKA54321\n4V4NC9EH5LN248192')
-                }
+                onClick={() => setPastedText(SAMPLE_COMMERCIAL_VINS)}
                 className="pb-2 text-[11px] font-mono text-cyan-400 hover:text-cyan-300 underline cursor-pointer"
               >
                 ↻ Reset 3-Truck Sample
@@ -1086,7 +1125,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <form onSubmit={handlePasteSubmit} className="space-y-3">
               <textarea
                 rows={3}
-                placeholder="Paste up to 25 17-character commercial VINs (one per line or comma-separated)..."
+                placeholder="Paste up to 25 17-character commercial VINs (or drop multi-column CSV rows—VINs auto-detected)..."
                 value={pastedText}
                 onChange={(e) => setPastedText(e.target.value.toUpperCase())}
                 disabled={isAuditing}
@@ -1134,7 +1173,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <span className="text-[#06B6D4] underline">browse files</span>
                 </p>
                 <p className="text-[11px] text-slate-500 font-mono">
-                  Supported formats: .csv or .txt (automatically scrubs first 25 VINs &amp; exports PDF)
+                  Supports multi-column Fleetio, Samsara, Geotab &amp; DOT .csv/.txt exports (auto-extracts first 25 VINs &amp; exports PDF)
                 </p>
               </label>
             </div>
@@ -1158,19 +1197,27 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     ? `$${auditSummary.totalExposure.toLocaleString()} Open Liability Exposure`
                     : '$0 Open Recall Exposure Identified'}
                 </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    exportLossControlPdf(
-                      auditAccountName.trim() || 'Prospective Commercial Fleet',
-                      auditedTasks,
-                      auditBrokerName.trim() || undefined
-                    )
-                  }
-                  className="px-3.5 py-1.5 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs rounded-lg cursor-pointer"
-                >
-                  Re-Open / Print 2-Page Certificate PDF ↗
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href={liveFleetWorkspaceUrl}
+                    className="px-3.5 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs rounded-lg transition"
+                  >
+                    Open in Live /fleet Workspace →
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      exportLossControlPdf(
+                        auditAccountName.trim() || 'Prospective Commercial Fleet',
+                        auditedTasks,
+                        auditBrokerName.trim() || undefined
+                      )
+                    }
+                    className="px-3.5 py-1.5 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs rounded-lg cursor-pointer"
+                  >
+                    Re-Open / Print 2-Page Certificate PDF ↗
+                  </button>
+                </div>
               </div>
 
               <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3 bg-slate-950/80 p-3.5 rounded-xl border border-slate-800">
