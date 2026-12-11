@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { supabase } from '../supabaseClient';
 import { Loader2, Download, CreditCard, Sparkles, Upload } from 'lucide-react';
-import { trackEvent, captureOutboundLead, getSessionAttribution } from '../utils/telemetry';
+import { trackEvent, trackAction, captureOutboundLead, getSessionAttribution } from '../utils/telemetry';
 import { PricingUpgradeModal } from './PricingUpgradeModal';
+import { StickyActivateBanner } from './StickyActivateBanner';
 
 export interface MonitoredVehicle {
   id: string;
@@ -585,6 +586,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       showBrokerBackLink: Boolean(onNavigatePortfolio || isFromBroker),
       referringBroker: hasValidBroker ? cleanBroker : '',
       usdotNumber: rawDot,
+      isDemoMode: params.get('demo') === 'true' || isFromBroker || hasValidUrlFleet,
     };
   }, [userCompany, userTier, onNavigatePortfolio]);
 
@@ -845,16 +847,12 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     setStatusFilter('OPEN');
     setActiveWorkflowStep(3);
     const openDefectVehicle = vehicles.find((v) => v.compliance_status === 'OPEN');
-    trackEvent({
-      event: 'fleetio_wo_clicked',
-      portal: 'fleet',
-      metadata: {
-        persona: activePersona,
-        workflow_step: 3,
-        source: 'banner_cta',
-        unit_number: openDefectVehicle?.unit_number || 'UNIT-101',
-        work_order_id: openDefectVehicle?.work_order_id || 'WO #22',
-      },
+    trackAction('fleet', 'fleet_shop_workorder_routed', {
+      persona: activePersona,
+      workflow_step: 3,
+      source: 'banner_cta',
+      unit_number: openDefectVehicle?.unit_number || 'UNIT-101',
+      work_order_id: openDefectVehicle?.work_order_id || 'WO #22',
     });
     window.open(
       getFleetioWorkOrderUrl(openDefectVehicle),
@@ -1052,20 +1050,15 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       slug
     );
 
-    trackEvent({
-      event: 'live_vin_scanned',
-      portal: 'fleet',
-      metadata: {
-        is_high_intent: true,
-        persona: activePersona,
-        workflow_step: 1,
-        vin: cleanVin,
-        decoded_make: newEntry.make,
-        decoded_model: newEntry.model,
-        decoded_year: newEntry.year,
-        recalls_found: recallCount,
-        punitive_exposure: newEntry.punitive_exposure,
-      },
+    trackAction('fleet', 'fleet_single_vin_checked', {
+      persona: activePersona,
+      workflow_step: 1,
+      vin_prefix: cleanVin.slice(0, 8),
+      decoded_make: newEntry.make,
+      decoded_model: newEntry.model,
+      decoded_year: newEntry.year,
+      recall_matches: recallCount,
+      punitive_exposure: newEntry.punitive_exposure,
     });
 
     setVehicles((prev) => [newEntry, ...prev]);
@@ -1116,18 +1109,13 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       setVehicles((prev) => [...importedVehicles, ...prev]);
       const totalBatchExposure = openUnitsCount * 250000;
 
-      trackEvent({
-        event: 'bulk_csv_nhtsa_scrubbed',
-        portal: 'fleet',
-        metadata: {
-          is_high_intent: true,
-          persona: activePersona,
-          workflow_step: 1,
-          file_name: uploadedCsvFileName || 'pasted_roster',
-          total_scrubbed: importedVehicles.length,
-          open_units_found: openUnitsCount,
-          flagged_exposure_usd: totalBatchExposure,
-        },
+      trackAction('fleet', 'fleet_csv_batch_scrubbed', {
+        persona: activePersona,
+        workflow_step: 1,
+        file_name: uploadedCsvFileName || 'pasted_roster',
+        vin_count: importedVehicles.length,
+        open_recall_count: openUnitsCount,
+        liability_exposure_usd: totalBatchExposure,
       });
 
       setScanFeedbackBanner(
@@ -1173,10 +1161,10 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   };
 
   const handleOpenPricing = (source: string) => {
-    trackEvent({
-      event: 'pricing_modal_opened',
-      portal: 'fleet',
-      metadata: { persona: activePersona, source, fleet_name: resolvedFleetInfo.companyName },
+    trackAction('fleet', 'pricing_modal_opened', {
+      persona: activePersona,
+      source,
+      fleet_name: resolvedFleetInfo.companyName,
     });
     setIsPricingOpen(true);
   };
@@ -1195,10 +1183,12 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     const apiBaseUrl =
       import.meta.env.VITE_API_URL || 'https://ai-safety-recall-system.onrender.com';
 
-    trackEvent({
-      event: 'pdf_exported',
-      portal: 'fleet',
-      metadata: { persona: activePersona, workflow_step: 5, fleet_name: targetFleet, broker_name: broker },
+    trackAction('fleet', 'fleet_custody_pdf_exported', {
+      persona: activePersona,
+      workflow_step: 5,
+      fleet_name: targetFleet,
+      broker_name: broker,
+      vin_count: vehicles.length,
     });
 
     try {
@@ -1273,6 +1263,15 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
   return (
     <div className="w-full text-slate-100 font-sans space-y-6">
+      {/* STICKY ACTIVATE WORKSPACE BANNER */}
+      <StickyActivateBanner
+        portal="fleet"
+        companyName={resolvedFleetInfo.companyName}
+        isPaidActive={!resolvedFleetInfo.isDemoMode && userTier !== 'demo'}
+        onActivateClick={() => setIsPricingOpen(true)}
+        className="rounded-xl border border-cyan-500/30"
+      />
+
       {/* Top Header & Breadcrumbs */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
@@ -1488,7 +1487,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       )}
 
       {/* Top Metric Cards */}
-      <div ref={capacitySectionRef} className="grid grid-cols-1 lg:grid-cols-2 gap-6 scroll-mt-6">
+      <div ref={capacitySectionRef} className="grid grid-cols-1 lg:grid-cols-2 gap-6 scroll-mt-16">
         <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 shadow-lg relative overflow-hidden flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-3">
@@ -1684,7 +1683,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       {/* Custody & Roster Evidence Locker Table */}
       <div
         ref={rosterTableRef}
-        className="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden shadow-2xl scroll-mt-6"
+        className="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden shadow-2xl scroll-mt-16"
       >
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
@@ -1837,17 +1836,13 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                               target="_blank"
                               rel="noreferrer"
                               onClick={() =>
-                                trackEvent({
-                                  event: 'fleetio_wo_clicked',
-                                  portal: 'fleet',
-                                  metadata: {
-                                    persona: activePersona,
-                                    workflow_step: 3,
-                                    source: 'table_row',
-                                    unit_number: vehicle.unit_number,
-                                    vin: vehicle.vin,
-                                    work_order_id: vehicle.work_order_id,
-                                  },
+                                trackAction('fleet', 'fleet_shop_workorder_routed', {
+                                  persona: activePersona,
+                                  workflow_step: 3,
+                                  source: 'table_row',
+                                  unit_number: vehicle.unit_number,
+                                  vin: vehicle.vin,
+                                  work_order_id: vehicle.work_order_id,
                                 })
                               }
                               className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-cyan-300 rounded text-[11px] font-mono border border-slate-700 transition"

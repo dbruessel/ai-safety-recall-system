@@ -32,8 +32,9 @@ import {
 import { FleetioIntegrationModal } from "./FleetioIntegrationModal";
 import { PricingUpgradeModal } from "./PricingUpgradeModal";
 import { BrokerScheduleImportModal } from "./BrokerScheduleImportModal";
+import { StickyActivateBanner } from "./StickyActivateBanner";
 import { useAuth } from "../context/AuthContext";
-import { trackEvent } from "../utils/telemetry";
+import { trackEvent, trackAction } from "../utils/telemetry";
 import { supabase } from "../supabaseClient";
 import {
   exportLossControlPdf,
@@ -237,6 +238,11 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
   const activeMasterProfileId =
     user?.id || userProfile?.id || DEMO_BROKER_PROFILE_ID;
 
+  const isPaidActive = Boolean(
+    userProfile &&
+      (userProfile as any).subscription_status === "active"
+  );
+
   const [clientAccounts, setClientAccounts] = useState<ClientAccount[]>([]);
   const [importedAccountVins, setImportedAccountVins] = useState<
     Record<
@@ -354,7 +360,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
   }, [activeMasterProfileId]);
 
   useEffect(() => {
-    document.title = "RECALLLOGIC — Single Chain of Custody Broker Command";
+    document.title = "RecallLogic — Single Chain of Custody for Fleet Safety Recalls";
 
     trackEvent({
       event: "sandbox_opened",
@@ -679,17 +685,13 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
   }, [loadImportedSupabaseFleets]);
 
   const handleScheduleImportSuccess = (result: any) => {
-    trackEvent({
-      event: "broker_acord_schedule_imported",
-      portal: "broker",
-      metadata: {
-        import_mode: result.import_mode || "create",
-        fleet_id: result.fleet_id,
-        fleet_name: result.fleet_name,
-        vehicles_imported: result.vehicles_imported,
-        total_open_recalls: result.total_open_recalls,
-        diff_metrics: result.diff_metrics || undefined,
-      },
+    trackAction("broker", "broker_acord_imported", {
+      import_mode: result.import_mode || "create",
+      fleet_id: result.fleet_id,
+      fleet_name: result.fleet_name,
+      vehicles_imported: result.vehicles_imported,
+      total_open_recalls: result.total_open_recalls,
+      diff_metrics: result.diff_metrics || undefined,
     });
 
     const hasFlag = result.fleet_status === "review_required" || (result.total_open_recalls || 0) > 0;
@@ -855,18 +857,13 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
 
     setEscalatedAccountIds((prev) => ({ ...prev, [account.id]: true }));
 
-    trackEvent({
-      event: mode === "email" ? "broker_one_click_escalation_sent" : "broker_followup_copied",
-      portal: "broker",
-      metadata: {
-        is_high_intent: true,
-        dispatch_mode: mode,
-        brokerage_name: displayBrokerageName,
-        account_name: account.name,
-        renewal_days: account.renewalDays ?? 30,
-        oldest_open_defect_days: account.oldestOpenDefectDays ?? 0,
-        open_recalls: account.openRecalls,
-      },
+    trackAction("broker", "broker_closeout_nudge_sent", {
+      dispatch_mode: mode,
+      brokerage_name: displayBrokerageName,
+      account_name: account.name,
+      renewal_days: account.renewalDays ?? 30,
+      oldest_open_defect_days: account.oldestOpenDefectDays ?? 0,
+      open_recalls: account.openRecalls,
     });
 
     if (mode === "email") {
@@ -888,19 +885,14 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       SAMPLE_ACCOUNT_VINS[account.id] ||
       SAMPLE_ACCOUNT_VINS["vanguard-freight"];
 
-    trackEvent({
-      event: "underwriter_submission_packet_exported",
-      portal: "broker",
-      metadata: {
-        is_high_intent: true,
-        source,
-        brokerage_name: displayBrokerageName,
-        broker_email: leadEmail || user?.email || null,
-        account_name: account.name,
-        safety_score: account.safetyScore,
-        open_recalls: account.openRecalls,
-        total_vins: account.totalVins,
-      },
+    trackAction("broker", "broker_underwriter_packet_exported", {
+      source,
+      brokerage_name: displayBrokerageName,
+      broker_email: leadEmail || user?.email || null,
+      account_name: account.name,
+      safety_score: account.safetyScore,
+      open_recalls: account.openRecalls,
+      total_vins: account.totalVins,
     });
 
     const packetWindow = window.open("", "_blank", "width=960,height=1150");
@@ -1122,17 +1114,12 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       setTeaserResult(result);
       setIsGeneratingTeaser(false);
 
-      trackEvent({
-        event: "broker_prospect_teaser_generated",
-        portal: "broker",
-        metadata: {
-          is_high_intent: true,
-          brokerage_name: displayBrokerageName,
-          broker_email: leadEmail || user?.email || null,
-          prospect_company: targetName,
-          usdot_number: targetDot,
-          estimated_units: units,
-        },
+      trackAction("broker", "broker_bor_teaser_generated", {
+        brokerage_name: displayBrokerageName,
+        broker_email: leadEmail || user?.email || null,
+        target_fleet: targetName,
+        usdot_number: targetDot,
+        estimated_units: units,
       });
     }, 400);
   };
@@ -1161,15 +1148,11 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
   const handleDownloadTeaserPdf = () => {
     if (!teaserResult) return;
 
-    trackEvent({
-      event: "broker_prospect_teaser_pdf_exported",
-      portal: "broker",
-      metadata: {
-        is_high_intent: true,
-        brokerage_name: displayBrokerageName,
-        prospect_company: teaserResult.prospectName,
-        usdot_number: teaserResult.dotNumber,
-      },
+    trackAction("broker", "broker_underwriter_packet_exported", {
+      source: "bor_teaser_pdf",
+      brokerage_name: displayBrokerageName,
+      prospect_company: teaserResult.prospectName,
+      usdot_number: teaserResult.dotNumber,
     });
 
     const reportWindow = window.open("", "_blank", "width=900,height=1100");
@@ -1294,10 +1277,9 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
   const parsedVinList = parseVinBatch(rawVinInput);
 
   const handleOpenIntegrationModal = (clientId: string, clientName: string) => {
-    trackEvent({
-      event: "sync_fleetio_modal_opened",
-      portal: "broker",
-      metadata: { client_id: clientId, client_name: clientName },
+    trackAction("broker", "sync_fleetio_modal_opened", {
+      client_id: clientId,
+      client_name: clientName,
     });
     setActiveSelectedClient({ id: clientId, name: clientName });
     setIsFleetioModalOpen(true);
@@ -1330,15 +1312,11 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     }
 
     setQuickScrubNote("Checking NHTSA recall records for entered VINs...");
-    trackEvent({
-      event: "vin_audit_submitted",
-      portal: "broker",
-      metadata: {
-        brokerage_name: displayBrokerageName,
-        account_name: inspectedAccount.name,
-        vin_count: vinsToCheck.length,
-        source: "broker_workflow_inspector",
-      },
+    trackAction("broker", "vin_audit_submitted", {
+      brokerage_name: displayBrokerageName,
+      account_name: inspectedAccount.name,
+      vin_count: vinsToCheck.length,
+      source: "broker_workflow_inspector",
     });
 
     const tasks = await scrubVinsAndExportPdf({
@@ -1353,10 +1331,10 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
   };
 
   const handleOpenPricing = (source: string) => {
-    trackEvent({
-      event: "pricing_modal_opened",
-      portal: "broker",
-      metadata: { source },
+    trackAction("broker", "pricing_modal_opened", {
+      source,
+      plan_featured: "brokerage_practice_995",
+      brokerage_name: displayBrokerageName,
     });
     setIsPricingOpen(true);
   };
@@ -1386,23 +1364,15 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       return;
     }
 
-    trackEvent({
-      event: "broker_lead_captured",
-      portal: "broker",
-      metadata: {
-        email: cleanEmail,
-        brokerage_name: cleanBrokerage,
-        portfolio_size: leadPortfolioSize,
-      },
+    trackAction("broker", "broker_lead_captured", {
+      email: cleanEmail,
+      brokerage_name: cleanBrokerage,
+      portfolio_size: leadPortfolioSize,
     });
 
-    trackEvent({
-      event: "certificate_exported",
-      portal: "broker",
-      metadata: {
-        brokerage_name: cleanBrokerage,
-        source: "lead_modal_portfolio_pdf",
-      },
+    trackAction("broker", "broker_underwriter_packet_exported", {
+      brokerage_name: cleanBrokerage,
+      source: "lead_modal_portfolio_pdf",
     });
 
     await exportLossControlPdf("Vanguard Freight Lines", undefined, cleanBrokerage);
@@ -1424,14 +1394,10 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     setIsScrubbingVins(true);
     const targetAccount = scrubAccountName.trim() || "Prospective Commercial Account";
 
-    trackEvent({
-      event: "vin_audit_submitted",
-      portal: "broker",
-      metadata: {
-        brokerage_name: displayBrokerageName,
-        account_name: targetAccount,
-        vin_count: parsedVinList.length,
-      },
+    trackAction("broker", "vin_audit_submitted", {
+      brokerage_name: displayBrokerageName,
+      account_name: targetAccount,
+      vin_count: parsedVinList.length,
     });
 
     try {
@@ -1443,15 +1409,12 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
 
       const openCount = tasks.filter((t) => t.compliance_status === "OPEN").length;
 
-      trackEvent({
-        event: "certificate_exported",
-        portal: "broker",
-        metadata: {
-          brokerage_name: displayBrokerageName,
-          account_name: targetAccount,
-          vin_count: parsedVinList.length,
-          open_recalls: openCount,
-        },
+      trackAction("broker", "broker_underwriter_packet_exported", {
+        brokerage_name: displayBrokerageName,
+        account_name: targetAccount,
+        vin_count: parsedVinList.length,
+        open_recalls: openCount,
+        source: "25_vin_scrub_modal",
       });
 
       setIsVinScrubModalOpen(false);
@@ -1488,7 +1451,15 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     WORKFLOW_STEPS.find((w) => w.step === activeWorkflowStep) || WORKFLOW_STEPS[0];
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 px-6 py-6 md:px-8 relative">
+    <div className="min-h-screen bg-slate-950 text-slate-100 px-6 pb-6 md:px-8 relative">
+      {/* STICKY ACTIVATE WORKSPACE BANNER */}
+      <StickyActivateBanner
+        portal="broker"
+        companyName={displayBrokerageName}
+        isPaidActive={isPaidActive}
+        onActivateClick={() => setIsPricingOpen(true)}
+        className="-mx-6 md:-mx-8 mb-6"
+      />
 
       {/* HEADER COMMAND BAR — CLEAN 2-ROW LAYOUT */}
       <div className="flex flex-col gap-3.5 mb-6 border-b border-slate-800 pb-5">
@@ -1721,7 +1692,7 @@ ${displayBrokerageName}`
       {/* SINGLE ACTION HUB: 90/60/30-DAY RENEWAL & STALE DEFECT ESCALATION RADAR */}
       <div
         ref={radarSectionRef}
-        className="mb-8 rounded-2xl bg-gradient-to-r from-amber-950/40 via-slate-900/95 to-slate-900/95 border border-amber-500/40 p-5 shadow-xl space-y-4 scroll-mt-6"
+        className="mb-8 rounded-2xl bg-gradient-to-r from-amber-950/40 via-slate-900/95 to-slate-900/95 border border-amber-500/40 p-5 shadow-xl space-y-4 scroll-mt-16"
       >
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex items-start gap-3">
@@ -2003,7 +1974,7 @@ ${displayBrokerageName}`
       {inspectedAccount && (
         <div
           ref={workflowWorkspaceRef}
-          className="mb-8 bg-slate-900/90 border border-cyan-500/40 rounded-xl p-6 space-y-5 scroll-mt-6"
+          className="mb-8 bg-slate-900/90 border border-cyan-500/40 rounded-xl p-6 space-y-5 scroll-mt-16"
         >
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-800 pb-4">
             <div>
@@ -2161,7 +2132,7 @@ ${displayBrokerageName}`
       )}
 
       {/* CLIENT ACCOUNTS GRID WITH DAILY TRIAGE & RENEWAL FILTERS */}
-      <div ref={triageSectionRef} className="mb-4 scroll-mt-6">
+      <div ref={triageSectionRef} className="mb-4 scroll-mt-16">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
           <h2 className="text-sm font-mono text-slate-400 uppercase tracking-wider">
             {displayBrokerageName.toUpperCase()} — CLIENT ACCOUNTS &amp; RENEWAL TRIAGE
