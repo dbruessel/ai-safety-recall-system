@@ -14,6 +14,7 @@ const DEBUG_FLAG_KEY = 'rl_debug_tracking';
 const SESSION_START_KEY = 'rl_session_start_ms';
 
 const HIGH_INTENT_EVENTS = new Set([
+  // Existing core events
   'vin_audit_submitted',
   'live_vin_scanned',
   'certificate_exported',
@@ -23,6 +24,21 @@ const HIGH_INTENT_EVENTS = new Set([
   'broker_client_drilled_down',
   'sync_fleetio_modal_opened',
   'human_verified_visit',
+  // Pricing & Checkout Funnel
+  'pricing_section_viewed',
+  'plan_tier_selected',
+  'checkout_session_started',
+  'checkout_completed',
+  // New /broker Feature Actions
+  'broker_acord_imported',
+  'broker_bor_teaser_generated',
+  'broker_closeout_nudge_sent',
+  'broker_underwriter_packet_exported',
+  // New /fleet Feature Actions
+  'fleet_csv_batch_scrubbed',
+  'fleet_single_vin_checked',
+  'fleet_custody_pdf_exported',
+  'fleet_shop_workorder_routed',
 ]);
 
 const BOT_UA_PATTERNS = [
@@ -47,7 +63,11 @@ const BOT_UA_PATTERNS = [
   /go-http-client/i,
   /lighthouse/i,
   /pagespeed/i,
+  /meta-webindexer/i,
+  /dataprovider/i,
 ];
+
+const recentActionTimestamps = new Map<string, number>();
 
 function isDebugEnabled(): boolean {
   try {
@@ -154,7 +174,7 @@ export function getSessionAttribution(): Record<string, string> {
 
     // Normalize prospect identity across pages (even when URL params change on drill-down)
     const rawEmail = params.get('email') || existing.email;
-    if (rawEmail && rawEmail.includes('@')) {
+    if (rawEmail && rawEmail.includes('@') && !rawEmail.includes('{{')) {
       const cleanEmail = rawEmail.trim().toLowerCase();
       if (existing.prospect_email !== cleanEmail) {
         existing.prospect_email = cleanEmail;
@@ -164,12 +184,14 @@ export function getSessionAttribution(): Record<string, string> {
 
     const rawCompany =
       params.get('company') ||
+      params.get('org') ||
       params.get('brokerage') ||
       params.get('broker') ||
       existing.company ||
+      existing.org ||
       existing.brokerage ||
       existing.broker;
-    if (rawCompany) {
+    if (rawCompany && !rawCompany.includes('{{')) {
       const cleanCompany = decodeURIComponent(rawCompany).trim();
       if (existing.prospect_company !== cleanCompany) {
         existing.prospect_company = cleanCompany;
@@ -242,6 +264,24 @@ export async function captureOutboundLead(
   }
 
   return { email: cleanEmail, company: attribution.prospect_company };
+}
+
+/**
+ * Deduplicated wrapper for interactive UI clicks (pricing modals, Stripe checkout, CSV/ACORD uploads, PDF exports).
+ * Prevents duplicate rows if a user double-clicks within 1,500ms.
+ */
+export async function trackAction(
+  portal: 'broker' | 'fleet' | 'evidence_locker' | 'landing',
+  event: string,
+  metadata: Record<string, any> = {}
+): Promise<void> {
+  const key = `${portal}:${event}:${JSON.stringify(metadata)}`;
+  const now = Date.now();
+  const prev = recentActionTimestamps.get(key) || 0;
+  if (now - prev < 1500) return;
+  recentActionTimestamps.set(key, now);
+
+  await trackEvent({ event, portal, metadata });
 }
 
 export async function trackEvent({
