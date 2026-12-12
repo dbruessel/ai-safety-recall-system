@@ -170,7 +170,7 @@ export const FleetioIntegrationModal: React.FC<FleetioIntegrationModalProps> = (
   const handleOAuthConnect = () => {
     const orgSlug = resolveOrgSlug(targetFleet);
     localStorage.setItem('fleetio_org_id', orgSlug);
-    const redirectAfter = `${window.location.origin}/fleet`;
+    const redirectAfter = `${window.location.origin}${window.location.pathname}`;
     window.location.href = `${API_BASE_URL}/api/v1/integrations/fleetio/connect?organization_id=${encodeURIComponent(
       orgSlug
     )}&redirect_after=${encodeURIComponent(redirectAfter)}`;
