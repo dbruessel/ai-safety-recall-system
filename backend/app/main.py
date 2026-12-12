@@ -48,9 +48,8 @@ async def continuous_risk_defense_loop():
         try:
             logger.info("🛡️ [RECALLLOGIC ENGINE] Initiating scheduled automated fleet safety audit...")
 
-            if os.getenv("FLEETIO_API_KEY") and os.getenv("FLEETIO_ACCOUNT_TOKEN"):
-                from app.routers.fleetio_sync import run_fleetio_sync_task
-                await asyncio.to_thread(run_fleetio_sync_task)
+            from app.routers.fleetio_sync import run_fleetio_sync_task
+            await asyncio.to_thread(run_fleetio_sync_task)
 
             logger.info("🛡️ [RECALLLOGIC ENGINE] Scheduled fleet safety audit completed successfully.")
         except Exception as e:
