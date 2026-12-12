@@ -161,7 +161,10 @@ const MainApp: React.FC = () => {
   // Optional Fleetio Connection State (persisted per fleet)
   const [isFleetioConnected, setIsFleetioConnected] = useState<boolean>(() => {
     const currentOrg = clientFleetParam || 'Vanguard Freight Lines';
-    return localStorage.getItem(`fleetio_connected_${currentOrg}`) === 'true';
+    return (
+      localStorage.getItem(`fleetio_connected_${currentOrg}`) === 'true' ||
+      Boolean(localStorage.getItem('fleetio_org_id'))
+    );
   });
 
   // Optional Samsara Connection State (persisted per fleet)
@@ -170,14 +173,100 @@ const MainApp: React.FC = () => {
     return localStorage.getItem(`samsara_connected_${currentOrg}`) === 'true';
   });
 
+  const persistedProspectEmail = sessionStorage.getItem('rl_prospect_email') || '';
+  const persistedProspectCompany = sessionStorage.getItem('rl_prospect_company') || '';
+
+  const currentEmail =
+    user?.email ||
+    userProfile?.email ||
+    validUrlEmail ||
+    persistedProspectEmail ||
+    (isBrokerRoutePath ? 'demo-broker@recalllogic.ai' : 'demo-fleet@recalllogic.ai');
+
+  const getUserOrgName = (): string => {
+    if (auditingFleetId) {
+      return auditingFleetId;
+    }
+    const domainDerivedOrg =
+      currentEmail && !currentEmail.includes('demo-')
+        ? formatDomainToCompanyName(currentEmail)
+        : '';
+
+    if (isBrokerUser || isBrokerRoutePath) {
+      return (
+        validUrlCompany ||
+        domainDerivedOrg ||
+        persistedProspectCompany ||
+        companyName ||
+        userProfile?.company_name ||
+        'Apex Risk Brokers'
+      );
+    }
+    if (validUrlCompany) {
+      return validUrlCompany;
+    }
+    if (domainDerivedOrg) {
+      return domainDerivedOrg;
+    }
+    if (persistedProspectCompany) {
+      return persistedProspectCompany;
+    }
+    if (companyName && companyName.trim() !== '') {
+      return companyName;
+    }
+    if (userProfile?.company_name && userProfile.company_name.trim() !== '') {
+      return userProfile.company_name;
+    }
+    return 'Vanguard Freight Lines';
+  };
+
   // Keep optional integration states synchronized whenever auditing fleet changes
   useEffect(() => {
     const currentOrg = auditingFleetId || clientFleetParam || '';
     if (currentOrg) {
-      setIsFleetioConnected(localStorage.getItem(`fleetio_connected_${currentOrg}`) === 'true');
+      setIsFleetioConnected(
+        localStorage.getItem(`fleetio_connected_${currentOrg}`) === 'true' ||
+          Boolean(localStorage.getItem('fleetio_org_id'))
+      );
       setIsSamsaraConnected(localStorage.getItem(`samsara_connected_${currentOrg}`) === 'true');
     }
   }, [auditingFleetId, clientFleetParam]);
+
+  // Sync top-nav Fleetio pill with OAuth callback & live backend status
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const fleetioParam = params.get('fleetio');
+    const returnedOrg = params.get('org');
+    const currentOrg = auditingFleetId || getUserOrgName();
+    const orgSlug =
+      returnedOrg ||
+      localStorage.getItem('fleetio_org_id') ||
+      currentOrg.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+
+    if (fleetioParam === 'connected') {
+      setIsFleetioConnected(true);
+      localStorage.setItem(`fleetio_connected_${currentOrg}`, 'true');
+      if (returnedOrg) {
+        localStorage.setItem('fleetio_org_id', returnedOrg);
+      }
+      return;
+    }
+
+    const apiBaseUrl =
+      import.meta.env.VITE_API_URL || 'https://ai-safety-recall-system.onrender.com';
+
+    fetch(
+      `${apiBaseUrl}/api/v1/integrations/fleetio/status?organization_id=${encodeURIComponent(orgSlug)}`
+    )
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.connected) {
+          setIsFleetioConnected(true);
+          localStorage.setItem(`fleetio_connected_${currentOrg}`, 'true');
+        }
+      })
+      .catch(() => {});
+  }, [auditingFleetId, companyName, userProfile]);
 
   // Handle URL parameter inspection, broker & UTM attribution capture, dynamic title, and strict view routing
   useEffect(() => {
@@ -429,56 +518,11 @@ const MainApp: React.FC = () => {
   // Allow invite-flow guests into their isolated fleet workspace
   const isAuthenticated =
     Boolean(user?.email) || demoAuthenticated || isDemoPath || isClientInvitePath;
-  const persistedProspectEmail = sessionStorage.getItem('rl_prospect_email') || '';
-  const persistedProspectCompany = sessionStorage.getItem('rl_prospect_company') || '';
 
-  const currentEmail =
-    user?.email ||
-    userProfile?.email ||
-    validUrlEmail ||
-    persistedProspectEmail ||
-    (isBrokerRoutePath ? 'demo-broker@recalllogic.ai' : 'demo-fleet@recalllogic.ai');
   const effectiveTier =
     isDemoPath || isClientInvitePath
       ? 'professional'
       : userTier || userProfile?.subscription_tier || 'free';
-
-  const getUserOrgName = (): string => {
-    if (auditingFleetId) {
-      return auditingFleetId;
-    }
-    const domainDerivedOrg =
-      currentEmail && !currentEmail.includes('demo-')
-        ? formatDomainToCompanyName(currentEmail)
-        : '';
-
-    if (isBrokerUser || isBrokerRoutePath) {
-      return (
-        validUrlCompany ||
-        domainDerivedOrg ||
-        persistedProspectCompany ||
-        companyName ||
-        userProfile?.company_name ||
-        'Apex Risk Brokers'
-      );
-    }
-    if (validUrlCompany) {
-      return validUrlCompany;
-    }
-    if (domainDerivedOrg) {
-      return domainDerivedOrg;
-    }
-    if (persistedProspectCompany) {
-      return persistedProspectCompany;
-    }
-    if (companyName && companyName.trim() !== '') {
-      return companyName;
-    }
-    if (userProfile?.company_name && userProfile.company_name.trim() !== '') {
-      return userProfile.company_name;
-    }
-    return 'Vanguard Freight Lines';
-  };
 
   const handleCheckout = async (
     tierId: string,
