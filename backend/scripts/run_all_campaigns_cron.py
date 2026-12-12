@@ -253,20 +253,49 @@ def get_existing_supabase_keys():
     return existing_emails, existing_dots
 
 
+def get_resume_max_units(min_units: int, max_units: int) -> int:
+    """
+    Finds the lowest power_units already ingested in this bracket so daily runs
+    continue downward through fresh FMCSA fleets instead of re-scanning offset 0.
+    """
+    try:
+        res = (
+            supabase.table("leads")
+            .select("fleet_size")
+            .eq("lead_type", "fleet_owner")
+            .gte("fleet_size", min_units)
+            .lte("fleet_size", max_units)
+            .order("fleet_size", desc=False)
+            .limit(1)
+            .execute()
+        )
+        if res.data and res.data[0].get("fleet_size"):
+            lowest_seen = int(res.data[0]["fleet_size"])
+            resume_cap = min(max_units, lowest_seen + 2)
+            if resume_cap > min_units:
+                return resume_cap
+    except Exception as e:
+        print(f"   [WARN] Could not compute resume cursor ({e}), using max_units={max_units}")
+    return max_units
+
+
 def fetch_fmcsa_segment(
     min_units: int,
     max_units: int,
     target_candidates: int,
     existing_emails: set,
     existing_dots: set,
-    page_size: int = 100,
-    max_pages: int = 12,
+    page_size: int = 200,
+    max_pages: int = 40,
 ) -> List[Dict[str, Any]]:
     collected = []
     offset = 0
+    effective_max = get_resume_max_units(min_units, max_units)
+    print(f"   -> Querying FMCSA SODA ({min_units}..{effective_max} power units, resuming from {effective_max})...")
+
     where_clause = (
         f"status_code = 'A' AND carrier_operation = 'A' "
-        f"AND power_units::number >= {min_units} AND power_units::number <= {max_units} "
+        f"AND power_units::number >= {min_units} AND power_units::number <= {effective_max} "
         f"AND email_address IS NOT NULL"
     )
     for _ in range(max_pages):
@@ -286,7 +315,7 @@ def fetch_fmcsa_segment(
             email = clean_email(r.get("email_address") or "")
             dot = str(r.get("dot_number") or "").strip()
             pu = int(float(r.get("power_units") or 0))
-            if not email or not dot or not (min_units <= pu <= max_units):
+            if not email or not dot or not (min_units <= pu <= effective_max):
                 continue
             if email in existing_emails or dot in existing_dots:
                 continue
@@ -384,16 +413,17 @@ def enrich_and_push_fleet_track(
         company = fleet["company_name"]
 
         if dry_run:
-            print(f"   [DRY-RUN {track_label}] {company} ({fleet['email']}) -> {top_hook}")
+            print(f"   [DRY-RUN {track_label}] {company} ({fleet['email']} | {fleet['power_units']} units) -> {top_hook}")
             pushed_count += 1
             continue
 
         mv_res = verify_email_mv(fleet["email"])
         is_ok = mv_res == "ok"
         encoded_company = urllib.parse.quote(company, safe="")
+        encoded_email = urllib.parse.quote(fleet["email"], safe="")
         sandbox_url = (
-            f"https://recalllogic.ai/portal/fleet?demo=true&company={encoded_company}"
-            f"&utm_source=instantly&utm_campaign={utm_camp}"
+            f"https://recalllogic.ai/fleet?demo=true&org={encoded_company}"
+            f"&email={encoded_email}&utm_source=instantly&utm_campaign={utm_camp}"
         )
 
         custom_vars = {
@@ -549,9 +579,10 @@ def drain_staged_intermediary_track(
 
         exposure_str = f"${fleet['affected_vins'] * 250000:,.0f}"
         encoded_company = urllib.parse.quote(company, safe="")
+        encoded_email = urllib.parse.quote(email, safe="")
         sandbox_url = (
-            f"https://recalllogic.ai/portal/broker?demo=true&company={encoded_company}"
-            f"&utm_source=instantly&utm_campaign={utm_camp}"
+            f"https://recalllogic.ai/broker?demo=true&company={encoded_company}"
+            f"&email={encoded_email}&utm_source=instantly&utm_campaign={utm_camp}"
         )
 
         custom_vars = {
@@ -707,5 +738,3 @@ if __name__ == "__main__":
         cap_d=args.cap_d,
         dry_run=args.dry_run,
     )
-
-
