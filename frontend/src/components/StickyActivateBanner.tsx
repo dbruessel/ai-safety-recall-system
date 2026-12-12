@@ -1,6 +1,6 @@
 // src/components/StickyActivateBanner.tsx
 import React, { useState } from 'react';
-import { ShieldCheck, ArrowRight, X, Sparkles } from 'lucide-react';
+import { ShieldCheck, ArrowRight, X, Sparkles, Calendar } from 'lucide-react';
 import { trackAction } from '../utils/telemetry';
 
 interface StickyActivateBannerProps {
@@ -10,6 +10,10 @@ interface StickyActivateBannerProps {
   isPaidActive?: boolean;
   className?: string;
 }
+
+const BOOKING_URL =
+  import.meta.env.VITE_BOOKING_URL ||
+  'https://calendar.app.google/vH4ZoHkb7Yev7mQr6';
 
 export const StickyActivateBanner: React.FC<StickyActivateBannerProps> = ({
   portal,
@@ -25,13 +29,21 @@ export const StickyActivateBanner: React.FC<StickyActivateBannerProps> = ({
   const isBroker = portal === 'broker';
   const displayOrg = companyName?.trim();
 
-  const handleClick = () => {
+  const handleActivateClick = () => {
     trackAction(portal, 'pricing_modal_opened', {
       source: 'sticky_activate_banner',
       plan_featured: isBroker ? 'brokerage_practice_995' : 'fleet_custody_495_1450',
       company_shown: displayOrg || 'generic_demo',
     });
     onActivateClick();
+  };
+
+  const handleBookClick = () => {
+    trackAction(portal, 'book_demo_clicked', {
+      source: 'sticky_activate_banner',
+      company_shown: displayOrg || 'generic_demo',
+    });
+    window.open(BOOKING_URL, '_blank', 'noopener,noreferrer');
   };
 
   return (
@@ -51,9 +63,9 @@ export const StickyActivateBanner: React.FC<StickyActivateBannerProps> = ({
                 <span className="font-semibold text-white">
                   10 Client Workspaces + Unlimited Producer Seats
                 </span>{' '}
-                — <span className="font-semibold text-cyan-300">\$995/mo</span>{' '}
+                — <span className="font-semibold text-cyan-300">$995/mo</span>{' '}
                 <span className="text-slate-400">
-                  (\$100/mo credit per active client fleet = \$0/mo net at 10 fleets)
+                  ($100/mo credit per active client fleet = $0/mo net at 10 fleets)
                 </span>
               </>
             ) : (
@@ -61,7 +73,7 @@ export const StickyActivateBanner: React.FC<StickyActivateBannerProps> = ({
                 <span className="font-semibold text-white">
                   Live NHTSA Recall Monitoring + Certified Underwriter PDFs
                 </span>{' '}
-                — <span className="font-semibold text-cyan-300">From \$495/mo</span>{' '}
+                — <span className="font-semibold text-cyan-300">From $495/mo</span>{' '}
                 <span className="text-slate-400">
                   (Instant CSV onboarding · Zero telematics hardware required)
                 </span>
@@ -73,11 +85,20 @@ export const StickyActivateBanner: React.FC<StickyActivateBannerProps> = ({
         <div className="flex w-full items-center justify-end gap-2 sm:w-auto">
           <button
             type="button"
-            onClick={handleClick}
-            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 shadow-sm shadow-cyan-500/25 transition hover:bg-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-400 focus:ring-offset-2 focus:ring-offset-slate-950 sm:flex-initial sm:text-sm cursor-pointer"
+            onClick={handleBookClick}
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-cyan-400/60 hover:text-white sm:text-sm cursor-pointer whitespace-nowrap"
+          >
+            <Calendar className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
+            <span>Book 10-Min Setup</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleActivateClick}
+            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 shadow-sm shadow-cyan-500/25 transition hover:bg-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-400 focus:ring-offset-2 focus:ring-offset-slate-950 sm:flex-initial sm:text-sm cursor-pointer whitespace-nowrap"
           >
             <ShieldCheck className="h-4 w-4 shrink-0" />
-            <span>{isBroker ? 'Activate Brokerage (\$995/mo)' : 'Activate Fleet Custody'}</span>
+            <span>{isBroker ? 'Activate Brokerage ($995/mo)' : 'Activate Fleet Custody'}</span>
             <ArrowRight className="h-3.5 w-3.5 shrink-0" />
           </button>
 

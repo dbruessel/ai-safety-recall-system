@@ -9,6 +9,9 @@ import {
 } from '../utils/exportLossControlPdf';
 
 const CAMPAIGN_G_ID = 'campaign_g_warm_brokers_pilot';
+const BOOKING_URL =
+  import.meta.env.VITE_BOOKING_URL ||
+  'https://calendar.app.google/vH4ZoHkb7Yev7mQr6';
 
 const SAMPLE_COMMERCIAL_VINS =
   '3AKJHHDR5KSKB7190\n1FTBW2CM5KKA84112\n4V4NC9EHXKN904821';
@@ -321,6 +324,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   }, []);
 
   const estimatedMacroExposureUsd = Math.round(realRecallCount * 0.18 * 250000);
+
+  const handleOpenBooking = (source: string) => {
+    trackEvent({
+      event: 'book_demo_clicked',
+      portal: 'landing',
+      metadata: { is_high_intent: true, source, persona: activePersona },
+    });
+    window.open(BOOKING_URL, '_blank', 'noopener,noreferrer');
+  };
 
   const auditSummary = React.useMemo(() => {
     if (!auditedTasks || auditedTasks.length === 0) return null;
@@ -675,6 +687,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             ui_plan_id: tier.id,
             plan_name: tier.name,
             price: campaignActive ? '$99' : tier.price,
+            prospect_email: cleanEmail,
+            prospect_company: cleanCompany,
             customer_email: cleanEmail,
             company_name: cleanCompany,
             utm_campaign: attribution.utm_campaign || undefined,
@@ -739,13 +753,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
   const handleTierCheckout = async (tier: PricingTier) => {
     if (tier.id === 'custom_enterprise') {
-      trackEvent({
-        event: 'landing_enterprise_scope_requested',
-        portal: 'landing',
-        metadata: { tier: 'custom_enterprise' },
-      });
-      window.location.href =
-        'mailto:dennis@recalllogic.ai?subject=RecallLogic%20National%20Enterprise%20%2F%20MGA%20Deployment&body=Hi%20Dennis%2C%0A%0AWe%20would%20like%20to%20scope%20an%20Enterprise%20deployment%20for%20our%20fleet%20%2F%20book.%0A%0ACompany%3A%20%0AEstimated%20Power%20Units%3A%20%0ACurrent%20Roster%20%2F%20Shop%20Workflow%3A%20';
+      handleOpenBooking('custom_enterprise_card');
       return;
     }
 
@@ -850,7 +858,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       badgeStyle: 'bg-purple-500 text-white',
       popular: true,
       color: 'border-purple-500/50 bg-gradient-to-b from-purple-950/30 to-slate-900/80',
-      buttonText: 'Request Enterprise Scope',
+      buttonText: 'Book Enterprise Walkthrough →',
       buttonStyle: 'bg-purple-600 text-white hover:bg-purple-500 font-bold',
       features: [
         '500+ Power Units / Unlimited Book Capacity',
@@ -973,6 +981,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div className="shrink-0 flex items-center gap-2">
             <button
               type="button"
+              onClick={() => handleOpenBooking('navbar_book_demo')}
+              className="hidden md:inline-block px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-cyan-500/40 font-bold text-xs rounded-lg transition-all cursor-pointer font-mono whitespace-nowrap"
+            >
+              Book 10-Min Setup
+            </button>
+            <button
+              type="button"
               onClick={() => scrollToPricing(activePersona, 'navbar_plans')}
               className="hidden sm:inline-block px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-emerald-300 border border-emerald-600/50 font-bold text-xs rounded-lg transition-all cursor-pointer font-mono whitespace-nowrap"
             >
@@ -1048,7 +1063,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </button>
           </div>
 
-          {/* DIRECT PAGE ENTRY & PRICING CTAS */}
+          {/* DIRECT PAGE ENTRY, LIVE BOOKING & PRICING CTAS */}
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2 font-mono text-xs">
             <a
               href="/broker"
@@ -1064,10 +1079,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </a>
             <button
               type="button"
+              onClick={() => handleOpenBooking('hero_book_live_demo')}
+              className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white border border-cyan-500/60 font-bold transition cursor-pointer"
+            >
+              Book 10-Min Live Demo ↗
+            </button>
+            <button
+              type="button"
               onClick={() => scrollToPricing(activePersona, 'hero_compare_tiers')}
               className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-300 border border-amber-500/40 font-bold transition cursor-pointer"
             >
-              Compare Custody Tiers ($495–$1,450) ↓
+              Compare Tiers ($495–$1,450) ↓
             </button>
           </div>
         </div>
@@ -1637,6 +1659,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
             ))}
           </div>
+
+          <p className="mt-8 text-center text-xs text-slate-400 font-mono">
+            Want to see your live VINs or ACORD 127 schedule loaded before activating?{' '}
+            <button
+              type="button"
+              onClick={() => handleOpenBooking('pricing_section_footer')}
+              className="text-cyan-400 hover:text-cyan-300 underline font-bold cursor-pointer"
+            >
+              Book a 10-min live setup walkthrough with Dennis →
+            </button>
+          </p>
         </div>
       </section>
 

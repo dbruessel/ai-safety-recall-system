@@ -3,6 +3,9 @@ import { supabase } from '../supabaseClient';
 import { trackEvent, trackAction, getSessionAttribution } from '../utils/telemetry';
 
 const CAMPAIGN_G_ID = 'campaign_g_warm_brokers_pilot';
+const BOOKING_URL =
+  import.meta.env.VITE_BOOKING_URL ||
+  'https://calendar.app.google/vH4ZoHkb7Yev7mQr6';
 
 export interface PricingUpgradeModalProps {
   isOpen: boolean;
@@ -191,7 +194,7 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
       billing: '',
       badge: 'CUSTOM SLA',
       badgeClass: 'bg-purple-500 text-white',
-      buttonText: 'Request Enterprise Scope',
+      buttonText: 'Book Enterprise Walkthrough',
       buttonClass: 'bg-purple-600 hover:bg-purple-500 text-white font-bold',
       cardClass:
         'border-purple-500/50 bg-gradient-to-b from-purple-950/30 to-slate-900/90',
@@ -340,8 +343,10 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
         billing_cycle: 'annual_custom',
         price: 'Custom',
       });
-      window.location.href =
-        'mailto:dennis@recalllogic.ai?subject=RecallLogic%20National%20Enterprise%20%2F%20MGA%20Deployment&body=Hi%20Dennis%2C%0A%0AWe%20would%20like%20to%20scope%20an%20Enterprise%20deployment%20for%20our%20fleet%20%2F%20book.%0A%0ACompany%3A%20%0AEstimated%20Power%20Units%3A%20%0ACurrent%20Telematics%20%2F%20Maintenance%20System%3A%20';
+      await trackAction(portal, 'book_demo_clicked', {
+        source: 'custom_enterprise_card',
+      });
+      window.open(BOOKING_URL, '_blank', 'noopener,noreferrer');
       return;
     }
 
@@ -508,8 +513,21 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
           </div>
         )}
 
-        <p className="text-[10px] text-slate-500 text-center border-t border-slate-800 pt-3">
-          Annual invoicing, ACH wire settlement, and multi-entity MSA terms available on Enterprise &amp; Brokerage tiers.
+        <p className="text-[10px] text-slate-400 text-center border-t border-slate-800 pt-3">
+          Annual invoicing, ACH wire settlement, and multi-entity MSA terms available —{' '}
+          <a
+            href={BOOKING_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() =>
+              trackAction(portal, 'book_demo_clicked', {
+                source: 'pricing_modal_footer',
+              })
+            }
+            className="text-cyan-400 hover:text-cyan-300 underline font-bold"
+          >
+            Book a 10-min live deployment &amp; MSA walkthrough with Dennis →
+          </a>
         </p>
       </div>
     </div>
