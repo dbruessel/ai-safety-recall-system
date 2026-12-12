@@ -1,8 +1,13 @@
+import base64
+from datetime import datetime, timezone, timedelta
+import json
 import logging
 import os
 from typing import Optional, List, Dict, Any
+from urllib.parse import urlencode
 import requests
-from fastapi import APIRouter, HTTPException, BackgroundTasks, Request
+from fastapi import APIRouter, HTTPException, BackgroundTasks, Request, Query
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from app.services.fleetio_service import FleetioService
@@ -19,6 +24,96 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/integrations/fleetio", tags=["Fleetio Integration"])
+
+FLEETIO_AUTHORIZE_URL = "https://secure.fleetio.com/oauth/authorize"
+
+
+# =====================================================================
+# OAUTH STATE & TOKEN REFRESH HELPERS
+# =====================================================================
+def _encode_oauth_state(payload: Dict[str, Any]) -> str:
+    raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("utf-8").rstrip("=")
+
+
+def _decode_oauth_state(state: Optional[str]) -> Dict[str, Any]:
+    if not state:
+        return {}
+    try:
+        padded = state + "=" * (-len(state) % 4)
+        decoded = base64.urlsafe_b64decode(padded.encode("utf-8")).decode("utf-8")
+        data = json.loads(decoded)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def get_active_fleetio_service_for_org(
+    organization_id: Optional[str] = None,
+    api_token: Optional[str] = None,
+    account_token: Optional[str] = None,
+    access_token: Optional[str] = None,
+) -> FleetioService:
+    """
+    Resolves a working FleetioService instance:
+    1. Explicit credentials passed directly (API key, OAuth access_token, account_token)
+    2. Stored OAuth connection in Supabase `fleetio_connections` (auto-refreshing if expired)
+    3. Fallback to global env vars (FLEETIO_API_KEY + FLEETIO_ACCOUNT_TOKEN)
+    """
+    if (api_token or access_token) and account_token:
+        return FleetioService(
+            api_token=api_token,
+            account_token=account_token,
+            access_token=access_token,
+        )
+
+    if organization_id:
+        supabase = get_supabase_client()
+        conn_res = (
+            supabase.table("fleetio_connections")
+            .select("*")
+            .eq("organization_id", organization_id)
+            .eq("status", "active")
+            .order("updated_at", desc=True)
+            .limit(1)
+            .execute()
+        )
+        if conn_res.data:
+            conn = conn_res.data[0]
+            stored_access = conn.get("access_token")
+            stored_refresh = conn.get("refresh_token")
+            stored_account = conn.get("account_token")
+            expires_at_raw = conn.get("expires_at")
+
+            needs_refresh = False
+            if expires_at_raw:
+                try:
+                    exp_dt = datetime.fromisoformat(str(expires_at_raw).replace("Z", "+00:00"))
+                    if exp_dt <= datetime.now(timezone.utc) + timedelta(minutes=5):
+                        needs_refresh = True
+                except Exception:
+                    pass
+
+            if needs_refresh and stored_refresh:
+                try:
+                    refreshed = FleetioService.refresh_oauth_token(stored_refresh)
+                    stored_access = refreshed["access_token"]
+                    supabase.table("fleetio_connections").update({
+                        "access_token": stored_access,
+                        "refresh_token": refreshed["refresh_token"],
+                        "expires_at": refreshed["expires_at"],
+                        "updated_at": datetime.now(timezone.utc).isoformat(),
+                    }).eq("id", conn["id"]).execute()
+                except Exception as ref_err:
+                    logger.error(f"Fleetio token refresh failed for org {organization_id}: {ref_err}")
+
+            if stored_access and stored_account:
+                return FleetioService(
+                    access_token=stored_access,
+                    account_token=stored_account,
+                )
+
+    return FleetioService(api_token=api_token, account_token=account_token, access_token=access_token)
 
 
 # =====================================================================
@@ -67,6 +162,7 @@ def audit_and_persist_single_vehicle(
     vehicle_dict: Dict[str, Any],
     api_token: Optional[str] = None,
     account_token: Optional[str] = None,
+    access_token: Optional[str] = None,
     organization_id: Optional[str] = None,
     profile_id: Optional[str] = None
 ) -> Optional[Dict[str, Any]]:
@@ -81,11 +177,13 @@ def audit_and_persist_single_vehicle(
 
     vin = vin.strip().upper()
     fleetio_veh_id = str(vehicle_dict.get("fleetio_id") or vehicle_dict.get("id", ""))
-    
-    resolved_api_key = api_token or os.getenv("FLEETIO_API_KEY")
-    resolved_account_token = account_token or os.getenv("FLEETIO_ACCOUNT_TOKEN")
 
-    fleetio = FleetioService(api_token=resolved_api_key, account_token=resolved_account_token)
+    fleetio = get_active_fleetio_service_for_org(
+        organization_id=organization_id,
+        api_token=api_token,
+        account_token=account_token,
+        access_token=access_token,
+    )
     supabase = get_supabase_client()
 
     # 1. Query NHTSA safety defects
@@ -126,10 +224,10 @@ def audit_and_persist_single_vehicle(
             if any(k in wo_status.lower() for k in ["complete", "closed"]):
                 is_remediated_in_fleetio = True
 
-    # 3. Create Work Order in Fleetio if defect is active and unassigned
+    # 3. Create Work Order & Issue in Fleetio if defect is active and unassigned
     if has_defect and not fleetio_wo_id and fleetio_veh_id:
         try:
-            wo_res = fleetio.create_work_order(fleetio_veh_id, primary_recall)
+            wo_res = fleetio.create_work_order(fleetio_veh_id, primary_recall, vin=vin)
             if wo_res:
                 fleetio_wo_id = f"WO #{wo_res.get('number', wo_res.get('id'))}"
         except Exception as wo_err:
@@ -206,44 +304,240 @@ def audit_and_persist_single_vehicle(
 
 
 # =====================================================================
-# BACKGROUND BATCH SYNC TASK
+# BACKGROUND BATCH SYNC TASK (MULTI-TENANT + ENV FALLBACK)
 # =====================================================================
 def run_fleetio_sync_task(
     api_token: Optional[str] = None,
     account_token: Optional[str] = None,
+    access_token: Optional[str] = None,
     organization_id: Optional[str] = None,
     profile_id: Optional[str] = None
 ):
     """
     Background worker that fetches vehicles from Fleetio, checks NHTSA recalls,
     respects completed work orders, and synchronizes fleet state to Supabase.
+    When called with no arguments by the scheduled cron loop, syncs all active
+    OAuth connections in `fleetio_connections` plus the default env workspace.
     """
     try:
-        resolved_api_key = api_token or os.getenv("FLEETIO_API_KEY")
-        resolved_account_token = account_token or os.getenv("FLEETIO_ACCOUNT_TOKEN")
+        # Single-org or explicit credential run
+        if api_token or access_token or account_token or organization_id:
+            fleetio = get_active_fleetio_service_for_org(
+                organization_id=organization_id,
+                api_token=api_token,
+                account_token=account_token,
+                access_token=access_token,
+            )
+            vehicles = fleetio.fetch_active_vehicles()
+            synced_count = 0
+            for v in vehicles:
+                if v.get("vin"):
+                    audit_and_persist_single_vehicle(
+                        vehicle_dict=v,
+                        api_token=api_token,
+                        account_token=account_token,
+                        access_token=access_token,
+                        organization_id=organization_id,
+                        profile_id=profile_id,
+                    )
+                    synced_count += 1
+            logger.info(f"Fleetio batch sync finished (org={organization_id or 'default'}): {synced_count} vehicles audited.")
+            return
 
-        fleetio = FleetioService(api_token=resolved_api_key, account_token=resolved_account_token)
-        vehicles = fleetio.fetch_active_vehicles()
+        # Scheduled multi-tenant sweep across all active OAuth connections
+        supabase = get_supabase_client()
+        try:
+            conns_res = (
+                supabase.table("fleetio_connections")
+                .select("*")
+                .eq("status", "active")
+                .execute()
+            )
+            active_conns = conns_res.data or []
+        except Exception as db_err:
+            logger.warning(f"Could not query fleetio_connections table: {db_err}")
+            active_conns = []
 
-        synced_count = 0
-        for v in vehicles:
-            if v.get("vin"):
-                audit_and_persist_single_vehicle(
-                    vehicle_dict=v,
-                    api_token=resolved_api_key,
-                    account_token=resolved_account_token,
-                    organization_id=organization_id,
-                    profile_id=profile_id
-                )
-                synced_count += 1
+        for conn in active_conns:
+            org_id = conn.get("organization_id")
+            prof_id = conn.get("profile_id")
+            try:
+                fleetio = get_active_fleetio_service_for_org(organization_id=org_id)
+                vehicles = fleetio.fetch_active_vehicles()
+                for v in vehicles:
+                    if v.get("vin"):
+                        audit_and_persist_single_vehicle(
+                            vehicle_dict=v,
+                            organization_id=org_id,
+                            profile_id=prof_id,
+                        )
+                logger.info(f"Synced {len(vehicles)} Fleetio vehicles for OAuth org={org_id}")
+            except Exception as org_err:
+                logger.error(f"Fleetio OAuth sync failed for org={org_id}: {org_err}")
 
-        logger.info(f"Fleetio batch sync finished: {synced_count} vehicles audited.")
+        # Also sync default env workspace if configured
+        if os.getenv("FLEETIO_API_KEY") and os.getenv("FLEETIO_ACCOUNT_TOKEN"):
+            fleetio = FleetioService()
+            vehicles = fleetio.fetch_active_vehicles()
+            for v in vehicles:
+                if v.get("vin"):
+                    audit_and_persist_single_vehicle(vehicle_dict=v)
+            logger.info(f"Fleetio default env sync finished: {len(vehicles)} vehicles audited.")
+
     except Exception as e:
         logger.error(f"Error during Fleetio background sync: {str(e)}", exc_info=True)
 
 
 # =====================================================================
-# REQUEST BODY MODEL
+# OAUTH 2.0 CONNECT, CALLBACK & STATUS ENDPOINTS
+# =====================================================================
+@router.get("/connect")
+async def fleetio_oauth_connect(
+    organization_id: Optional[str] = Query(None),
+    profile_id: Optional[str] = Query(None),
+    redirect_after: Optional[str] = Query("https://recalllogic.ai/fleet"),
+):
+    """
+    Redirects a fleet manager to Fleetio's OAuth 2.0 authorization screen.
+    """
+    client_id = os.getenv("FLEETIO_CLIENT_ID")
+    redirect_uri = os.getenv("FLEETIO_REDIRECT_URI")
+
+    if not client_id or not redirect_uri:
+        raise HTTPException(
+            status_code=500,
+            detail="Fleetio OAuth is not configured on the server (missing FLEETIO_CLIENT_ID or FLEETIO_REDIRECT_URI).",
+        )
+
+    state = _encode_oauth_state({
+        "organization_id": organization_id,
+        "profile_id": profile_id,
+        "redirect_after": redirect_after or "https://recalllogic.ai/fleet",
+    })
+
+    params = urlencode({
+        "response_type": "code",
+        "client_id": client_id.strip(),
+        "redirect_uri": redirect_uri.strip(),
+        "state": state,
+    })
+
+    return RedirectResponse(url=f"{FLEETIO_AUTHORIZE_URL}?{params}", status_code=302)
+
+
+@router.get("/callback")
+async def fleetio_oauth_callback(
+    background_tasks: BackgroundTasks,
+    code: Optional[str] = Query(None),
+    state: Optional[str] = Query(None),
+    error: Optional[str] = Query(None),
+    error_description: Optional[str] = Query(None),
+):
+    """
+    Handles Fleetio's OAuth 2.0 callback, exchanges the code for access_token,
+    refresh_token, and account_token, saves them in Supabase, and kicks off
+    an immediate background vehicle & recall sync.
+    """
+    state_data = _decode_oauth_state(state)
+    frontend_redirect = state_data.get("redirect_after") or "https://recalllogic.ai/fleet"
+    separator = "&" if "?" in frontend_redirect else "?"
+
+    if error or not code:
+        reason = error_description or error or "authorization_declined"
+        logger.warning(f"Fleetio OAuth callback returned error: {reason}")
+        return RedirectResponse(
+            url=f"{frontend_redirect}{separator}fleetio=error&reason={reason}",
+            status_code=302,
+        )
+
+    try:
+        token_bundle = FleetioService.exchange_oauth_code(code=code)
+        access_token = token_bundle.get("access_token")
+        refresh_token = token_bundle.get("refresh_token")
+        account_token = token_bundle.get("account_token")
+        expires_at = token_bundle.get("expires_at")
+
+        if not access_token or not account_token:
+            raise ValueError("Fleetio did not return both access_token and account_token.")
+
+        org_id = state_data.get("organization_id") or f"fleetio_{account_token[:12]}"
+        prof_id = state_data.get("profile_id")
+
+        supabase = get_supabase_client()
+        connection_record = {
+            "organization_id": org_id,
+            "profile_id": prof_id,
+            "account_token": account_token,
+            "access_token": access_token,
+            "refresh_token": refresh_token,
+            "expires_at": expires_at,
+            "status": "active",
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+
+        supabase.table("fleetio_connections").upsert(
+            connection_record,
+            on_conflict="account_token",
+        ).execute()
+
+        # Trigger immediate initial sync for this newly connected fleet
+        background_tasks.add_task(
+            run_fleetio_sync_task,
+            access_token=access_token,
+            account_token=account_token,
+            organization_id=org_id,
+            profile_id=prof_id,
+        )
+
+        logger.info(f"Fleetio OAuth connected successfully for org={org_id}, account_token={account_token[:6]}...")
+        return RedirectResponse(
+            url=f"{frontend_redirect}{separator}fleetio=connected&org={org_id}",
+            status_code=302,
+        )
+    except Exception as exc:
+        logger.error(f"Fleetio OAuth callback failure: {exc}", exc_info=True)
+        return RedirectResponse(
+            url=f"{frontend_redirect}{separator}fleetio=error&reason=token_exchange_failed",
+            status_code=302,
+        )
+
+
+@router.get("/status")
+async def fleetio_connection_status(organization_id: Optional[str] = Query(None)):
+    """
+    Returns whether Fleetio is connected (via OAuth in Supabase or global env credentials).
+    """
+    if organization_id:
+        supabase = get_supabase_client()
+        res = (
+            supabase.table("fleetio_connections")
+            .select("id, organization_id, account_token, status, updated_at")
+            .eq("organization_id", organization_id)
+            .eq("status", "active")
+            .limit(1)
+            .execute()
+        )
+        if res.data:
+            row = res.data[0]
+            return {
+                "connected": True,
+                "mode": "oauth",
+                "organization_id": row.get("organization_id"),
+                "updated_at": row.get("updated_at"),
+            }
+
+    if os.getenv("FLEETIO_API_KEY") and os.getenv("FLEETIO_ACCOUNT_TOKEN"):
+        return {
+            "connected": True,
+            "mode": "api_key",
+            "organization_id": organization_id or "default",
+        }
+
+    return {"connected": False, "mode": None}
+
+
+# =====================================================================
+# MANUAL SYNC & WEBHOOK ENDPOINTS
 # =====================================================================
 class FleetioSyncRequest(BaseModel):
     api_token: Optional[str] = Field(None, description="Fleetio API User Key/Token (defaults to env)")
@@ -252,9 +546,6 @@ class FleetioSyncRequest(BaseModel):
     profile_id: Optional[str] = Field(None, description="Supabase Profile ID")
 
 
-# =====================================================================
-# FASTAPI ENDPOINTS
-# =====================================================================
 @router.post("/sync")
 async def sync_fleetio_fleet(
     payload: FleetioSyncRequest,
@@ -263,17 +554,12 @@ async def sync_fleetio_fleet(
     """
     Manual/Cron API trigger to run a full fleet sync against Fleetio and NHTSA.
     """
-    resolved_api_key = payload.api_token or os.getenv("FLEETIO_API_KEY")
-    resolved_account_token = payload.account_token or os.getenv("FLEETIO_ACCOUNT_TOKEN")
-
-    if not resolved_api_key or not resolved_account_token:
-        raise HTTPException(
-            status_code=400,
-            detail="Missing Fleetio credentials. Provide them in request or configure FLEETIO_API_KEY and FLEETIO_ACCOUNT_TOKEN."
-        )
-
     try:
-        fleetio = FleetioService(api_token=resolved_api_key, account_token=resolved_account_token)
+        fleetio = get_active_fleetio_service_for_org(
+            organization_id=payload.organization_id,
+            api_token=payload.api_token,
+            account_token=payload.account_token,
+        )
         _ = fleetio.fetch_active_vehicles()
     except Exception as e:
         raise HTTPException(
@@ -283,8 +569,8 @@ async def sync_fleetio_fleet(
 
     background_tasks.add_task(
         run_fleetio_sync_task,
-        api_token=resolved_api_key,
-        account_token=resolved_account_token,
+        api_token=payload.api_token,
+        account_token=payload.account_token,
         organization_id=payload.organization_id,
         profile_id=payload.profile_id
     )
@@ -342,7 +628,6 @@ async def fleetio_webhook_listener(
             supabase = get_supabase_client()
 
             if is_completed and wo_identifier:
-                # Mark vehicle as cleared and zero out punitive liability
                 supabase.table("monitored_vehicles").update({
                     "compliance_status": "CLEARED",
                     "punitive_exposure": 0,
@@ -353,11 +638,9 @@ async def fleetio_webhook_listener(
                 return {"received": True, "action": "liability_cleared"}
 
             elif any(k in status_lower for k in ["open", "in progress"]) and wo_identifier:
-                # If a work order was re-opened, trigger re-evaluation
                 veh_id = data.get("vehicle_id")
                 if veh_id:
                     fleetio = FleetioService()
-                    # Re-audit vehicle to restore exposure if an active safety defect remains
                     try:
                         veh_record = fleetio.fetch_active_vehicles()
                         matching = [v for v in veh_record if str(v.get("fleetio_id")) == str(veh_id)]
