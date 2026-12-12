@@ -124,6 +124,7 @@ const MainApp: React.FC = () => {
 
   // Check if invited client fleet or optional integration deep-link is present via query params
   const clientFleetParam = searchParams.get('org') || paramsOrNull(searchParams, 'fleet');
+  const isFromBrokerParam = searchParams.get('from') === 'broker';
   const rawProviderParam = (searchParams.get('provider') || '')
     .replace(/\]\(https?:.*$/i, '')
     .replace(/[\]\)]+$/g, '')
@@ -599,6 +600,8 @@ const MainApp: React.FC = () => {
     await exportLossControlPdf(targetAccount, undefined, brokerCoBrand);
   };
 
+  const isBrokerSession = isBrokerUser || isBrokerRoutePath || isFromBrokerParam;
+
   return (
     <div className="min-h-screen bg-[#070B14] text-slate-100 flex flex-col font-sans selection:bg-cyan-500 selection:text-slate-950">
       {/* CONDITIONAL MAIN VIEW */}
@@ -610,7 +613,7 @@ const MainApp: React.FC = () => {
       ) : (
         <>
           {/* TOP GLOBAL HEADER WITH BRAND LOGO */}
-          <header className="border-b border-slate-800/80 bg-[#070B14]/95 backdrop-blur-md sticky top-0 z-30 px-4 lg:px-8 py-2.5 flex items-center justify-between">
+          <header className="border-b border-slate-800/80 bg-[#070B14]/95 backdrop-blur-md sticky top-0 z-30 px-4 lg:px-8 py-2.5 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <a href="/home" className="flex items-center gap-3 hover:opacity-95 transition">
                 <img
@@ -640,8 +643,44 @@ const MainApp: React.FC = () => {
               </span>
             </div>
 
-            {/* UNIFIED ROLE-BASED HEADER INDICATOR & ACCOUNT MENU */}
-            <div className="flex items-center gap-3">
+            {/* UNIFIED ROLE-BASED HEADER INDICATOR, OPTIONAL SYNC PILLS & ACCOUNT MENU */}
+            <div className="flex items-center gap-2.5">
+              {activeView === 'workspace' && (
+                <div className="hidden sm:flex items-center gap-1.5 font-mono text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setIsFleetioModalOpen(true)}
+                    className={`px-2.5 py-1 rounded-lg border cursor-pointer transition flex items-center gap-1.5 ${
+                      isFleetioConnected
+                        ? 'bg-emerald-950/80 border-emerald-500/50 text-emerald-300'
+                        : 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700'
+                    }`}
+                    title="Optional Fleetio work-order sync"
+                  >
+                    {isFleetioConnected && (
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    )}
+                    <span>{isFleetioConnected ? 'Fleetio Synced' : 'Fleetio Sync'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsSamsaraModalOpen(true)}
+                    className={`px-2.5 py-1 rounded-lg border cursor-pointer transition flex items-center gap-1.5 ${
+                      isSamsaraConnected
+                        ? 'bg-emerald-950/80 border-emerald-500/50 text-emerald-300'
+                        : 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700'
+                    }`}
+                    title="Optional Samsara telemetry sync"
+                  >
+                    {isSamsaraConnected && (
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    )}
+                    <span>{isSamsaraConnected ? 'Samsara Synced' : 'Samsara Sync'}</span>
+                  </button>
+                </div>
+              )}
+
               {isBrokerUser || isBrokerRoutePath ? (
                 <AccountMenu
                   userEmail={currentEmail}
@@ -672,70 +711,6 @@ const MainApp: React.FC = () => {
             </div>
           </header>
 
-          {/* ACTIVE CLIENT AUDIT BREADCRUMB BANNER */}
-          {auditingFleetId && (
-            <div className="bg-cyan-950/40 border-b border-cyan-500/30 px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-cyan-300">
-              <div className="flex items-center gap-2">
-                <span>Portfolio Custody Command &gt;</span>
-                <span className="font-bold text-white">
-                  Auditing Custody: {auditingFleetId} [Read-Only Mode]
-                </span>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {isFleetioConnected ? (
-                  <button
-                    onClick={() => setIsFleetioModalOpen(true)}
-                    className="px-3 py-1 bg-emerald-950/80 border border-emerald-500/50 hover:border-emerald-400 text-emerald-300 rounded-lg cursor-pointer transition text-[11px] flex items-center gap-1.5 shadow-sm shadow-emerald-950"
-                    title="Optional Fleetio sync active. Click to manage settings."
-                  >
-                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                    <span>Fleetio Synced</span>
-                  </button>
-                ) : (
-                  <button
-                    onClick={() => setIsFleetioModalOpen(true)}
-                    className="px-3 py-1 bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-cyan-500/40 font-semibold rounded-lg cursor-pointer transition text-[11px] flex items-center gap-1.5"
-                    title="Optional Fleetio work-order sync"
-                  >
-                    <span>Optional: Fleetio</span>
-                  </button>
-                )}
-
-                {isSamsaraConnected ? (
-                  <button
-                    onClick={() => setIsSamsaraModalOpen(true)}
-                    className="px-3 py-1 bg-emerald-950/80 border border-emerald-500/50 hover:border-emerald-400 text-emerald-300 rounded-lg cursor-pointer transition text-[11px] flex items-center gap-1.5 shadow-sm shadow-emerald-950"
-                    title="Optional Samsara sync active. Click to manage settings."
-                  >
-                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                    <span>Samsara Synced</span>
-                  </button>
-                ) : (
-                  <button
-                    onClick={() => setIsSamsaraModalOpen(true)}
-                    className="px-3 py-1 bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 font-semibold rounded-lg cursor-pointer transition text-[11px] flex items-center gap-1.5"
-                    title="Optional Samsara telemetry sync"
-                  >
-                    <span>Optional: Samsara</span>
-                  </button>
-                )}
-
-                {(isBrokerUser || isBrokerRoutePath) && (
-                  <button
-                    onClick={() => {
-                      window.history.pushState({}, '', window.location.pathname.split('?')[0]);
-                      setAuditingFleetId(null);
-                      setActiveView('broker_portal');
-                    }}
-                    className="px-3 py-1 bg-slate-900 hover:bg-slate-800 text-cyan-400 border border-cyan-500/30 rounded-lg cursor-pointer transition text-[11px]"
-                  >
-                    ← Back to Portfolio Command
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
           {/* MAIN CONTENT ROUTER */}
           <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 max-w-[1680px] mx-auto w-full">
             {activeView === 'broker_portal' && !auditingFleetId ? (
@@ -745,6 +720,7 @@ const MainApp: React.FC = () => {
                   setActiveView('workspace');
                   const newUrl = new URL(window.location.href);
                   newUrl.searchParams.set('org', clientName);
+                  newUrl.searchParams.set('from', 'broker');
                   window.history.pushState({}, '', newUrl.toString());
                 }}
               />
@@ -755,7 +731,7 @@ const MainApp: React.FC = () => {
                 userTier={auditingFleetId ? 'enterprise' : (effectiveTier as any)}
                 onOpenShareModal={handleCopyUnderwriterLink}
                 onNavigatePortfolio={
-                  isBrokerUser || isBrokerRoutePath || auditingFleetId
+                  isBrokerSession
                     ? () => {
                         window.history.pushState(
                           {},
