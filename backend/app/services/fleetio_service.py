@@ -1,6 +1,6 @@
 import logging
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import List, Dict, Any, Optional
 import requests
 from app.config import settings
@@ -8,31 +8,157 @@ from app.config import settings
 logger = logging.getLogger(__name__)
 
 FLEETIO_BASE_URL = "https://secure.fleetio.com/api/v1"
+FLEETIO_OAUTH_TOKEN_URL = "https://secure.fleetio.com/oauth/token"
 
 
 class FleetioService:
-    def __init__(self, api_token: Optional[str] = None, account_token: Optional[str] = None):
+    def __init__(
+        self,
+        api_token: Optional[str] = None,
+        account_token: Optional[str] = None,
+        access_token: Optional[str] = None,
+    ):
         """
-        Initializes the Fleetio API Service with required headers.
+        Initializes the Fleetio API Service supporting both OAuth 2.0 (Bearer)
+        and legacy/sandbox static API Keys (Token).
         Falls back to environment variables or settings if parameters are omitted.
         """
-        raw_api_key = api_token or os.getenv("FLEETIO_API_KEY") or getattr(settings, "FLEETIO_API_KEY", "")
-        raw_account_token = account_token or os.getenv("FLEETIO_ACCOUNT_TOKEN") or getattr(settings, "FLEETIO_ACCOUNT_TOKEN", "")
+        raw_account_token = (
+            account_token
+            or os.getenv("FLEETIO_ACCOUNT_TOKEN")
+            or getattr(settings, "FLEETIO_ACCOUNT_TOKEN", "")
+        )
 
-        if not raw_api_key or not raw_account_token:
-            raise ValueError("Fleetio API credentials missing: Both FLEETIO_API_KEY and FLEETIO_ACCOUNT_TOKEN are required.")
-
-        clean_api_key = raw_api_key.strip()
-        auth_header = clean_api_key if clean_api_key.startswith("Token ") else f"Token {clean_api_key}"
+        if not raw_account_token:
+            raise ValueError(
+                "Fleetio credentials missing: account_token (or FLEETIO_ACCOUNT_TOKEN) is required."
+            )
 
         self.account_token = raw_account_token.strip()
+
+        if access_token:
+            clean_bearer = access_token.strip()
+            auth_header = (
+                clean_bearer
+                if clean_bearer.startswith("Bearer ")
+                else f"Bearer {clean_bearer}"
+            )
+        else:
+            raw_api_key = (
+                api_token
+                or os.getenv("FLEETIO_API_KEY")
+                or getattr(settings, "FLEETIO_API_KEY", "")
+            )
+            if not raw_api_key:
+                raise ValueError(
+                    "Fleetio credentials missing: Provide either access_token or api_token (FLEETIO_API_KEY)."
+                )
+            clean_api_key = raw_api_key.strip()
+            auth_header = (
+                clean_api_key
+                if clean_api_key.startswith(("Token ", "Bearer "))
+                else f"Token {clean_api_key}"
+            )
+
         self.headers = {
             "Authorization": auth_header,
             "Account-Token": self.account_token,
             "Content-Type": "application/json",
-            "Accept": "application/json"
+            "Accept": "application/json",
         }
 
+    # =====================================================================
+    # OAUTH 2.0 TOKEN EXCHANGE & REFRESH HELPERS
+    # =====================================================================
+    @staticmethod
+    def exchange_oauth_code(code: str, redirect_uri: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Exchanges a Fleetio OAuth 2.0 authorization code for access_token,
+        refresh_token, expires_at, and account_token.
+        """
+        client_id = os.getenv("FLEETIO_CLIENT_ID") or getattr(settings, "FLEETIO_CLIENT_ID", "")
+        client_secret = os.getenv("FLEETIO_CLIENT_SECRET") or getattr(settings, "FLEETIO_CLIENT_SECRET", "")
+        resolved_redirect = (
+            redirect_uri
+            or os.getenv("FLEETIO_REDIRECT_URI")
+            or getattr(settings, "FLEETIO_REDIRECT_URI", "")
+        )
+
+        if not client_id or not client_secret or not resolved_redirect:
+            raise ValueError(
+                "Missing Fleetio OAuth env vars: FLEETIO_CLIENT_ID, FLEETIO_CLIENT_SECRET, and FLEETIO_REDIRECT_URI are required."
+            )
+
+        payload = {
+            "grant_type": "authorization_code",
+            "code": code,
+            "client_id": client_id.strip(),
+            "client_secret": client_secret.strip(),
+            "redirect_uri": resolved_redirect.strip(),
+        }
+
+        res = requests.post(FLEETIO_OAUTH_TOKEN_URL, data=payload, timeout=15)
+        if not res.ok:
+            logger.error(f"Fleetio OAuth token exchange failed ({res.status_code}): {res.text}")
+            raise Exception(f"Fleetio OAuth token exchange failed: {res.text}")
+
+        token_data = res.json()
+        expires_in = token_data.get("expires_in")
+        expires_at = None
+        if expires_in:
+            expires_at = (
+                datetime.now(timezone.utc) + timedelta(seconds=int(expires_in))
+            ).isoformat()
+
+        return {
+            "access_token": token_data.get("access_token"),
+            "refresh_token": token_data.get("refresh_token"),
+            "account_token": token_data.get("account_token"),
+            "expires_at": expires_at,
+            "raw": token_data,
+        }
+
+    @staticmethod
+    def refresh_oauth_token(refresh_token: str) -> Dict[str, Any]:
+        """
+        Refreshes an expired Fleetio OAuth 2.0 access_token using refresh_token.
+        """
+        client_id = os.getenv("FLEETIO_CLIENT_ID") or getattr(settings, "FLEETIO_CLIENT_ID", "")
+        client_secret = os.getenv("FLEETIO_CLIENT_SECRET") or getattr(settings, "FLEETIO_CLIENT_SECRET", "")
+
+        if not client_id or not client_secret:
+            raise ValueError("Missing FLEETIO_CLIENT_ID or FLEETIO_CLIENT_SECRET for token refresh.")
+
+        payload = {
+            "grant_type": "refresh_token",
+            "refresh_token": refresh_token.strip(),
+            "client_id": client_id.strip(),
+            "client_secret": client_secret.strip(),
+        }
+
+        res = requests.post(FLEETIO_OAUTH_TOKEN_URL, data=payload, timeout=15)
+        if not res.ok:
+            logger.error(f"Fleetio OAuth token refresh failed ({res.status_code}): {res.text}")
+            raise Exception(f"Fleetio OAuth token refresh failed: {res.text}")
+
+        token_data = res.json()
+        expires_in = token_data.get("expires_in")
+        expires_at = None
+        if expires_in:
+            expires_at = (
+                datetime.now(timezone.utc) + timedelta(seconds=int(expires_in))
+            ).isoformat()
+
+        return {
+            "access_token": token_data.get("access_token"),
+            "refresh_token": token_data.get("refresh_token") or refresh_token,
+            "account_token": token_data.get("account_token"),
+            "expires_at": expires_at,
+        }
+
+    # =====================================================================
+    # CONNECTION & VEHICLE SYNC
+    # =====================================================================
     def test_connection(self) -> Dict[str, Any]:
         """
         Validates credentials against Fleetio endpoint.
@@ -44,7 +170,7 @@ class FleetioService:
             if res.status_code == 200:
                 return {"valid": True, "error": None}
             if res.status_code == 401:
-                return {"valid": False, "error": "Invalid API Key or Account Token."}
+                return {"valid": False, "error": "Invalid Fleetio token or Account Token."}
             return {"valid": False, "error": f"Fleetio returned HTTP {res.status_code}"}
         except Exception as e:
             logger.error(f"Failed to connect to Fleetio: {str(e)}")
@@ -77,7 +203,7 @@ class FleetioService:
             for v in vehicles:
                 raw_vin = v.get("vin")
                 status = str(v.get("vehicle_status_name", "")).strip().lower()
-                
+
                 if not raw_vin:
                     continue
 
@@ -100,7 +226,7 @@ class FleetioService:
                     "year": v.get("year"),
                     "meter_reading": v.get("primary_meter_value"),
                     "name": v.get("name"),
-                    "vehicle_type_name": v.get("vehicle_type_name")
+                    "vehicle_type_name": v.get("vehicle_type_name"),
                 })
 
             if isinstance(data, dict) and data.get("next_cursor"):
@@ -111,6 +237,9 @@ class FleetioService:
         logger.info(f"Successfully fetched {len(parsed_vehicles)} active highway vehicles from Fleetio.")
         return parsed_vehicles
 
+    # =====================================================================
+    # ISSUES & WORK ORDERS
+    # =====================================================================
     def check_existing_issue(self, fleetio_vehicle_id: str, campaign_number: str) -> Optional[Dict[str, Any]]:
         """
         Deduplication Check: Queries Fleetio issues for a vehicle using Ransack syntax (q[vehicle_id_eq])
@@ -131,11 +260,13 @@ class FleetioService:
                     state = str(issue.get("state", "")).lower()
 
                     if (campaign_number in summary or campaign_number in desc) and state != "resolved":
-                        logger.info(f"Existing open issue #{issue.get('id')} found for Campaign {campaign_number}. Skipping creation.")
+                        logger.info(
+                            f"Existing open issue #{issue.get('id')} found for Campaign {campaign_number}. Skipping creation."
+                        )
                         return issue
         except Exception as e:
             logger.error(f"Error querying existing Fleetio issues for vehicle {fleetio_vehicle_id}: {str(e)}")
-        
+
         return None
 
     def create_safety_recall_issue(self, fleetio_vehicle_id: str, recall: Dict[str, Any]) -> Optional[str]:
@@ -144,7 +275,7 @@ class FleetioService:
         and deduplication guard.
         """
         campaign_number = str(recall.get("campaign_number", "N/A")).strip()
-        
+
         # 1. Deduplication Guard: Check if ticket already exists
         existing = self.check_existing_issue(fleetio_vehicle_id, campaign_number)
         if existing:
@@ -154,12 +285,10 @@ class FleetioService:
         component = recall.get("component", "SAFETY RECALL").upper()
         summary_text = recall.get("summary", "No summary provided.")
         remedy = recall.get("remedy", "Contact authorized OEM dealer for remedy.")
-        
-        # Fleetio requires an ISO-8601 timestamp for reported_at
+
         now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         v_id = int(fleetio_vehicle_id) if str(fleetio_vehicle_id).isdigit() else fleetio_vehicle_id
 
-        # Flat payload matching Fleetio v1 API schema
         payload = {
             "vehicle_id": v_id,
             "summary": f"SAFETY RECALL: NHTSA #{campaign_number} - {component}",
@@ -171,7 +300,7 @@ class FleetioService:
                 f"Required Remedy: {remedy}\n\n"
                 f"Verified automatically via RecallLogic Intelligence."
             ),
-            "reported_at": now_iso
+            "reported_at": now_iso,
         }
 
         try:
@@ -192,7 +321,12 @@ class FleetioService:
         """
         url = f"{FLEETIO_BASE_URL}/work_orders"
         try:
-            res = requests.get(url, headers=self.headers, params={"q[vehicle_id_eq]": fleetio_vehicle_id}, timeout=15)
+            res = requests.get(
+                url,
+                headers=self.headers,
+                params={"q[vehicle_id_eq]": fleetio_vehicle_id},
+                timeout=15,
+            )
             if res.status_code == 200:
                 data = res.json()
                 return data.get("records", []) if isinstance(data, dict) else data
@@ -226,7 +360,7 @@ class FleetioService:
         self,
         fleetio_vehicle_id: str,
         recall: Dict[str, Any],
-        vin: Optional[str] = None
+        vin: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         """
         Generates a live Fleetio Work Order with required issued_at and status fields.
@@ -245,7 +379,11 @@ class FleetioService:
         target_vin = vin or recall.get("vin", "")
         issued_at_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-        dossier_url = f"https://recalllogic.ai/vehicles/{target_vin}" if target_vin else "https://recalllogic.ai"
+        dossier_url = (
+            f"https://recalllogic.ai/vehicles/{target_vin}"
+            if target_vin
+            else "https://recalllogic.ai"
+        )
 
         description_text = (
             f"RECALLLOGIC DEFECT REMEDIATION: NHTSA Campaign #{campaign_number} ({component})\n\n"
@@ -259,7 +397,7 @@ class FleetioService:
             "vehicle_id": int(fleetio_vehicle_id) if str(fleetio_vehicle_id).isdigit() else fleetio_vehicle_id,
             "work_order_status_id": open_status_id,
             "issued_at": issued_at_iso,
-            "description": description_text
+            "description": description_text,
         }
 
         try:
@@ -269,9 +407,13 @@ class FleetioService:
             wo_id = str(wo_data.get("id"))
             wo_number = str(wo_data.get("number", wo_id))
 
-            logger.info(f"Successfully created Fleetio Work Order #{wo_number} (ID: {wo_id}) for Vehicle ID {fleetio_vehicle_id}")
+            logger.info(
+                f"Successfully created Fleetio Work Order #{wo_number} (ID: {wo_id}) for Vehicle ID {fleetio_vehicle_id}"
+            )
             return {"id": wo_id, "number": wo_number}
         except requests.exceptions.RequestException as e:
-            error_details = response.text if "response" in locals() and response is not None else str(e)
+            error_details = (
+                response.text if "response" in locals() and response is not None else str(e)
+            )
             logger.error(f"Failed to create Fleetio Work Order for Vehicle {fleetio_vehicle_id}: {error_details}")
             return None
