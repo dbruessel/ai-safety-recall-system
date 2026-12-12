@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { supabase } from '../supabaseClient';
-import { Loader2, Download, ChevronRight, Upload } from 'lucide-react';
+import { Loader2, Download, ChevronRight, Upload, RefreshCw } from 'lucide-react';
 import { trackEvent, trackAction, captureOutboundLead, getSessionAttribution } from '../utils/telemetry';
 import { PricingUpgradeModal } from './PricingUpgradeModal';
 import { StickyActivateBanner } from './StickyActivateBanner';
@@ -515,6 +515,9 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   onNavigatePortfolio,
   onOpenShareModal,
 }) => {
+  const apiBaseUrl =
+    import.meta.env.VITE_API_URL || 'https://ai-safety-recall-system.onrender.com';
+
   const resolvedFleetInfo = useMemo(() => {
     const rawSearch = window.location.search.replace(/&;/g, '&').replace(/\]\(https?:.*$/i, '');
     const params = new URLSearchParams(rawSearch);
@@ -619,12 +622,120 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
   const [isExportingPDF, setIsExportingPDF] = useState(false);
 
+  // Fleetio OAuth & Live Sync State
+  const [fleetioStatus, setFleetioStatus] = useState<{
+    connected: boolean;
+    mode: string | null;
+    organization_id?: string;
+  }>({ connected: false, mode: null });
+  const [isSyncingFleetio, setIsSyncingFleetio] = useState(false);
+
   const [selectedCarrier, setSelectedCarrier] = useState<string>(CARRIER_PRESETS[0].name);
   const [riskOfficerName, setRiskOfficerName] = useState<string>('Dennis Vance, VP Safety & Risk');
   const [riskOfficerEmail, setRiskOfficerEmail] = useState<string>('safety@vanguardfreight.com');
   const [riskOfficerPhone, setRiskOfficerPhone] = useState<string>('(214) 555-0144');
 
   const activePersona = resolvedFleetInfo.showBrokerBackLink ? 'broker_to_fleet' : 'fleet';
+
+  const resolveFleetioOrgId = useCallback(() => {
+    const params = new URLSearchParams(window.location.search);
+    return (
+      params.get('org') ||
+      localStorage.getItem('fleetio_org_id') ||
+      resolvedFleetInfo.companyName.toLowerCase().replace(/[^a-z0-9]+/g, '-')
+    );
+  }, [resolvedFleetInfo.companyName]);
+
+  const getActiveFleetioSlug = () => {
+    return (
+      localStorage.getItem('fleetio_account_token') ||
+      FLEETIO_ACCOUNT_SLUG ||
+      '0827581100'
+    );
+  };
+
+  const fetchMonitoredVehicles = useCallback(async () => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('demo') === 'true') return;
+
+      const orgId = resolveFleetioOrgId();
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      let query = supabase.from('monitored_vehicles').select('*');
+      if (user && orgId) {
+        query = query.or(`profile_id.eq.${user.id},organization_id.eq.${orgId}`);
+      } else if (user) {
+        query = query.eq('profile_id', user.id);
+      } else if (orgId) {
+        query = query.eq('organization_id', orgId);
+      } else {
+        return;
+      }
+
+      const { data, error } = await query;
+
+      if (!error && data && data.length > 0) {
+        const slug = getActiveFleetioSlug();
+        const mappedVehicles: MonitoredVehicle[] = data.map((item: any, idx: number) => {
+          const rawStatus = String(item.compliance_status || item.status || '').toUpperCase();
+          const normalizedStatus: 'OPEN' | 'SCHEDULED' | 'CLEARED' =
+            rawStatus === 'OPEN' || rawStatus === 'ACTIVE'
+              ? 'OPEN'
+              : rawStatus === 'SCHEDULED'
+              ? 'SCHEDULED'
+              : 'CLEARED';
+
+          const woRaw = item.work_order_id || '';
+          const woNum = String(woRaw).replace(/[^0-9]/g, '');
+
+          return {
+            id: item.id || `veh-${idx}`,
+            vin: item.vin,
+            unit_number: item.unit_number || `UNIT-${100 + idx}`,
+            make: (item.make || 'COMMERCIAL').toUpperCase(),
+            model: (item.model || 'VEHICLE').toUpperCase(),
+            year: item.year || 2023,
+            terminal: item.terminal || 'Dallas Hub (TX)',
+            division: item.division || 'Fleetio Live Sync',
+            campaign_id: item.campaign_id || 'CLEAN',
+            safety_recall_details:
+              item.safety_recall_details || 'No Open NHTSA Defect Campaigns',
+            compliance_status: normalizedStatus,
+            punitive_exposure:
+              typeof item.punitive_exposure === 'number'
+                ? item.punitive_exposure
+                : normalizedStatus === 'OPEN'
+                ? 250000
+                : 0,
+            miles_since_detection: item.miles_since_detection ?? 0,
+            days_open: item.days_open ?? 0,
+            ecosystem_feeds: item.fleetio_vehicle_id
+              ? ['FLEETIO LIVE', 'NHTSA']
+              : normalizedStatus === 'OPEN'
+              ? ['NHTSA', 'CUSTODY LOG']
+              : ['NHTSA', 'VERIFIED'],
+            remedy_logistics:
+              item.remedy_logistics ||
+              (normalizedStatus === 'OPEN'
+                ? 'Exposed • Shop Work Order Needed'
+                : 'Custody Verified • Audit Ready'),
+            work_order_id: woRaw || undefined,
+            fleetio_wo_url:
+              item.fleetio_wo_url ||
+              (woNum
+                ? `https://secure.fleetio.com/${slug}/work_orders/${woNum}`
+                : `https://secure.fleetio.com/${slug}/work_orders`),
+          };
+        });
+        setVehicles(mappedVehicles);
+      }
+    } catch (err) {
+      console.warn('Using default demo vehicles:', err);
+    }
+  }, [resolveFleetioOrgId]);
 
   useEffect(() => {
     const rawSearch = window.location.search.replace(/&;/g, '&').replace(/\]\(https?:.*$/i, '');
@@ -701,13 +812,67 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     setStatusFilter('ALL');
   }, [resolvedFleetInfo]);
 
-  const getActiveFleetioSlug = () => {
-    return (
-      localStorage.getItem('fleetio_account_token') ||
-      FLEETIO_ACCOUNT_SLUG ||
-      '0827581100'
-    );
-  };
+  // Fleetio OAuth Callback Handler & Status Check
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const fleetioParam = params.get('fleetio');
+    const returnedOrg = params.get('org');
+
+    if (returnedOrg) {
+      localStorage.setItem('fleetio_org_id', returnedOrg);
+    }
+
+    if (fleetioParam === 'connected') {
+      const orgId = returnedOrg || resolveFleetioOrgId();
+      setScanFeedbackBanner(
+        'Fleetio Connected: OAuth authorization verified. Syncing active fleet VINs and work orders now...'
+      );
+      setFleetioStatus({
+        connected: true,
+        mode: 'oauth',
+        organization_id: orgId,
+      });
+      trackAction('fleet', 'fleetio_oauth_connected', {
+        persona: activePersona,
+        organization_id: orgId,
+      });
+
+      const cleanUrl = new URL(window.location.href);
+      cleanUrl.searchParams.delete('fleetio');
+      cleanUrl.searchParams.delete('org');
+      window.history.replaceState({}, '', cleanUrl.toString());
+
+      // Refresh vehicles shortly after callback background task finishes
+      const timer = setTimeout(() => {
+        fetchMonitoredVehicles();
+      }, 3500);
+      return () => clearTimeout(timer);
+    } else if (fleetioParam === 'error') {
+      const reason = params.get('reason') || 'authorization_failed';
+      setScanFeedbackBanner(`Fleetio Connection Issue: ${reason}. Please try connecting again.`);
+    }
+
+    const checkFleetioStatus = async () => {
+      try {
+        const orgId = resolveFleetioOrgId();
+        const res = await fetch(
+          `${apiBaseUrl}/api/v1/integrations/fleetio/status?organization_id=${encodeURIComponent(orgId)}`
+        );
+        if (res.ok) {
+          const data = await res.json();
+          setFleetioStatus(data);
+        }
+      } catch (err) {
+        console.warn('Could not fetch Fleetio connection status:', err);
+      }
+    };
+
+    checkFleetioStatus();
+  }, [apiBaseUrl, activePersona, resolveFleetioOrgId, fetchMonitoredVehicles]);
+
+  useEffect(() => {
+    fetchMonitoredVehicles();
+  }, [fetchMonitoredVehicles]);
 
   const buildCustodyLockerUrl = (companyNameValue: string, printMode = false) => {
     const encodedToken = `rl_live_${btoa(companyNameValue).replace(/=+$/, '')}`;
@@ -721,64 +886,59 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     return `/fleet?${query.toString()}`;
   };
 
-  useEffect(() => {
-    const fetchMonitoredVehicles = async () => {
-      try {
-        const params = new URLSearchParams(window.location.search);
-        if (params.get('demo') === 'true') return;
+  const handleConnectFleetio = () => {
+    const orgId = resolveFleetioOrgId();
+    localStorage.setItem('fleetio_org_id', orgId);
+    trackAction('fleet', 'fleetio_oauth_started', {
+      persona: activePersona,
+      organization_id: orgId,
+    });
+    const redirectAfter = `${window.location.origin}${window.location.pathname}`;
+    window.location.href = `${apiBaseUrl}/api/v1/integrations/fleetio/connect?organization_id=${encodeURIComponent(
+      orgId
+    )}&redirect_after=${encodeURIComponent(redirectAfter)}`;
+  };
 
-        const {
-          data: { user },
-        } = await supabase.auth.getUser();
-        if (!user) return;
+  const handleTriggerFleetioSync = async () => {
+    setIsSyncingFleetio(true);
+    const orgId = fleetioStatus.organization_id || resolveFleetioOrgId();
+    trackAction('fleet', 'fleetio_manual_sync_triggered', {
+      persona: activePersona,
+      organization_id: orgId,
+    });
 
-        const { data, error } = await supabase
-          .from('monitored_vehicles')
-          .select('*')
-          .eq('profile_id', user.id);
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
 
-        if (!error && data && data.length > 0) {
-          const slug = getActiveFleetioSlug();
-          const mappedVehicles: MonitoredVehicle[] = data.map((item: any, idx: number) => ({
-            id: item.id || `veh-${idx}`,
-            vin: item.vin,
-            unit_number: item.unit_number || `UNIT-${100 + idx}`,
-            make: (item.make || 'COMMERCIAL').toUpperCase(),
-            model: (item.model || 'VEHICLE').toUpperCase(),
-            year: item.year || 2023,
-            terminal: item.terminal || 'Dallas Hub (TX)',
-            division: item.division || 'Southwest Division',
-            campaign_id: item.campaign_id || (idx === 0 ? '23V-891' : 'CLEAN'),
-            safety_recall_details:
-              item.safety_recall_details ||
-              (idx === 0
-                ? '23V-891 — STEERING AXLE DRAG LINK'
-                : 'No Open NHTSA Defect Campaigns'),
-            compliance_status: (item.status === 'active' && idx === 0 ? 'OPEN' : 'CLEARED') as
-              | 'OPEN'
-              | 'SCHEDULED'
-              | 'CLEARED',
-            punitive_exposure: idx === 0 ? 250000 : 0,
-            miles_since_detection: item.miles_since_detection ?? (idx === 0 ? 4820 : 0),
-            days_open: item.days_open ?? (idx === 0 ? 19 : 0),
-            ecosystem_feeds: idx === 0 ? ['NHTSA', 'CUSTODY LOG'] : ['NHTSA', 'VERIFIED'],
-            remedy_logistics:
-              idx === 0
-                ? 'Exposed • Shop Work Order Needed'
-                : 'Custody Verified • Audit Ready',
-            work_order_id: item.work_order_id || `WO #${22 + idx}`,
-            fleetio_wo_url:
-              item.fleetio_wo_url || `https://secure.fleetio.com/${slug}/work_orders/${22 + idx}`,
-          }));
-          setVehicles(mappedVehicles);
-        }
-      } catch (err) {
-        console.warn('Using default demo vehicles:', err);
+      const res = await fetch(`${apiBaseUrl}/api/v1/integrations/fleetio/sync`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          organization_id: orgId,
+          profile_id: user?.id || null,
+        }),
+      });
+
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(errBody.detail || `HTTP ${res.status}`);
       }
-    };
 
-    fetchMonitoredVehicles();
-  }, []);
+      setScanFeedbackBanner(
+        'Fleetio Sync Running: Pulling active VINs, matching NHTSA recalls, and checking open work orders...'
+      );
+
+      setTimeout(() => {
+        fetchMonitoredVehicles();
+      }, 3500);
+    } catch (err: any) {
+      setScanFeedbackBanner(`Fleetio Sync Error: ${err?.message || 'Unable to sync Fleetio'}`);
+    } finally {
+      setIsSyncingFleetio(false);
+    }
+  };
 
   const availableTerminals = useMemo(() => {
     const rawTerminals = vehicles
@@ -1179,8 +1339,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       attr.prospect_company ||
       sessionStorage.getItem('broker_name') ||
       'Apex Risk Brokers';
-    const apiBaseUrl =
-      import.meta.env.VITE_API_URL || 'https://ai-safety-recall-system.onrender.com';
 
     trackAction('fleet', 'fleet_custody_pdf_exported', {
       persona: activePersona,
@@ -1288,6 +1446,12 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
               NHTSA Custody Active
             </span>
+            {fleetioStatus.connected && (
+              <span className="inline-flex items-center gap-1.5 text-sky-300 text-[11px] font-mono bg-sky-950/60 border border-sky-700/70 px-2.5 py-0.5 rounded-full">
+                <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
+                Fleetio Connected
+              </span>
+            )}
             {resolvedFleetInfo.referringBroker && (
               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-sky-950/90 text-sky-300 border border-sky-500/60 uppercase">
                 Prepared by {resolvedFleetInfo.referringBroker}
@@ -1365,7 +1529,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         </div>
       </div>
 
-      {/* Live VIN Scan / Roster Scrub Result Feedback Banner */}
+      {/* Live VIN Scan / Roster Scrub / Fleetio Sync Feedback Banner */}
       {scanFeedbackBanner && (
         <div className="p-3.5 rounded-xl bg-cyan-950/60 border border-cyan-500/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs font-mono text-cyan-200">
           <span>{scanFeedbackBanner}</span>
@@ -1490,11 +1654,31 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
         <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 shadow-lg relative overflow-hidden flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between mb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <div className="flex items-center gap-2 text-xs font-mono font-bold text-slate-400 uppercase tracking-wider">
                 <span>MONITORED VIN CUSTODY POOL</span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {fleetioStatus.connected ? (
+                  <button
+                    type="button"
+                    disabled={isSyncingFleetio}
+                    onClick={handleTriggerFleetioSync}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-sky-500/20 hover:bg-sky-500/30 disabled:opacity-50 text-sky-300 text-xs font-bold font-mono rounded border border-sky-500/50 transition cursor-pointer"
+                    title="Sync vehicles & work orders from Fleetio"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${isSyncingFleetio ? 'animate-spin' : ''}`} />
+                    <span>{isSyncingFleetio ? 'Syncing Fleetio...' : 'Sync Fleetio'}</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleConnectFleetio}
+                    className="px-2.5 py-1 bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-bold font-mono rounded transition cursor-pointer"
+                  >
+                    Connect Fleetio
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -1721,6 +1905,8 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                               className={`px-1.5 py-0.5 rounded text-[9px] font-bold font-mono border ${
                                 feed.includes('NHTSA') || feed.includes('VERIFIED')
                                   ? 'bg-emerald-950/80 text-emerald-300 border-emerald-800'
+                                  : feed.includes('FLEETIO')
+                                  ? 'bg-sky-950/80 text-sky-300 border-sky-800'
                                   : 'bg-cyan-950/80 text-cyan-300 border-cyan-800'
                               }`}
                             >
