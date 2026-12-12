@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { supabase } from '../supabaseClient';
-import { Loader2, Download, CreditCard, Sparkles, Upload } from 'lucide-react';
+import { Loader2, Download, ChevronRight, Upload } from 'lucide-react';
 import { trackEvent, trackAction, captureOutboundLead, getSessionAttribution } from '../utils/telemetry';
 import { PricingUpgradeModal } from './PricingUpgradeModal';
 import { StickyActivateBanner } from './StickyActivateBanner';
@@ -51,27 +51,27 @@ interface ParsedRosterRow {
 const FLEET_CUSTODY_STEPS = [
   {
     step: 1,
-    title: 'Custody Created (VIN Match)',
+    title: 'VIN Match',
     hint: 'Scan a VIN or import roster',
   },
   {
     step: 2,
-    title: 'Exposure & Risk Triage',
+    title: 'Risk Triage',
     hint: 'Isolate open recalls & active risk',
   },
   {
     step: 3,
-    title: 'Maintenance Handoff',
+    title: 'Shop Handoff',
     hint: 'Route shop & work-order closeout',
   },
   {
     step: 4,
-    title: 'Closeout & Custody State',
+    title: 'Closeout',
     hint: 'Advance scheduled & verified units',
   },
   {
     step: 5,
-    title: 'Custody Audit Proof',
+    title: 'Audit Proof',
     hint: 'Export PDF or share evidence locker',
   },
 ] as const;
@@ -512,7 +512,6 @@ const CARRIER_PRESETS = [
 export const TaskBoard: React.FC<TaskBoardProps> = ({
   userCompany = 'Vanguard Freight Lines',
   userTier = 'enterprise',
-  userRole = 'admin',
   onNavigatePortfolio,
   onOpenShareModal,
 }) => {
@@ -1258,11 +1257,8 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     }
   };
 
-  const currentStepMeta =
-    FLEET_CUSTODY_STEPS.find((w) => w.step === activeWorkflowStep) || FLEET_CUSTODY_STEPS[0];
-
   return (
-    <div className="w-full text-slate-100 font-sans space-y-6">
+    <div className="w-full text-slate-100 font-sans space-y-5">
       {/* STICKY ACTIVATE WORKSPACE BANNER */}
       <StickyActivateBanner
         portal="fleet"
@@ -1272,8 +1268,8 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         className="rounded-xl border border-cyan-500/30"
       />
 
-      {/* Top Header & Breadcrumbs */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      {/* STREAMLINED HEADER & BREADCRUMBS */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-800/90 pb-4">
         <div>
           <div className="flex flex-wrap items-center gap-2 text-xs font-mono tracking-wider uppercase mb-1.5">
             {resolvedFleetInfo.showBrokerBackLink && (
@@ -1288,50 +1284,31 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                 <span className="text-slate-600">›</span>
               </>
             )}
-            <span className="text-slate-400 font-semibold">
-              Fleet Custody &amp; Remediation Workspace
-            </span>
-            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-800 text-slate-300 border border-slate-700 uppercase">
-              Role: {userRole}
-            </span>
-            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-cyan-950/80 text-cyan-300 border border-cyan-800/80 uppercase">
-              Single Chain of Custody
-            </span>
-            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-950/80 text-emerald-400 border border-emerald-800/80 uppercase">
-              Verified Audit Trail
+            <span className="inline-flex items-center gap-1.5 text-emerald-400 text-[11px] font-mono bg-emerald-950/50 border border-emerald-800/60 px-2.5 py-0.5 rounded-full">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              NHTSA Custody Active
             </span>
             {resolvedFleetInfo.referringBroker && (
-              <span className="px-2.5 py-0.5 rounded text-[10px] font-bold bg-sky-950/90 text-sky-300 border border-sky-500/60 uppercase shadow-sm">
+              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-sky-950/90 text-sky-300 border border-sky-500/60 uppercase">
                 Prepared by {resolvedFleetInfo.referringBroker}
                 {resolvedFleetInfo.usdotNumber ? ` • USDOT #${resolvedFleetInfo.usdotNumber}` : ''}
               </span>
             )}
           </div>
-          <div className="flex flex-wrap items-baseline gap-3">
-            <h1 className="text-3xl md:text-4xl font-extrabold text-white tracking-tight">
-              {resolvedFleetInfo.companyName}
-            </h1>
-            <span className="text-xs font-mono uppercase tracking-wider text-cyan-400 font-semibold">
-              Active Fleet Custody Command
-            </span>
-          </div>
+          <h1 className="text-2xl md:text-3xl font-extrabold text-white tracking-tight">
+            {resolvedFleetInfo.companyName}
+          </h1>
+          <p className="text-slate-400 text-xs sm:text-sm mt-1">
+            Live NHTSA VIN recall tracking, shop work-order closeout, and underwriter-ready custody proof.
+          </p>
         </div>
 
-        {/* Global Action Header */}
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={() => handleOpenPricing('header_button')}
-            className="flex items-center gap-2 px-4 py-2 bg-emerald-950/80 hover:bg-emerald-900/90 border border-emerald-600/70 rounded-lg text-xs font-bold text-emerald-300 transition cursor-pointer shadow-sm font-mono"
-          >
-            <CreditCard className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Custody Plans ($495–$1,450)</span>
-          </button>
-
+        {/* Clean Action Header */}
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <button
             type="button"
             onClick={handleShareClick}
-            className="flex items-center gap-2 px-4 py-2 bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-slate-600 rounded-lg text-xs font-semibold text-slate-200 transition cursor-pointer shadow-sm"
+            className="flex items-center gap-2 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-slate-600 rounded-lg text-xs font-semibold text-slate-200 transition cursor-pointer"
           >
             <span>Share Custody Link</span>
           </button>
@@ -1356,65 +1333,33 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         </div>
       </div>
 
-      {/* TOP 5-STEP CHAIN OF CUSTODY WORKFLOW BAR */}
-      <div className="rounded-2xl bg-slate-900/90 border border-cyan-500/40 p-4 shadow-xl space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 font-mono">
-          <div className="flex items-center gap-2 text-xs">
-            <Sparkles className="w-4 h-4 text-cyan-400 shrink-0" />
-            <span className="font-bold text-white uppercase tracking-wider">
-              Fleet Chain of Custody Sequence
-            </span>
-            <span className="text-slate-400 hidden md:inline">
-              — Click a stage to jump to that handoff
-            </span>
-          </div>
-          <span className="text-[11px] text-cyan-300">
-            Stage {currentStepMeta.step}: {currentStepMeta.hint}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 font-mono">
-          {FLEET_CUSTODY_STEPS.map((item) => {
+      {/* COMPACT INLINE CHAIN-OF-CUSTODY STEPPER */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-900/70 border border-slate-800 px-4 py-2.5 font-mono text-xs">
+        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+          Custody Stage:
+        </span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {FLEET_CUSTODY_STEPS.map((item, idx) => {
             const isActive = activeWorkflowStep === item.step;
-            const isCompleted = activeWorkflowStep > item.step;
-
             return (
-              <button
-                key={item.step}
-                type="button"
-                onClick={() => handleSelectWorkflowStep(item.step)}
-                className={`text-left p-3 rounded-xl border transition-all cursor-pointer flex flex-col justify-between gap-1 ${
-                  isActive
-                    ? 'bg-cyan-950/70 border-cyan-400 shadow-[0_0_16px_rgba(6,182,212,0.2)]'
-                    : isCompleted
-                    ? 'bg-slate-950/90 border-emerald-700/60 hover:border-emerald-500/80'
-                    : 'bg-slate-950/60 border-slate-800 hover:border-slate-700'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span
-                    className={`text-xs font-extrabold ${
-                      isActive
-                        ? 'text-cyan-300'
-                        : isCompleted
-                        ? 'text-emerald-400'
-                        : 'text-slate-200'
-                    }`}
-                  >
-                    {item.step}. {item.title}
-                  </span>
-                  <span
-                    className={`w-2 h-2 rounded-full shrink-0 ${
-                      isActive
-                        ? 'bg-cyan-400'
-                        : isCompleted
-                        ? 'bg-emerald-400'
-                        : 'bg-slate-700'
-                    }`}
-                  />
-                </div>
-                <p className="text-[11px] text-slate-400 leading-snug">{item.hint}</p>
-              </button>
+              <React.Fragment key={item.step}>
+                <button
+                  type="button"
+                  onClick={() => handleSelectWorkflowStep(item.step)}
+                  title={item.hint}
+                  className={`px-2.5 py-1 rounded-lg border transition cursor-pointer flex items-center gap-1.5 ${
+                    isActive
+                      ? 'bg-cyan-950/80 border-cyan-500/70 text-cyan-300 font-bold'
+                      : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                  }`}
+                >
+                  <span className={`w-1.5 h-1.5 rounded-full ${isActive ? 'bg-cyan-400' : 'bg-slate-600'}`} />
+                  <span>{item.step}. {item.title}</span>
+                </button>
+                {idx < FLEET_CUSTODY_STEPS.length - 1 && (
+                  <ChevronRight className="w-3.5 h-3.5 text-slate-600 hidden md:inline" />
+                )}
+              </React.Fragment>
             );
           })}
         </div>
