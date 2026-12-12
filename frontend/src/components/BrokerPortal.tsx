@@ -14,7 +14,6 @@ import {
   Radio,
   Plug,
   Mail,
-  CreditCard,
   Sparkles,
   Search,
   Loader2,
@@ -839,7 +838,6 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     return `Hi ${account.name} Safety & Risk Team — we are ${account.renewalDays ?? 30} days out from your commercial auto renewal. ${displayBrokerageName} audited your ${account.totalVins}-VIN custody log and flagged ${account.openRecalls} open NHTSA safety recall(s)${account.nuclearCampaign ? ` (${account.nuclearCampaign})` : ""}${(account.oldestOpenDefectDays ?? 0) >= 14 ? ` — oldest open defect now at ${account.oldestOpenDefectDays} days` : ""}.\n\nPlease verify shop closeout in your co-branded RecallLogic Custody Workspace so we can lock in your Underwriter Submission Packet and protect your 15% loss-control credit:\n${fleetLink}\n\nBest regards,\nCommercial Risk Division · ${displayBrokerageName}`;
   };
 
-  // Single-Step Consolidated Escalation Dispatch (1 Click = Copy + Mark Dispatched + Launch Pre-Filled Email)
   const handleOneClickEscalationDispatch = async (
     account: ClientAccount,
     mode: "email" | "copy" = "email"
@@ -875,7 +873,6 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     }
   };
 
-  // Feature #1: One-Click Submission-Ready Underwriter Packet Generator
   const handleExportUnderwriterPacket = (
     account: ClientAccount,
     source: "account_card" | "underwriter_tab"
@@ -1330,15 +1327,6 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     );
   };
 
-  const handleOpenPricing = (source: string) => {
-    trackAction("broker", "pricing_modal_opened", {
-      source,
-      plan_featured: "brokerage_practice_995",
-      brokerage_name: displayBrokerageName,
-    });
-    setIsPricingOpen(true);
-  };
-
   const handleSubmitBrokerLead = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!leadEmail.trim() || !leadEmail.includes("@")) return;
@@ -1447,9 +1435,6 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     }
   };
 
-  const currentStepMeta =
-    WORKFLOW_STEPS.find((w) => w.step === activeWorkflowStep) || WORKFLOW_STEPS[0];
-
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 px-6 pb-6 md:px-8 relative">
       {/* STICKY ACTIVATE WORKSPACE BANNER */}
@@ -1458,28 +1443,26 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
         companyName={displayBrokerageName}
         isPaidActive={isPaidActive}
         onActivateClick={() => setIsPricingOpen(true)}
-        className="-mx-6 md:-mx-8 mb-6"
+        className="-mx-6 md:-mx-8 mb-5"
       />
 
-      {/* HEADER COMMAND BAR — CLEAN 2-ROW LAYOUT */}
-      <div className="flex flex-col gap-3.5 mb-6 border-b border-slate-800 pb-5">
-        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+      {/* STREAMLINED HEADER COMMAND BAR */}
+      <div className="mb-5 border-b border-slate-800/90 pb-4 space-y-3.5">
+        {/* ROW 1: Clean Title + Live Status + Primary BOR & Share Actions */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2.5">
-              <Building2 className="w-7 h-7 text-cyan-400 shrink-0" />
+              <Building2 className="w-6 h-6 text-cyan-400 shrink-0" />
               <h1 className="text-2xl font-bold tracking-tight text-white">
                 {displayBrokerageName}
               </h1>
-              <span className="bg-cyan-950 text-cyan-400 text-[11px] px-2.5 py-0.5 rounded-full border border-cyan-800 font-mono whitespace-nowrap">
-                SINGLE CHAIN OF CUSTODY • /BROKER
-              </span>
               <span className="inline-flex items-center gap-1.5 text-emerald-400 text-[11px] font-mono bg-emerald-950/50 border border-emerald-800/60 px-2.5 py-0.5 rounded-full whitespace-nowrap">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                 NHTSA Custody Active
               </span>
             </div>
-            <p className="text-slate-400 text-sm mt-1">
-              Renewal &amp; BOR VIN scrubs, 1-click renewal escalation dispatches, underwriter packets, and client follow-ups for {displayBrokerageName}.
+            <p className="text-slate-400 text-xs sm:text-sm mt-1">
+              Pre-bind &amp; renewal VIN scrubs, 1-click renewal escalations, and carrier-ready submission packets.
             </p>
           </div>
 
@@ -1494,21 +1477,12 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
                 });
                 setIsTeaserModalOpen(true);
               }}
-              className="flex items-center gap-1.5 bg-sky-500 hover:bg-sky-400 text-slate-950 px-3.5 py-2 rounded-lg text-xs font-bold transition shadow-lg shadow-sky-500/20 cursor-pointer whitespace-nowrap"
+              className="flex items-center gap-1.5 bg-sky-500 hover:bg-sky-400 text-slate-950 px-3.5 py-2 rounded-lg text-xs font-bold transition shadow-md shadow-sky-500/20 cursor-pointer whitespace-nowrap"
             >
-              <Sparkles className="w-3.5 h-3.5 shrink-0" /> Win New BOR: Prospect Risk Teaser
+              <Sparkles className="w-3.5 h-3.5 shrink-0" /> Win New BOR Teaser
             </button>
 
-            <button
-              type="button"
-              onClick={() => handleOpenPricing("header_button")}
-              className="flex items-center gap-1.5 bg-amber-500/15 border border-amber-400/70 hover:bg-amber-500/25 text-amber-300 px-3 py-2 rounded-lg text-xs font-bold transition shadow-sm cursor-pointer font-mono whitespace-nowrap"
-            >
-              <CreditCard className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-              <span>Brokerage Plan ($995/mo)</span>
-            </button>
-
-            <div className="flex items-center bg-slate-900 border border-slate-700 rounded-lg p-0.5 whitespace-nowrap">
+            <div className="flex items-center bg-slate-900 border border-slate-700/90 rounded-lg p-0.5 whitespace-nowrap">
               <button
                 type="button"
                 onClick={async () => {
@@ -1530,7 +1504,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
                 title="Copy client onboarding URL to clipboard"
               >
                 <Share2 className={`w-3.5 h-3.5 ${isCopied ? "text-emerald-400" : "text-cyan-400"}`} />
-                <span>{isCopied ? "Copied" : "Share Link"}</span>
+                <span>{isCopied ? "Copied" : "Share"}</span>
               </button>
 
               <span className="text-slate-700">|</span>
@@ -1569,8 +1543,8 @@ ${displayBrokerageName}`
           </div>
         </div>
 
-        {/* ROW 2: Schedule Ingestion & Audit Tools (Left) + Portfolio PDF Export (Right) */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-slate-800/70">
+        {/* ROW 2: Unified Schedule Ingest & Export Toolbar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-800/60">
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -1582,16 +1556,9 @@ ${displayBrokerageName}`
                 });
                 setIsScheduleImportOpen(true);
               }}
-              className="flex items-center gap-1.5 bg-sky-950/80 border border-sky-400/60 hover:bg-sky-900/70 text-sky-200 px-3 py-1.5 rounded-lg text-xs font-bold transition shadow-sm shadow-sky-950 cursor-pointer whitespace-nowrap"
+              className="flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 border border-sky-500/40 text-sky-300 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap"
             >
-              <Upload className="w-3.5 h-3.5 text-sky-400 shrink-0" /> Import ACORD 127 / Schedule
-            </button>
-
-            <button
-              onClick={() => handleOpenIntegrationModal("vanguard-freight", "Vanguard Freight Lines")}
-              className="flex items-center gap-1.5 bg-slate-900 border border-cyan-500/50 hover:bg-slate-800 text-cyan-300 px-3 py-1.5 rounded-lg text-xs font-semibold transition shadow-sm shadow-cyan-950 cursor-pointer whitespace-nowrap"
-            >
-              <Plug className="w-3.5 h-3.5 text-cyan-400 shrink-0" /> Upload Roster (CSV / API)
+              <Upload className="w-3.5 h-3.5 text-sky-400 shrink-0" /> Import ACORD 127
             </button>
 
             <button
@@ -1604,13 +1571,22 @@ ${displayBrokerageName}`
                 });
                 setIsVinScrubModalOpen(true);
               }}
-              className="flex items-center gap-1.5 bg-slate-900 border border-emerald-500/50 hover:bg-slate-800 text-emerald-300 px-3 py-1.5 rounded-lg text-xs font-semibold transition shadow-sm cursor-pointer whitespace-nowrap"
+              className="flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 border border-emerald-500/40 text-emerald-300 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap"
             >
-              <Search className="w-3.5 h-3.5 text-emerald-400 shrink-0" /> Scrub 25 VINs → PDF
+              <Search className="w-3.5 h-3.5 text-emerald-400 shrink-0" /> Scrub 25 VINs
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleOpenIntegrationModal("vanguard-freight", "Vanguard Freight Lines")}
+              className="flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-white px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer whitespace-nowrap"
+            >
+              <Plug className="w-3.5 h-3.5 text-cyan-400 shrink-0" /> Upload CSV / API
             </button>
           </div>
 
           <button
+            type="button"
             onClick={() => {
               trackEvent({
                 event: "portfolio_pdf_exported",
@@ -1618,72 +1594,40 @@ ${displayBrokerageName}`
               });
               setIsLeadModalOpen(true);
             }}
-            className="flex items-center gap-1.5 bg-cyan-600 hover:bg-cyan-500 text-white px-3.5 py-1.5 rounded-lg text-xs font-semibold shadow-lg shadow-cyan-900/40 transition cursor-pointer whitespace-nowrap"
+            className="flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 border border-cyan-500/50 text-cyan-300 hover:text-cyan-200 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap"
           >
-            <FileText className="w-3.5 h-3.5 shrink-0" /> Export Portfolio Custody PDF
+            <FileText className="w-3.5 h-3.5 text-cyan-400 shrink-0" /> Export Portfolio PDF
           </button>
         </div>
       </div>
 
-      {/* TOP 3-STEP STREAMLINED WORKFLOW BAR */}
-      <div className="mb-6 rounded-2xl bg-slate-900/90 border border-cyan-500/40 p-4 shadow-xl space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 font-mono">
-          <div className="flex items-center gap-2 text-xs">
-            <Sparkles className="w-4 h-4 text-cyan-400 shrink-0" />
-            <span className="font-bold text-white uppercase tracking-wider">
-              Daily Broker Custody Workflow
-            </span>
-            <span className="text-slate-400 hidden md:inline">
-              — 3-step renewal &amp; closeout loop
-            </span>
-          </div>
-          <span className="text-[11px] text-cyan-300">
-            Step {currentStepMeta.step}: {currentStepMeta.hint}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 font-mono">
-          {WORKFLOW_STEPS.map((item) => {
+      {/* COMPACT INLINE WORKFLOW STEPPER */}
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-900/70 border border-slate-800 px-4 py-2.5 font-mono text-xs">
+        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+          Workflow:
+        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          {WORKFLOW_STEPS.map((item, idx) => {
             const isActive = activeWorkflowStep === item.step;
-            const isCompleted = activeWorkflowStep > item.step;
-
             return (
-              <button
-                key={item.step}
-                type="button"
-                onClick={() => handleSelectWorkflowStep(item.step)}
-                className={`text-left p-3 rounded-xl border transition-all cursor-pointer flex flex-col justify-between gap-1 ${
-                  isActive
-                    ? "bg-cyan-950/70 border-cyan-400 shadow-[0_0_16px_rgba(6,182,212,0.2)]"
-                    : isCompleted
-                    ? "bg-slate-950/90 border-emerald-700/60 hover:border-emerald-500/80"
-                    : "bg-slate-950/60 border-slate-800 hover:border-slate-700"
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span
-                    className={`text-xs font-extrabold ${
-                      isActive
-                        ? "text-cyan-300"
-                        : isCompleted
-                        ? "text-emerald-400"
-                        : "text-slate-200"
-                    }`}
-                  >
-                    {item.step}. {item.title}
-                  </span>
-                  <span
-                    className={`w-2 h-2 rounded-full shrink-0 ${
-                      isActive
-                        ? "bg-cyan-400"
-                        : isCompleted
-                        ? "bg-emerald-400"
-                        : "bg-slate-700"
-                    }`}
-                  />
-                </div>
-                <p className="text-[11px] text-slate-400 leading-snug">{item.hint}</p>
-              </button>
+              <React.Fragment key={item.step}>
+                <button
+                  type="button"
+                  onClick={() => handleSelectWorkflowStep(item.step)}
+                  title={item.hint}
+                  className={`px-3 py-1 rounded-lg border transition cursor-pointer flex items-center gap-1.5 ${
+                    isActive
+                      ? "bg-cyan-950/80 border-cyan-500/70 text-cyan-300 font-bold"
+                      : "bg-slate-950/60 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700"
+                  }`}
+                >
+                  <span className={`w-1.5 h-1.5 rounded-full ${isActive ? "bg-cyan-400" : "bg-slate-600"}`} />
+                  <span>{item.step}. {item.title}</span>
+                </button>
+                {idx < WORKFLOW_STEPS.length - 1 && (
+                  <ChevronRight className="w-3.5 h-3.5 text-slate-600 hidden sm:inline" />
+                )}
+              </React.Fragment>
             );
           })}
         </div>
