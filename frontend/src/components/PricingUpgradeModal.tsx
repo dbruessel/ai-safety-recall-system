@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../supabaseClient';
-import { trackEvent, getSessionAttribution } from '../utils/telemetry';
+import { trackEvent, trackAction, getSessionAttribution } from '../utils/telemetry';
 
 const CAMPAIGN_G_ID = 'campaign_g_warm_brokers_pilot';
 
@@ -96,13 +96,18 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
       const {
         data: { user },
       } = await supabase.auth.getUser();
+      const attribution = getSessionAttribution();
       const params = new URLSearchParams(window.location.search);
       const urlFleet = (params.get('fleet') || params.get('org') || '').trim();
       const persistedEmail = (
-        sessionStorage.getItem('rl_prospect_email') || ''
+        sessionStorage.getItem('rl_prospect_email') ||
+        attribution.prospect_email ||
+        ''
       ).trim();
       const persistedCompany = (
-        sessionStorage.getItem('rl_prospect_company') || ''
+        sessionStorage.getItem('rl_prospect_company') ||
+        attribution.prospect_company ||
+        ''
       ).trim();
 
       const resolvedEmail = user?.email || persistedEmail || '';
@@ -227,6 +232,8 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
           ui_plan_id: plan.id,
           plan_name: plan.name,
           price: campaignActive ? '$99' : plan.price,
+          prospect_email: cleanEmail,
+          prospect_company: cleanCompany,
           customer_email: cleanEmail,
           company_name: cleanCompany,
           utm_campaign: attribution.utm_campaign || undefined,
@@ -327,29 +334,21 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
 
   const handlePlanAction = async (plan: TierPlan) => {
     if (plan.id === 'custom_enterprise') {
-      await trackEvent({
-        event: 'pricing_plan_selected',
-        portal,
-        metadata: {
-          plan_id: 'custom_enterprise',
-          plan_name: plan.name,
-          billing_cycle: 'annual_custom',
-          price: 'Custom',
-        },
+      await trackAction(portal, 'plan_tier_selected', {
+        plan_id: 'custom_enterprise',
+        plan_name: plan.name,
+        billing_cycle: 'annual_custom',
+        price: 'Custom',
       });
       window.location.href =
         'mailto:dennis@recalllogic.ai?subject=RecallLogic%20National%20Enterprise%20%2F%20MGA%20Deployment&body=Hi%20Dennis%2C%0A%0AWe%20would%20like%20to%20scope%20an%20Enterprise%20deployment%20for%20our%20fleet%20%2F%20book.%0A%0ACompany%3A%20%0AEstimated%20Power%20Units%3A%20%0ACurrent%20Telematics%20%2F%20Maintenance%20System%3A%20';
       return;
     }
 
-    await trackEvent({
-      event: 'pricing_plan_selected',
-      portal,
-      metadata: {
-        plan_id: plan.id,
-        plan_name: plan.name,
-        price: plan.price,
-      },
+    await trackAction(portal, 'plan_tier_selected', {
+      plan_id: plan.id,
+      plan_name: plan.name,
+      price: plan.price,
     });
 
     if (!checkoutEmail || !checkoutEmail.includes('@')) {
