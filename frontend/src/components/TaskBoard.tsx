@@ -283,7 +283,7 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
     vehicles: DEFAULT_VEHICLES,
   },
   'Dennis Enterprise Fleet': {
-    company: 'Vanguard Freight Lines',
+    company: 'Dennis Enterprise Fleet',
     tier: 'enterprise',
     vehicles: DEFAULT_VEHICLES,
   },
@@ -641,6 +641,54 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   const apiBaseUrl =
     import.meta.env.VITE_API_URL || 'https://ai-safety-recall-system.onrender.com';
 
+  // Authenticated PROD profile binding (maps e.g. Dennis Enterprise Fleet -> 4de9bdf8-e561-416f-b570-0214c0ef49bb)
+  const [authProfile, setAuthProfile] = useState<{
+    profileId: string;
+    organizationId: string;
+    companyName: string;
+    tier: string;
+    vehicleLimit: number;
+    email: string;
+  } | null>(null);
+
+  useEffect(() => {
+    const loadAuthenticatedProfile = async () => {
+      try {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+        if (!user) return;
+
+        const { data: profile, error } = await supabase
+          .from('profiles')
+          .select('id, email, company_name, organization_id, subscription_tier, vehicle_limit')
+          .eq('id', user.id)
+          .maybeSingle();
+
+        if (!error && profile) {
+          if (profile.organization_id) {
+            localStorage.setItem('fleetio_org_id', profile.organization_id);
+          }
+          setAuthProfile({
+            profileId: profile.id,
+            organizationId: profile.organization_id || '',
+            companyName: profile.company_name || '',
+            tier: profile.subscription_tier || '',
+            vehicleLimit: typeof profile.vehicle_limit === 'number' ? profile.vehicle_limit : 0,
+            email: profile.email || user.email || '',
+          });
+          if (profile.email) {
+            setRiskOfficerEmail(profile.email);
+          }
+        }
+      } catch (err) {
+        console.warn('Unable to load authenticated profile org:', err);
+      }
+    };
+
+    loadAuthenticatedProfile();
+  }, []);
+
   const resolvedFleetInfo = useMemo(() => {
     const rawSearch = window.location.search.replace(/&;/g, '&').replace(/\]\(https?:.*$/i, '');
     const params = new URLSearchParams(rawSearch);
@@ -679,6 +727,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
     const targetName =
       (hasValidUrlFleet ? cleanUrlFleet : '') ||
+      (!isFromBroker && authProfile?.companyName ? authProfile.companyName : '') ||
       derivedFromEmail ||
       (hasValidSessionFleet ? sessionFleet : '') ||
       userCompany;
@@ -706,14 +755,20 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
     return {
       companyName: matchedProfile?.company || targetName,
-      tierName: matchedProfile?.tier || userTier,
+      tierName: authProfile?.tier || matchedProfile?.tier || userTier,
+      vehicleLimitOverride:
+        authProfile?.vehicleLimit && authProfile.vehicleLimit > 0
+          ? authProfile.vehicleLimit
+          : undefined,
       initialVehicles: matchedProfile?.vehicles || DEFAULT_VEHICLES,
       showBrokerBackLink: Boolean(onNavigatePortfolio || isFromBroker),
       referringBroker: hasValidBroker ? cleanBroker : '',
       usdotNumber: rawDot,
-      isDemoMode: params.get('demo') === 'true' || isFromBroker || hasValidUrlFleet,
+      isDemoMode:
+        !authProfile?.organizationId &&
+        (params.get('demo') === 'true' || isFromBroker || hasValidUrlFleet),
     };
-  }, [userCompany, userTier, onNavigatePortfolio]);
+  }, [userCompany, userTier, onNavigatePortfolio, authProfile]);
 
   const [vehicles, setVehicles] = useState<MonitoredVehicle[]>(
     resolvedFleetInfo.initialVehicles
@@ -771,10 +826,11 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     const params = new URLSearchParams(window.location.search);
     return (
       params.get('org') ||
+      authProfile?.organizationId ||
       localStorage.getItem('fleetio_org_id') ||
       resolvedFleetInfo.companyName.toLowerCase().replace(/[^a-z0-9]+/g, '-')
     );
-  }, [resolvedFleetInfo.companyName]);
+  }, [authProfile?.organizationId, resolvedFleetInfo.companyName]);
 
   const getActiveFleetioSlug = () => {
     return (
@@ -788,7 +844,9 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     try {
       const params = new URLSearchParams(window.location.search);
       const hasLiveConnection =
-        fleetioStatus.connected || Boolean(localStorage.getItem('fleetio_org_id'));
+        fleetioStatus.connected ||
+        Boolean(authProfile?.organizationId) ||
+        Boolean(localStorage.getItem('fleetio_org_id'));
       if (params.get('demo') === 'true' && !hasLiveConnection) return;
 
       const orgId = resolveFleetioOrgId();
@@ -875,7 +933,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     } catch (err) {
       console.warn('Using default demo vehicles:', err);
     }
-  }, [resolveFleetioOrgId, fleetioStatus.connected]);
+  }, [resolveFleetioOrgId, fleetioStatus.connected, authProfile?.organizationId]);
 
   useEffect(() => {
     const rawSearch = window.location.search.replace(/&;/g, '&').replace(/\]\(https?:.*$/i, '');
@@ -935,6 +993,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       metadata: {
         persona: activePersona,
         fleet_name: resolvedFleetInfo.companyName,
+        organization_id: authProfile?.organizationId || undefined,
         from_broker: resolvedFleetInfo.showBrokerBackLink,
         referring_broker: urlBroker || undefined,
         usdot_number: urlDot || undefined,
@@ -944,6 +1003,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     });
   }, [
     activePersona,
+    authProfile?.organizationId,
     resolvedFleetInfo.companyName,
     resolvedFleetInfo.showBrokerBackLink,
     resolvedFleetInfo.referringBroker,
@@ -1131,7 +1191,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           organization_id: orgId,
-          profile_id: user?.id || null,
+          profile_id: authProfile?.profileId || user?.id || null,
         }),
       });
 
@@ -1164,6 +1224,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     trackAction('fleet', 'fleetio_wo_dispatched', {
       persona: activePersona,
       workflow_step: 3,
+      organization_id: orgId,
       vin: vehicle.vin,
       unit_number: vehicle.unit_number,
       campaign_id: vehicle.campaign_id,
@@ -1175,6 +1236,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           organization_id: orgId,
+          profile_id: authProfile?.profileId || null,
           vin: vehicle.vin,
           unit_number: vehicle.unit_number,
           campaign_id: vehicle.campaign_id,
@@ -1273,11 +1335,12 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
   const normalizedTier = resolvedFleetInfo.tierName.toLowerCase();
   const vehicleLimit =
-    normalizedTier === 'enterprise'
-      ? 9999
+    resolvedFleetInfo.vehicleLimitOverride ||
+    (normalizedTier === 'enterprise'
+      ? 10000
       : normalizedTier === 'professional'
       ? 250
-      : 100;
+      : 50);
   const availableSlots = Math.max(0, vehicleLimit - vehicles.length);
   const capacityPercent = Math.min(100, Math.round((vehicles.length / vehicleLimit) * 100));
 
@@ -2076,7 +2139,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
             <div className="flex items-baseline gap-2">
               <span className="text-2xl md:text-3xl font-extrabold font-mono text-white">
-                {vehicles.length} / {vehicleLimit} Units
+                {vehicles.length} / {vehicleLimit.toLocaleString()} Units
               </span>
               <span className="text-xs font-mono text-cyan-400 font-bold uppercase">
                 ({resolvedFleetInfo.tierName.toUpperCase()})
