@@ -1,12 +1,14 @@
 import base64
+import csv
 from datetime import datetime, timezone, timedelta
+import io
 import json
 import logging
 import os
 from typing import Optional, List, Dict, Any
 from urllib.parse import urlencode
 import requests
-from fastapi import APIRouter, HTTPException, BackgroundTasks, Request, Query
+from fastapi import APIRouter, HTTPException, BackgroundTasks, Request, Query, UploadFile, File, Form
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
@@ -171,8 +173,9 @@ def audit_and_persist_single_vehicle(
     profile_id: Optional[str] = None
 ) -> Optional[Dict[str, Any]]:
     """
-    Audits an individual vehicle from Fleetio against NHTSA, resolves existing
-    Fleetio work order status, and upserts the result into Supabase.
+    Audits an individual vehicle against NHTSA, auto-provisions it into Fleetio
+    if missing a Fleetio vehicle ID, resolves existing Fleetio work order status,
+    dispatches new Work Orders & Issues for active recalls, and upserts into Supabase.
     """
     vin = vehicle_dict.get("vin")
     if not vin:
@@ -180,15 +183,30 @@ def audit_and_persist_single_vehicle(
         return None
 
     vin = vin.strip().upper()
-    fleetio_veh_id = str(vehicle_dict.get("fleetio_id") or vehicle_dict.get("id", ""))
+    fleetio_veh_id = str(vehicle_dict.get("fleetio_id") or vehicle_dict.get("id", "")).strip()
 
-    fleetio = get_active_fleetio_service_for_org(
-        organization_id=organization_id,
-        api_token=api_token,
-        account_token=account_token,
-        access_token=access_token,
-    )
+    fleetio = None
+    try:
+        fleetio = get_active_fleetio_service_for_org(
+            organization_id=organization_id,
+            api_token=api_token,
+            account_token=account_token,
+            access_token=access_token,
+        )
+    except Exception as fleetio_init_err:
+        logger.warning(f"No active Fleetio credentials for VIN {vin}; running NHTSA-only audit: {fleetio_init_err}")
+
     supabase = get_supabase_client()
+
+    # Auto-provision vehicle in Fleetio if missing fleetio_veh_id (e.g. CSV roster upload)
+    if not fleetio_veh_id and fleetio is not None:
+        try:
+            fleetio_record = fleetio.create_or_find_vehicle(vehicle_dict)
+            if fleetio_record and fleetio_record.get("id"):
+                fleetio_veh_id = str(fleetio_record["id"])
+                logger.info(f"Provisioned/matched Fleetio vehicle ID {fleetio_veh_id} for VIN {vin}")
+        except Exception as prov_err:
+            logger.warning(f"Could not auto-provision VIN {vin} in Fleetio: {prov_err}")
 
     # 1. Query NHTSA safety defects
     recalls = check_vin_recalls(vin)
@@ -212,7 +230,7 @@ def audit_and_persist_single_vehicle(
     is_remediated_in_fleetio = False
 
     # 2. Check existing Fleetio Work Orders before creating duplicates
-    if fleetio_veh_id:
+    if fleetio_veh_id and fleetio is not None:
         existing_wos = fleetio.get_vehicle_work_orders(fleetio_veh_id)
         if existing_wos:
             latest_wo = existing_wos[0]
@@ -229,7 +247,7 @@ def audit_and_persist_single_vehicle(
                 is_remediated_in_fleetio = True
 
     # 3. Create Work Order & Issue in Fleetio if defect is active and unassigned
-    if has_defect and not fleetio_wo_id and fleetio_veh_id:
+    if has_defect and not fleetio_wo_id and fleetio_veh_id and fleetio is not None:
         try:
             wo_res = fleetio.create_work_order(fleetio_veh_id, primary_recall, vin=vin)
             if wo_res:
@@ -260,7 +278,7 @@ def audit_and_persist_single_vehicle(
     make_name = vehicle_dict.get("make") or "COMMERCIAL"
     model_name = vehicle_dict.get("model") or "POWER UNIT"
     year_val = vehicle_dict.get("year") or 2023
-    meter_reading = vehicle_dict.get("meter_reading") or vehicle_dict.get("primary_meter_value")
+    meter_reading = vehicle_dict.get("meter_reading") or vehicle_dict.get("primary_meter_value") or vehicle_dict.get("fleetio_meter_reading")
 
     vehicle_data = {
         "vin": vin,
@@ -268,7 +286,7 @@ def audit_and_persist_single_vehicle(
         "make": str(make_name).upper(),
         "model": str(model_name).upper(),
         "year": int(year_val) if str(year_val).isdigit() else 2023,
-        "fleetio_vehicle_id": fleetio_veh_id,
+        "fleetio_vehicle_id": fleetio_veh_id or None,
         "fleetio_meter_reading": meter_reading,
         "campaign_id": campaign_number,
         "safety_recall_details": defect_summary,
@@ -543,7 +561,7 @@ async def fleetio_connection_status(organization_id: Optional[str] = Query(None)
 
 
 # =====================================================================
-# MANUAL SYNC & WEBHOOK ENDPOINTS
+# MANUAL SYNC, CSV BATCH PROVISIONING & WEBHOOK ENDPOINTS
 # =====================================================================
 class FleetioSyncRequest(BaseModel):
     api_token: Optional[str] = Field(None, description="Fleetio API User Key/Token (defaults to env)")
@@ -584,6 +602,68 @@ async def sync_fleetio_fleet(
     return {
         "status": "processing",
         "message": "Fleetio sync running in background. Vehicles and Work Orders are updating."
+    }
+
+
+@router.post("/import-csv")
+async def import_fleet_csv_and_sync_fleetio(
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+    organization_id: Optional[str] = Form(None),
+    profile_id: Optional[str] = Form(None),
+):
+    """
+    Customer CSV Roster Upload Flow:
+    1. Parses uploaded CSV (unit_number, vin, year, make, model, fleetio_meter_reading).
+    2. Provisions any missing vehicles in Fleetio via POST /api/v1/vehicles.
+    3. Audits each VIN against NHTSA live recalls.
+    4. Auto-dispatches Safety Recall Issues & Work Orders in Fleetio for EXPOSED units.
+    5. Upserts all records into Supabase `monitored_vehicles`.
+    """
+    raw_bytes = await file.read()
+    try:
+        decoded = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        decoded = raw_bytes.decode("latin-1")
+
+    reader = csv.DictReader(io.StringIO(decoded))
+    vehicles_to_process: List[Dict[str, Any]] = []
+
+    for row in reader:
+        normalized = {str(k).strip().lower(): (v.strip() if v else "") for k, v in row.items() if k}
+        vin = normalized.get("vin") or normalized.get("vin/sn") or normalized.get("chassis_vin")
+        if not vin or len(vin) < 11:
+            continue
+
+        vehicles_to_process.append({
+            "vin": vin.upper(),
+            "unit_number": normalized.get("unit_number") or normalized.get("unit") or normalized.get("name") or f"UNIT-{vin[-4:].upper()}",
+            "year": normalized.get("year") or "2023",
+            "make": normalized.get("make") or "COMMERCIAL",
+            "model": normalized.get("model") or "POWER UNIT",
+            "fleetio_meter_reading": normalized.get("fleetio_meter_reading") or normalized.get("odometer") or normalized.get("meter_reading"),
+        })
+
+    if not vehicles_to_process:
+        raise HTTPException(status_code=400, detail="No valid 17-character VIN rows found in uploaded CSV.")
+
+    def _process_csv_batch(rows: List[Dict[str, Any]], org_id: Optional[str], prof_id: Optional[str]):
+        for v in rows:
+            try:
+                audit_and_persist_single_vehicle(
+                    vehicle_dict=v,
+                    organization_id=org_id,
+                    profile_id=prof_id,
+                )
+            except Exception as row_err:
+                logger.error(f"CSV batch audit failed for VIN {v.get('vin')}: {row_err}")
+
+    background_tasks.add_task(_process_csv_batch, vehicles_to_process, organization_id, profile_id)
+
+    return {
+        "status": "processing",
+        "queued_count": len(vehicles_to_process),
+        "message": f"Queued {len(vehicles_to_process)} vehicles for Fleetio provisioning, NHTSA recall audit, and Work Order dispatch.",
     }
 
 
