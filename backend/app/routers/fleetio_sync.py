@@ -129,7 +129,11 @@ def check_vin_recalls(vin: str) -> List[Dict[str, Any]]:
 
     try:
         url = f"https://api.nhtsa.gov/recalls/recallsByVin?vin={vin}&issueType=r"
-        response = requests.get(url, timeout=10)
+        headers = {
+            "User-Agent": "Mozilla/5.0 (compatible; RecallLogic-CustodyEngine/1.0; +https://recalllogic.ai)",
+            "Accept": "application/json",
+        }
+        response = requests.get(url, headers=headers, timeout=10)
         if response.status_code == 200:
             data = response.json()
             raw_results = data.get("results") or []
@@ -272,9 +276,11 @@ def audit_and_persist_single_vehicle(
         "punitive_exposure": punitive_exposure,
         "remedy_logistics": remedy_logistics,
         "work_order_id": fleetio_wo_id,
-        "organization_id": organization_id,
-        "profile_id": profile_id,
     }
+    if organization_id is not None:
+        vehicle_data["organization_id"] = organization_id
+    if profile_id is not None:
+        vehicle_data["profile_id"] = profile_id
 
     vehicle_res = (
         supabase.table("monitored_vehicles")
@@ -595,6 +601,27 @@ async def fleetio_webhook_listener(
         payload = await request.json()
         event_type = str(payload.get("event") or "").lower()
         data = payload.get("data") or payload
+        supabase = get_supabase_client()
+
+        # Resolve organization_id from webhook account_token if present
+        webhook_account_token = (
+            payload.get("account_token")
+            or (data.get("account_token") if isinstance(data, dict) else None)
+        )
+        resolved_org_id = None
+        resolved_prof_id = None
+        if webhook_account_token:
+            conn_res = (
+                supabase.table("fleetio_connections")
+                .select("organization_id, profile_id")
+                .eq("account_token", webhook_account_token)
+                .eq("status", "active")
+                .limit(1)
+                .execute()
+            )
+            if conn_res.data:
+                resolved_org_id = conn_res.data[0].get("organization_id")
+                resolved_prof_id = conn_res.data[0].get("profile_id")
 
         # -------------------------------------------------------------
         # 1. EVENT: Vehicle Lifecycle (Created, Updated)
@@ -607,8 +634,26 @@ async def fleetio_webhook_listener(
         if is_vehicle_event:
             vin = data.get("vin")
             if vin:
-                logger.info(f"Fleetio Webhook: Vehicle lifecycle event ('{event_type}') received for VIN {vin}.")
-                background_tasks.add_task(audit_and_persist_single_vehicle, data)
+                clean_vin = vin.strip().upper()
+                if not resolved_org_id:
+                    existing = (
+                        supabase.table("monitored_vehicles")
+                        .select("organization_id, profile_id")
+                        .eq("vin", clean_vin)
+                        .limit(1)
+                        .execute()
+                    )
+                    if existing.data:
+                        resolved_org_id = existing.data[0].get("organization_id")
+                        resolved_prof_id = existing.data[0].get("profile_id")
+
+                logger.info(f"Fleetio Webhook: Vehicle lifecycle event ('{event_type}') received for VIN {clean_vin}.")
+                background_tasks.add_task(
+                    audit_and_persist_single_vehicle,
+                    data,
+                    organization_id=resolved_org_id,
+                    profile_id=resolved_prof_id,
+                )
                 return {"received": True, "action": "vehicle_audit_queued"}
 
         # -------------------------------------------------------------
@@ -625,8 +670,6 @@ async def fleetio_webhook_listener(
             is_completed = any(k in status_lower for k in ["complete", "closed"])
             wo_identifier = str(data.get("number") or data.get("id", ""))
 
-            supabase = get_supabase_client()
-
             if is_completed and wo_identifier:
                 supabase.table("monitored_vehicles").update({
                     "compliance_status": "CLEARED",
@@ -640,12 +683,29 @@ async def fleetio_webhook_listener(
             elif any(k in status_lower for k in ["open", "in progress"]) and wo_identifier:
                 veh_id = data.get("vehicle_id")
                 if veh_id:
-                    fleetio = FleetioService()
+                    if not resolved_org_id:
+                        existing_veh = (
+                            supabase.table("monitored_vehicles")
+                            .select("organization_id, profile_id")
+                            .eq("fleetio_vehicle_id", str(veh_id))
+                            .limit(1)
+                            .execute()
+                        )
+                        if existing_veh.data:
+                            resolved_org_id = existing_veh.data[0].get("organization_id")
+                            resolved_prof_id = existing_veh.data[0].get("profile_id")
+
+                    fleetio = get_active_fleetio_service_for_org(organization_id=resolved_org_id)
                     try:
                         veh_record = fleetio.fetch_active_vehicles()
                         matching = [v for v in veh_record if str(v.get("fleetio_id")) == str(veh_id)]
                         if matching:
-                            background_tasks.add_task(audit_and_persist_single_vehicle, matching[0])
+                            background_tasks.add_task(
+                                audit_and_persist_single_vehicle,
+                                matching[0],
+                                organization_id=resolved_org_id,
+                                profile_id=resolved_prof_id,
+                            )
                     except Exception as err:
                         logger.error(f"Error fetching vehicle during work order reopening: {err}")
 
