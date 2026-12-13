@@ -600,7 +600,7 @@ async def fleetio_webhook_listener(
     try:
         payload = await request.json()
         event_type = str(payload.get("event") or "").lower()
-        data = payload.get("data") or payload
+        data = payload.get("payload") or payload.get("data") or payload
         supabase = get_supabase_client()
 
         # Resolve organization_id from webhook account_token if present
