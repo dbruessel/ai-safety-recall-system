@@ -20,6 +20,7 @@ import {
   Circle,
 } from 'lucide-react';
 import { trackEvent, trackAction, captureOutboundLead, getSessionAttribution } from '../utils/telemetry';
+import { exportLossControlPdf, PdfVehicleTask } from '../utils/exportLossControlPdf';
 import { PricingUpgradeModal } from './PricingUpgradeModal';
 import { StickyActivateBanner } from './StickyActivateBanner';
 
@@ -98,6 +99,7 @@ const FLEETIO_ACCOUNT_SLUG =
   import.meta.env.VITE_FLEETIO_ACCOUNT_TOKEN || '0827581100';
 
 const PAGE_SIZE = 15;
+const FREE_SANDBOX_VIN_CAP = 5;
 
 const SAMPLE_ROSTER_CSV = `unit_number,vin,year,make,model,fleetio_meter_reading
 UNIT-111,3AKJHHDR7KSKB7190,2019,FREIGHTLINER,CASCADIA,418920
@@ -696,6 +698,12 @@ const CARRIER_PRESETS = [
   { id: 'cottingham', name: 'Cottingham & Butler', badge: 'Cottingham' },
 ];
 
+const formatDisplayVin = (vin: string, isPaid: boolean): string => {
+  const clean = (vin || '').trim().toUpperCase();
+  if (isPaid) return clean;
+  return clean.length >= 11 ? `${clean.slice(0, 11)}******` : '***********';
+};
+
 const buildVehicleCustodyTimeline = (vehicle: MonitoredVehicle): CustodyAuditEvent[] => {
   if (vehicle.audit_trail && vehicle.audit_trail.length > 0) {
     return vehicle.audit_trail;
@@ -919,6 +927,8 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         (params.get('demo') === 'true' || isFromBroker || hasValidUrlFleet || userTier === 'demo'),
     };
   }, [userCompany, userTier, onNavigatePortfolio, authProfile]);
+
+  const isPaidFleet = !resolvedFleetInfo.isDemoMode && userTier !== 'demo';
 
   const isPilotOffer = useMemo(() => {
     const params = new URLSearchParams(window.location.search);
@@ -1446,6 +1456,20 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   };
 
   const handleDispatchWorkOrder = async (vehicle: MonitoredVehicle) => {
+    if (!isPaidFleet) {
+      trackAction('fleet', 'gated_feature_clicked', {
+        feature: 'fleetio_wo_dispatch',
+        vin: vehicle.vin,
+        unit_number: vehicle.unit_number,
+      });
+      setScanFeedbackBanner(
+        'Live Fleetio Work Order dispatch requires an active custody plan — activate below to push repair orders directly into Fleetio.'
+      );
+      setShowFleetioDeepLinkInBanner(false);
+      setIsPricingOpen(true);
+      return;
+    }
+
     setDispatchingVin(vehicle.vin);
     setActiveWorkflowStep(3);
     const orgId = resolveFleetioOrgId();
@@ -1615,6 +1639,18 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   };
 
   const handleRemediateInFleetio = () => {
+    if (!isPaidFleet) {
+      trackAction('fleet', 'gated_feature_clicked', {
+        feature: 'fleetio_wo_dispatch_banner',
+      });
+      setScanFeedbackBanner(
+        'Live Fleetio Work Order dispatch requires an active custody plan — activate below to push repair orders directly into Fleetio.'
+      );
+      setShowFleetioDeepLinkInBanner(false);
+      setIsPricingOpen(true);
+      return;
+    }
+
     setStatusFilter('OPEN');
     setActiveWorkflowStep(3);
     const openDefectVehicle = vehicles.find((v) => v.compliance_status === 'OPEN');
@@ -1869,13 +1905,17 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   const handleCsvImport = async () => {
     if (parsedRosterRows.length === 0) return;
 
-    const submittedRows = [...parsedRosterRows];
+    const totalDetected = parsedRosterRows.length;
+    const submittedRows = isPaidFleet
+      ? [...parsedRosterRows]
+      : parsedRosterRows.slice(0, FREE_SANDBOX_VIN_CAP);
+    const truncatedCount = totalDetected - submittedRows.length;
     const submittedVins = submittedRows.map((r) => r.vin.toUpperCase());
 
     setIsBulkScrubbingCsv(true);
     setActiveWorkflowStep(1);
     setBulkScrubProgress(
-      fleetioStatus.connected
+      fleetioStatus.connected && isPaidFleet
         ? 'Sending to Fleetio & NHTSA pipeline...'
         : 'Sending to NHTSA audit pipeline...'
     );
@@ -1927,6 +1967,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         organization_id: orgId,
         file_name: uploadedCsvFileName || 'pasted_roster',
         vin_count: queuedCount,
+        gated_vin_count: truncatedCount,
         fleetio_connected: fleetioStatus.connected,
       });
     } catch (err: any) {
@@ -1953,7 +1994,9 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
           startedAt: Date.now(),
           stage: 4,
           completed: true,
-          summaryText: `${importedVehicles.length} VIN(s) audited locally via NHTSA • ${openUnitsCount} open recall(s) flagged`,
+          summaryText: `${importedVehicles.length} VIN(s) audited locally via NHTSA • ${openUnitsCount} open recall(s) flagged${
+            truncatedCount > 0 ? ` (${truncatedCount} additional VINs gated)` : ''
+          }`,
           matchedVehicles: importedVehicles,
         });
       }
@@ -1963,6 +2006,14 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       setUploadedCsvFile(null);
       setUploadedCsvFileName(null);
       setCsvRawText('');
+
+      if (truncatedCount > 0) {
+        setScanFeedbackBanner(
+          `Free Sandbox Preview: Audited ${FREE_SANDBOX_VIN_CAP} of ${totalDetected} VINs (${truncatedCount} locked). Activate your account to audit all ${totalDetected} VINs & auto-dispatch Fleetio Work Orders.`
+        );
+        setShowFleetioDeepLinkInBanner(false);
+        setIsPricingOpen(true);
+      }
     }
   };
 
@@ -2021,9 +2072,24 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       fleet_name: targetFleet,
       broker_name: broker,
       vin_count: vehicles.length,
+      watermarked_preview: !isPaidFleet,
     });
 
     try {
+      if (!isPaidFleet) {
+        const previewTasks: PdfVehicleTask[] = vehicles.slice(0, FREE_SANDBOX_VIN_CAP).map((v) => ({
+          unit_number: v.unit_number || `UNIT-${v.vin.slice(-4)}`,
+          vin: v.vin,
+          make_model: `${v.make} ${v.model} ${v.year}`.trim(),
+          campaign_number: v.safety_recall_details || 'NHTSA MONITORED • ZERO OPEN RECALLS',
+          severity: v.compliance_status === 'OPEN' ? 'NUCLEAR' : 'LOW',
+          compliance_status: v.compliance_status,
+          fleetio_work_order: v.work_order_id,
+        }));
+        await exportLossControlPdf(targetFleet, previewTasks, broker, false);
+        return;
+      }
+
       const response = await fetch(
         `${apiBaseUrl}/api/broker/compliance-report/${encodeURIComponent(
           targetFleet
@@ -2048,13 +2114,22 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       document.body.removeChild(link);
       window.URL.revokeObjectURL(downloadUrl);
     } catch (err) {
-      console.error('Direct PDF export error, falling back to fleet custody locker print:', err);
-      window.open(buildCustodyLockerUrl(targetFleet, true), '_blank');
+      console.error('Direct PDF export error, falling back to local certificate generator:', err);
+      const fallbackTasks: PdfVehicleTask[] = vehicles.map((v) => ({
+        unit_number: v.unit_number || `UNIT-${v.vin.slice(-4)}`,
+        vin: v.vin,
+        make_model: `${v.make} ${v.model} ${v.year}`.trim(),
+        campaign_number: v.safety_recall_details || 'NHTSA MONITORED • ZERO OPEN RECALLS',
+        severity: v.compliance_status === 'OPEN' ? 'NUCLEAR' : 'LOW',
+        compliance_status: v.compliance_status,
+        fleetio_work_order: v.work_order_id,
+      }));
+      await exportLossControlPdf(targetFleet, fallbackTasks, broker, isPaidFleet);
     } finally {
       setIsExportingPDF(false);
-      if (resolvedFleetInfo.isDemoMode && userTier !== 'enterprise' && userTier !== 'growth') {
+      if (!isPaidFleet) {
         setScanFeedbackBanner(
-          'Sample Custody Certificate downloaded — activate 24/7 NHTSA monitoring & unwatermarked underwriter PDFs below.'
+          'Watermarked Sample PDF opened — activate 24/7 NHTSA monitoring & unmasked underwriter certificates below.'
         );
         setShowFleetioDeepLinkInBanner(false);
         setTimeout(() => {
@@ -2107,7 +2182,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       <StickyActivateBanner
         portal="fleet"
         companyName={resolvedFleetInfo.companyName}
-        isPaidActive={!resolvedFleetInfo.isDemoMode && userTier !== 'demo'}
+        isPaidActive={isPaidFleet}
         isPilotOffer={isPilotOffer}
         exposedCount={filteredCriticalCount}
         onActivateClick={() => setIsPricingOpen(true)}
@@ -2181,7 +2256,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             ) : (
               <>
                 <Download className="w-3.5 h-3.5" />
-                <span>Export Custody PDF</span>
+                <span>{isPaidFleet ? 'Export Custody PDF' : 'Preview Custody PDF (Sample)'}</span>
               </>
             )}
           </button>
@@ -2467,7 +2542,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                 </span>
               ) : (
                 <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 text-[10px] font-mono">
-                  NHTSA Audit Ready
+                  {isPaidFleet ? 'Full Bulk Ingestion Active' : `Free Sandbox: ${FREE_SANDBOX_VIN_CAP}-VIN Preview`}
                 </span>
               )}
             </div>
@@ -2591,7 +2666,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                 {jobTracker.summaryText && (
                   <div className="text-xs font-mono text-emerald-300 bg-emerald-950/30 border border-emerald-800/50 rounded-lg px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <span>{jobTracker.summaryText}</span>
-                    {resolvedFleetInfo.isDemoMode && (
+                    {!isPaidFleet && (
                       <button
                         type="button"
                         onClick={() => handleOpenPricing('post_sync_tracker_cta')}
@@ -2649,7 +2724,13 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                     Paste raw VINs or messy spreadsheet rows (we clean &amp; extract automatically):
                   </span>
                   <span className="text-emerald-400 font-bold">
-                    {parsedRosterRows.length} unique VIN{parsedRosterRows.length === 1 ? '' : 's'} detected
+                    {isPaidFleet
+                      ? `${parsedRosterRows.length} unique VIN${parsedRosterRows.length === 1 ? '' : 's'} detected`
+                      : `${Math.min(parsedRosterRows.length, FREE_SANDBOX_VIN_CAP)} / ${FREE_SANDBOX_VIN_CAP} free preview${
+                          parsedRosterRows.length > FREE_SANDBOX_VIN_CAP
+                            ? ` (${parsedRosterRows.length} detected)`
+                            : ''
+                        }`}
                   </span>
                 </div>
 
@@ -2673,7 +2754,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                         Cleaned &amp; Ready to Execute:
                       </span>
                       <span className="text-slate-400">
-                        {fleetioStatus.connected
+                        {fleetioStatus.connected && isPaidFleet
                           ? 'Creates Fleetio vehicle + Audits NHTSA + Dispatches WO'
                           : 'Audits NHTSA recalls + Flags punitive exposure'}
                       </span>
@@ -2688,7 +2769,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                             {r.unit || `UNIT-${r.vin.slice(-4) || 101 + i}`}
                           </span>
                           <span className="text-slate-500">•</span>
-                          <span>{r.vin}</span>
+                          <span>{formatDisplayVin(r.vin, isPaidFleet)}</span>
                           {(r.year || r.make || r.model) && (
                             <>
                               <span className="text-slate-500">•</span>
@@ -2745,12 +2826,20 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                       </>
                     ) : (
                       <span>
-                        {fleetioStatus.connected
+                        {fleetioStatus.connected && isPaidFleet
                           ? `Provision in Fleetio & Audit (${parsedRosterRows.length} VIN${
                               parsedRosterRows.length === 1 ? '' : 's'
                             })`
-                          : `Run Live NHTSA Audit (${parsedRosterRows.length} VIN${
-                              parsedRosterRows.length === 1 ? '' : 's'
+                          : `Run Live NHTSA Audit (${
+                              isPaidFleet
+                                ? parsedRosterRows.length
+                                : Math.min(parsedRosterRows.length, FREE_SANDBOX_VIN_CAP)
+                            } VIN${
+                              (isPaidFleet
+                                ? parsedRosterRows.length
+                                : Math.min(parsedRosterRows.length, FREE_SANDBOX_VIN_CAP)) === 1
+                                ? ''
+                                : 's'
                             })`}
                       </span>
                     )}
@@ -2907,7 +2996,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                           )}
                         </div>
                         <div className="text-[11px] text-slate-400 font-mono tracking-wider mt-0.5">
-                          {vehicle.vin}
+                          {formatDisplayVin(vehicle.vin, isPaidFleet)}
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
                           {vehicle.terminal && (
@@ -3047,7 +3136,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                             </a>
                           ) : (
                             vehicle.compliance_status === 'OPEN' &&
-                            (fleetioStatus.connected ? (
+                            (fleetioStatus.connected && isPaidFleet ? (
                               <button
                                 type="button"
                                 disabled={isDispatching}
@@ -3061,12 +3150,20 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                             ) : (
                               <button
                                 type="button"
-                                onClick={handleConnectFleetio}
+                                onClick={() =>
+                                  isPaidFleet
+                                    ? handleConnectFleetio()
+                                    : handleDispatchWorkOrder(vehicle)
+                                }
                                 className="px-2.5 py-1 bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 font-bold rounded text-[11px] font-mono border border-sky-500/50 transition cursor-pointer flex items-center gap-1"
-                                title="Connect Fleetio OAuth to auto-dispatch shop Work Orders"
+                                title={
+                                  isPaidFleet
+                                    ? 'Connect Fleetio OAuth to auto-dispatch shop Work Orders'
+                                    : 'Activate custody plan to dispatch live Fleetio Work Orders'
+                                }
                               >
                                 <Wrench className="w-3 h-3" />
-                                <span>Connect Fleetio →</span>
+                                <span>{isPaidFleet ? 'Connect Fleetio →' : 'Dispatch WO →'}</span>
                               </button>
                             ))
                           )}
@@ -3156,7 +3253,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                     {selectedAuditVehicle.make} {selectedAuditVehicle.model}
                   </h3>
                   <p className="text-xs text-slate-400 font-mono mt-0.5">
-                    VIN: {selectedAuditVehicle.vin}
+                    VIN: {formatDisplayVin(selectedAuditVehicle.vin, isPaidFleet)}
                   </p>
                 </div>
                 <button
