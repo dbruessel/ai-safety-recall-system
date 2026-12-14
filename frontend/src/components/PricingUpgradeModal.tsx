@@ -67,6 +67,8 @@ function getActiveCampaignAttribution() {
     ''
   ).trim();
 
+  const isPilotParam = params.get('pilot') === 'true';
+
   return {
     ...attribution,
     utm_campaign: utmCampaign,
@@ -74,7 +76,9 @@ function getActiveCampaignAttribution() {
     utm_medium: utmMedium,
     referringBroker,
     isCampaignG:
-      utmCampaign.toLowerCase() === CAMPAIGN_G_ID || Boolean(referringBroker),
+      isPilotParam ||
+      utmCampaign.toLowerCase() === CAMPAIGN_G_ID ||
+      Boolean(referringBroker),
   };
 }
 
@@ -126,16 +130,26 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
 
   if (!isOpen) return null;
 
+  const activeAttr = getActiveCampaignAttribution();
+
   const plans: TierPlan[] = [
     {
       id: 'growth',
       name: 'Growth Fleet',
       subtitle: 'Compliance Essentials',
-      price: '$495',
-      billing: '/mo',
-      buttonText: 'Select Growth Fleet',
-      buttonClass: 'bg-slate-800 hover:bg-slate-700 text-slate-200',
-      cardClass: 'border-slate-800 bg-slate-900/90',
+      price: activeAttr.isCampaignG ? '$99' : '$495',
+      billing: activeAttr.isCampaignG ? '/ 30-day pilot' : '/mo',
+      badge: activeAttr.isCampaignG ? '30-DAY PILOT OFFER' : undefined,
+      badgeClass: activeAttr.isCampaignG ? 'bg-emerald-400 text-slate-950' : undefined,
+      buttonText: activeAttr.isCampaignG
+        ? 'Activate $99 30-Day Pilot →'
+        : 'Select Growth Fleet',
+      buttonClass: activeAttr.isCampaignG
+        ? 'bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-bold'
+        : 'bg-slate-800 hover:bg-slate-700 text-slate-200',
+      cardClass: activeAttr.isCampaignG
+        ? 'border-emerald-400/80 bg-gradient-to-b from-emerald-950/40 to-slate-900/90'
+        : 'border-slate-800 bg-slate-900/90',
       features: [
         'Up to 100 Power Units',
         'Continuous NHTSA Defect Feed',
@@ -234,7 +248,7 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
           plan_id: backendTierKey,
           ui_plan_id: plan.id,
           plan_name: plan.name,
-          price: campaignActive ? '$99' : plan.price,
+          price: campaignActive && plan.id === 'growth' ? '$99' : plan.price,
           prospect_email: cleanEmail,
           prospect_company: cleanCompany,
           customer_email: cleanEmail,
@@ -257,7 +271,7 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
             email: cleanEmail,
             brokerage_name: cleanCompany,
             portfolio_size: `Checkout: ${plan.name} (${
-              campaignActive ? '$99 intro' : plan.price
+              campaignActive && plan.id === 'growth' ? '$99 intro' : plan.price
             })${
               attribution.referringBroker
                 ? ` [via ${attribution.referringBroker}]`
@@ -304,7 +318,10 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
             utm_source: attribution.utm_source || undefined,
             utm_medium: attribution.utm_medium || undefined,
             referring_broker: attribution.referringBroker || undefined,
-            offer_type: campaignActive ? 'fleet_intro_99' : undefined,
+            offer_type:
+              campaignActive && plan.id === 'growth'
+                ? 'fleet_intro_99'
+                : undefined,
             success_url: successUrl,
             cancel_url: cancelUrl,
           }),
@@ -404,7 +421,8 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
           >
             <div className="flex justify-between items-center border-b border-slate-800 pb-2">
               <span className="text-xs font-bold text-cyan-400 uppercase">
-                Provision {pendingPlan.name} ({pendingPlan.price}/mo)
+                Provision {pendingPlan.name} ({pendingPlan.price}
+                {pendingPlan.billing ? ` ${pendingPlan.billing}` : ''})
               </span>
               <button
                 type="button"
@@ -450,7 +468,9 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
             >
               {loadingTier === pendingPlan.id
                 ? 'Connecting to Stripe...'
-                : `Continue to Secure Stripe Checkout (${pendingPlan.price}/mo) →`}
+                : `Continue to Secure Stripe Checkout (${pendingPlan.price}${
+                    pendingPlan.billing ? ` ${pendingPlan.billing}` : ''
+                  }) →`}
             </button>
           </form>
         ) : (
