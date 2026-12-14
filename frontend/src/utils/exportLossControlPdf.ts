@@ -165,7 +165,7 @@ export async function exportLossControlPdf(
     : `
       <div class="watermark-stamp">SAMPLE PREVIEW • ACTIVATE TO BIND</div>
       <div class="preview-notice">
-        WATERMARKED SANDBOX PREVIEW — Last 6 VIN digits masked. Activate your RecallLogic account ($99 Pilot or Agency/Fleet Plan) to issue unmasked, carrier-valid Underwriter Certificates.
+        WATERMARKED SANDBOX PREVIEW — Last 6 VIN digits masked. Activate your RecallLogic account (Agency or Fleet Plan) to issue unmasked, carrier-valid Underwriter Certificates.
       </div>
     `;
 
