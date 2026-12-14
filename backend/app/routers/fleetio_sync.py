@@ -5,6 +5,7 @@ import io
 import json
 import logging
 import os
+import re
 from typing import Optional, List, Dict, Any
 from urllib.parse import urlencode
 import requests
@@ -28,6 +29,14 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/integrations/fleetio", tags=["Fleetio Integration"])
 
 FLEETIO_AUTHORIZE_URL = "https://secure.fleetio.com/oauth/authorize"
+UUID_REGEX = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
+
+
+def _valid_uuid_or_none(val: Optional[str]) -> Optional[str]:
+    if not val:
+        return None
+    cleaned = str(val).strip()
+    return cleaned if UUID_REGEX.match(cleaned) else None
 
 
 # =====================================================================
@@ -59,7 +68,7 @@ def get_active_fleetio_service_for_org(
     """
     Resolves a working FleetioService instance:
     1. Explicit credentials passed directly (API key, OAuth access_token, account_token)
-    2. Stored OAuth connection in Supabase `fleetio_connections` (auto-refreshing if expired)
+    2. Stored OAuth connection in Supabase `fleetio_connections` (matching org_id or latest active)
     3. Fallback to global env vars (FLEETIO_API_KEY + FLEETIO_ACCOUNT_TOKEN)
     """
     if (api_token or access_token) and account_token:
@@ -69,8 +78,10 @@ def get_active_fleetio_service_for_org(
             access_token=access_token,
         )
 
+    supabase = get_supabase_client()
+    conn_rows = []
+
     if organization_id:
-        supabase = get_supabase_client()
         conn_res = (
             supabase.table("fleetio_connections")
             .select("*")
@@ -80,40 +91,54 @@ def get_active_fleetio_service_for_org(
             .limit(1)
             .execute()
         )
-        if conn_res.data:
-            conn = conn_res.data[0]
-            stored_access = conn.get("access_token")
-            stored_refresh = conn.get("refresh_token")
-            stored_account = conn.get("account_token")
-            expires_at_raw = conn.get("expires_at")
+        conn_rows = conn_res.data or []
 
-            needs_refresh = False
-            if expires_at_raw:
-                try:
-                    exp_dt = datetime.fromisoformat(str(expires_at_raw).replace("Z", "+00:00"))
-                    if exp_dt <= datetime.now(timezone.utc) + timedelta(minutes=5):
-                        needs_refresh = True
-                except Exception:
-                    pass
+    # Fallback: if org_id was a UUID on profile but Fleetio OAuth was saved under a slug (or vice versa)
+    if not conn_rows:
+        fallback_res = (
+            supabase.table("fleetio_connections")
+            .select("*")
+            .eq("status", "active")
+            .order("updated_at", desc=True)
+            .limit(1)
+            .execute()
+        )
+        conn_rows = fallback_res.data or []
 
-            if needs_refresh and stored_refresh:
-                try:
-                    refreshed = FleetioService.refresh_oauth_token(stored_refresh)
-                    stored_access = refreshed["access_token"]
-                    supabase.table("fleetio_connections").update({
-                        "access_token": stored_access,
-                        "refresh_token": refreshed["refresh_token"],
-                        "expires_at": refreshed["expires_at"],
-                        "updated_at": datetime.now(timezone.utc).isoformat(),
-                    }).eq("id", conn["id"]).execute()
-                except Exception as ref_err:
-                    logger.error(f"Fleetio token refresh failed for org {organization_id}: {ref_err}")
+    if conn_rows:
+        conn = conn_rows[0]
+        stored_access = conn.get("access_token")
+        stored_refresh = conn.get("refresh_token")
+        stored_account = conn.get("account_token")
+        expires_at_raw = conn.get("expires_at")
 
-            if stored_access and stored_account:
-                return FleetioService(
-                    access_token=stored_access,
-                    account_token=stored_account,
-                )
+        needs_refresh = False
+        if expires_at_raw:
+            try:
+                exp_dt = datetime.fromisoformat(str(expires_at_raw).replace("Z", "+00:00"))
+                if exp_dt <= datetime.now(timezone.utc) + timedelta(minutes=5):
+                    needs_refresh = True
+            except Exception:
+                pass
+
+        if needs_refresh and stored_refresh:
+            try:
+                refreshed = FleetioService.refresh_oauth_token(stored_refresh)
+                stored_access = refreshed["access_token"]
+                supabase.table("fleetio_connections").update({
+                    "access_token": stored_access,
+                    "refresh_token": refreshed["refresh_token"],
+                    "expires_at": refreshed["expires_at"],
+                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                }).eq("id", conn["id"]).execute()
+            except Exception as ref_err:
+                logger.error(f"Fleetio token refresh failed for org {organization_id}: {ref_err}")
+
+        if stored_access and stored_account:
+            return FleetioService(
+                access_token=stored_access,
+                account_token=stored_account,
+            )
 
     return FleetioService(api_token=api_token, account_token=account_token, access_token=access_token)
 
@@ -130,8 +155,7 @@ def check_vin_recalls(
     """
     Two-step public NHTSA recall lookup for a given 17-character VIN:
     1. Decodes Make, Model, and ModelYear via NHTSA vPIC (public, no auth token required).
-    2. Queries NHTSA Recalls by Vehicle (make + model + modelYear) for active federal campaigns.
-    Returns {"recalls": List[Dict], "decoded": {"make": ..., "model": ..., "year": ...}}.
+    2. Queries NHTSA Recalls by Vehicle (make + model + modelYear) with model-token fallback.
     """
     clean_vin = (vin or "").strip().upper()
     decoded_info: Dict[str, Any] = {
@@ -149,7 +173,6 @@ def check_vin_recalls(
     }
 
     try:
-        # Step 1: Decode VIN via public NHTSA vPIC API
         vpic_url = f"https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/{clean_vin}?format=json"
         vpic_res = requests.get(vpic_url, headers=headers, timeout=10)
         if vpic_res.status_code == 200:
@@ -174,38 +197,46 @@ def check_vin_recalls(
         model_year = decoded_info.get("year")
 
         if not make or make == "COMMERCIAL" or not model or model == "POWER UNIT" or not model_year:
-            logger.info(f"Insufficient Make/Model/Year for NHTSA recall lookup on VIN {clean_vin}: {decoded_info}")
             return {"recalls": [], "decoded": decoded_info}
 
-        # Step 2: Query public NHTSA Recalls by Make, Model, and ModelYear
         recalls_url = "https://api.nhtsa.gov/recalls/recallsByVehicle"
-        params = {
-            "make": make,
-            "model": model,
-            "modelYear": str(model_year),
-        }
-        response = requests.get(recalls_url, headers=headers, params=params, timeout=10)
-        if response.status_code == 200:
-            data = response.json()
-            raw_results = data.get("results") or []
-            normalized = []
-            for item in raw_results:
-                campaign = item.get("NHTSACampaignNumber") or item.get("CampaignNumber") or "UNKNOWN"
-                component = item.get("Component") or "SAFETY DEFECT"
-                summary = item.get("Summary") or "Safety defect identified by NHTSA."
-                remedy = item.get("Remedy") or "Contact authorized OEM dealer for remedy."
-                normalized.append({
-                    "campaign_number": campaign,
-                    "component": component,
-                    "summary": summary,
-                    "remedy": remedy,
-                    "status": "open",
-                })
-            return {"recalls": normalized, "decoded": decoded_info}
-        else:
-            logger.warning(
-                f"NHTSA recallsByVehicle returned {response.status_code} for {model_year} {make} {model}"
+        model_candidates = [model]
+        if " " in model:
+            short_model = model.split()[0].strip()
+            if short_model and short_model not in model_candidates:
+                model_candidates.append(short_model)
+
+        for candidate_model in model_candidates:
+            response = requests.get(
+                recalls_url,
+                headers=headers,
+                params={"make": make, "model": candidate_model, "modelYear": str(model_year)},
+                timeout=10,
             )
+            if response.status_code == 200:
+                data = response.json()
+                raw_results = data.get("results") or []
+                normalized = []
+                for item in raw_results:
+                    campaign = item.get("NHTSACampaignNumber") or item.get("CampaignNumber") or "UNKNOWN"
+                    component = item.get("Component") or "SAFETY DEFECT"
+                    summary = item.get("Summary") or "Safety defect identified by NHTSA."
+                    remedy = item.get("Remedy") or "Contact authorized OEM dealer for remedy."
+                    normalized.append({
+                        "campaign_number": campaign,
+                        "component": component,
+                        "summary": summary,
+                        "remedy": remedy,
+                        "status": "open",
+                    })
+                return {"recalls": normalized, "decoded": decoded_info}
+            elif response.status_code == 400:
+                logger.info(f"NHTSA 400 for model '{candidate_model}', trying fallback token if available")
+                continue
+            else:
+                logger.warning(
+                    f"NHTSA recallsByVehicle returned {response.status_code} for {model_year} {make} {candidate_model}"
+                )
     except Exception as e:
         logger.error(f"Error querying NHTSA for VIN {clean_vin}: {e}")
 
@@ -223,11 +254,6 @@ def audit_and_persist_single_vehicle(
     organization_id: Optional[str] = None,
     profile_id: Optional[str] = None
 ) -> Optional[Dict[str, Any]]:
-    """
-    Audits an individual vehicle against NHTSA, auto-provisions it into Fleetio
-    if missing a Fleetio vehicle ID, resolves existing Fleetio work order status,
-    dispatches new Work Orders & Issues for active recalls, and upserts into Supabase.
-    """
     vin = vehicle_dict.get("vin")
     if not vin:
         logger.warning("Vehicle missing VIN; skipping audit.")
@@ -237,7 +263,6 @@ def audit_and_persist_single_vehicle(
     fleetio_veh_id = str(vehicle_dict.get("fleetio_id") or vehicle_dict.get("id", "")).strip()
     fleetio_provision_error: Optional[str] = None
 
-    # 1. Query NHTSA safety defects & decode vehicle specs via vPIC
     nhtsa_lookup = check_vin_recalls(
         vin=vin,
         fallback_make=vehicle_dict.get("make"),
@@ -274,7 +299,6 @@ def audit_and_persist_single_vehicle(
 
     supabase = get_supabase_client()
 
-    # 2. Auto-provision vehicle in Fleetio if missing fleetio_veh_id (e.g. CSV roster upload)
     if not fleetio_veh_id and fleetio is not None:
         prov_res = fleetio.create_or_find_vehicle(enriched_vehicle)
         fleetio_record = prov_res.get("vehicle")
@@ -302,7 +326,6 @@ def audit_and_persist_single_vehicle(
     fleetio_issue_id = None
     is_remediated_in_fleetio = False
 
-    # 3. Check existing Fleetio Work Orders before creating duplicates
     if fleetio_veh_id and fleetio is not None:
         existing_wos = fleetio.get_vehicle_work_orders(fleetio_veh_id)
         if existing_wos:
@@ -319,7 +342,6 @@ def audit_and_persist_single_vehicle(
             if any(k in wo_status.lower() for k in ["complete", "closed"]):
                 is_remediated_in_fleetio = True
 
-    # 4. Create Work Order & Issue in Fleetio if defect is active and unassigned
     if has_defect and not fleetio_wo_id and fleetio_veh_id and fleetio is not None:
         try:
             wo_res = fleetio.create_work_order(fleetio_veh_id, primary_recall, vin=vin)
@@ -333,14 +355,13 @@ def audit_and_persist_single_vehicle(
         except Exception as issue_err:
             logger.error(f"Failed to dispatch Fleetio Issue for {vin}: {issue_err}")
 
-    # 5. Resolve Liability and Compliance Status
     if not has_defect or is_remediated_in_fleetio:
         compliance_status = "CLEARED"
         punitive_exposure = 0
         if is_remediated_in_fleetio:
             remedy_logistics = f"Closed in Fleetio ({fleetio_wo_id})"
         elif fleetio_provision_error:
-            remedy_logistics = f"NHTSA Defect-Free • Fleetio Sync Note: {fleetio_provision_error[:90]}"
+            remedy_logistics = f"NHTSA Defect-Free • Fleetio Sync Note: {fleetio_provision_error[:120]}"
         else:
             remedy_logistics = "NHTSA Safety Certified Defect-Free"
     else:
@@ -349,11 +370,10 @@ def audit_and_persist_single_vehicle(
         if fleetio_wo_id:
             remedy_logistics = f"Fleetio Work Order Issued ({fleetio_wo_id})"
         elif fleetio_provision_error:
-            remedy_logistics = f"Remediation Required • Fleetio Sync Note: {fleetio_provision_error[:90]}"
+            remedy_logistics = f"Remediation Required • Fleetio Sync Note: {fleetio_provision_error[:120]}"
         else:
             remedy_logistics = "Remediation Required"
 
-    # 6. Persist record in Supabase
     unit_name = vehicle_dict.get("name") or vehicle_dict.get("unit_number") or f"UNIT-{vin[-4:]}"
     meter_reading = (
         vehicle_dict.get("meter_reading")
@@ -361,7 +381,7 @@ def audit_and_persist_single_vehicle(
         or vehicle_dict.get("fleetio_meter_reading")
     )
 
-    vehicle_data = {
+    vehicle_data: Dict[str, Any] = {
         "vin": vin,
         "unit_number": unit_name,
         "make": str(resolved_make).upper(),
@@ -376,10 +396,14 @@ def audit_and_persist_single_vehicle(
         "remedy_logistics": remedy_logistics,
         "work_order_id": fleetio_wo_id,
     }
-    if organization_id is not None:
-        vehicle_data["organization_id"] = organization_id
-    if profile_id is not None:
-        vehicle_data["profile_id"] = profile_id
+
+    # Only attach valid UUIDs to UUID columns in Supabase (prevents 22P02 error on string org slugs)
+    valid_org_uuid = _valid_uuid_or_none(organization_id)
+    valid_prof_uuid = _valid_uuid_or_none(profile_id)
+    if valid_org_uuid:
+        vehicle_data["organization_id"] = valid_org_uuid
+    if valid_prof_uuid:
+        vehicle_data["profile_id"] = valid_prof_uuid
 
     vehicle_res = (
         supabase.table("monitored_vehicles")
@@ -404,7 +428,7 @@ def audit_and_persist_single_vehicle(
             task_data, on_conflict="vehicle_id,campaign_number"
         ).execute()
 
-    logger.info(f"Audited VIN {vin}: Status={compliance_status}, Exposure=${punitive_exposure:,}")
+    logger.info(f"Audited VIN {vin}: Status={compliance_status}, FleetioID={fleetio_veh_id}, Exposure=${punitive_exposure:,}")
     return vehicle_data
 
 
@@ -418,10 +442,6 @@ def run_fleetio_sync_task(
     organization_id: Optional[str] = None,
     profile_id: Optional[str] = None
 ):
-    """
-    Background worker that fetches vehicles from Fleetio, checks NHTSA recalls,
-    respects completed work orders, and synchronizes fleet state to Supabase.
-    """
     try:
         if api_token or access_token or account_token or organization_id:
             fleetio = get_active_fleetio_service_for_org(
@@ -553,12 +573,11 @@ async def fleetio_oauth_callback(
             raise ValueError("Fleetio did not return both access_token and account_token.")
 
         org_id = state_data.get("organization_id") or f"fleetio_{account_token[:12]}"
-        prof_id = state_data.get("profile_id")
+        prof_id = _valid_uuid_or_none(state_data.get("profile_id"))
 
         supabase = get_supabase_client()
-        connection_record = {
+        connection_record: Dict[str, Any] = {
             "organization_id": org_id,
-            "profile_id": prof_id,
             "account_token": account_token,
             "access_token": access_token,
             "refresh_token": refresh_token,
@@ -566,6 +585,8 @@ async def fleetio_oauth_callback(
             "status": "active",
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }
+        if prof_id:
+            connection_record["profile_id"] = prof_id
 
         supabase.table("fleetio_connections").upsert(
             connection_record,
@@ -595,8 +616,8 @@ async def fleetio_oauth_callback(
 
 @router.get("/status")
 async def fleetio_connection_status(organization_id: Optional[str] = Query(None)):
+    supabase = get_supabase_client()
     if organization_id:
-        supabase = get_supabase_client()
         res = (
             supabase.table("fleetio_connections")
             .select("id, organization_id, account_token, status, updated_at")
@@ -613,6 +634,24 @@ async def fleetio_connection_status(organization_id: Optional[str] = Query(None)
                 "organization_id": row.get("organization_id"),
                 "updated_at": row.get("updated_at"),
             }
+
+    # Check if any active OAuth connection exists for this deployment
+    any_active = (
+        supabase.table("fleetio_connections")
+        .select("id, organization_id, account_token, status, updated_at")
+        .eq("status", "active")
+        .order("updated_at", desc=True)
+        .limit(1)
+        .execute()
+    )
+    if any_active.data:
+        row = any_active.data[0]
+        return {
+            "connected": True,
+            "mode": "oauth",
+            "organization_id": row.get("organization_id"),
+            "updated_at": row.get("updated_at"),
+        }
 
     if os.getenv("FLEETIO_API_KEY") and os.getenv("FLEETIO_ACCOUNT_TOKEN"):
         return {
@@ -677,13 +716,6 @@ async def sync_fleetio_fleet(
 
 @router.post("/dispatch-wo")
 async def dispatch_single_fleetio_work_order(payload: FleetioDispatchWoRequest):
-    """
-    One-click Work Order dispatch from /fleet table row or audit drawer:
-    1. Ensures the vehicle exists in Fleetio (provisions if missing).
-    2. Queries NHTSA for recall details (or uses passed campaign details).
-    3. Creates a deduplicated Fleetio Safety Issue & Open Work Order.
-    4. Updates Supabase `monitored_vehicles` and returns the live WO# + URL.
-    """
     clean_vin = payload.vin.strip().upper()
     if len(clean_vin) < 11:
         raise HTTPException(status_code=400, detail="Valid 17-character VIN is required.")
@@ -751,14 +783,6 @@ async def import_fleet_csv_and_sync_fleetio(
     organization_id: Optional[str] = Form(None),
     profile_id: Optional[str] = Form(None),
 ):
-    """
-    Customer CSV Roster Upload Flow:
-    1. Parses uploaded CSV (unit_number, vin, year, make, model, fleetio_meter_reading).
-    2. Provisions any missing vehicles in Fleetio via POST /api/v1/vehicles.
-    3. Audits each VIN against NHTSA live recalls.
-    4. Auto-dispatches Safety Recall Issues & Work Orders in Fleetio for EXPOSED units.
-    5. Upserts all records into Supabase `monitored_vehicles`.
-    """
     raw_bytes = await file.read()
     try:
         decoded = raw_bytes.decode("utf-8-sig")
