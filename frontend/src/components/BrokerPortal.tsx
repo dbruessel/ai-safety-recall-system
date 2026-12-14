@@ -242,6 +242,15 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       (userProfile as any).subscription_status === "active"
   );
 
+  const isPilotOffer = React.useMemo(() => {
+    const params = new URLSearchParams(window.location.search);
+    return (
+      params.get("pilot") === "true" ||
+      Boolean(params.get("utm_campaign")) ||
+      Boolean(sessionStorage.getItem("rl_utm_campaign"))
+    );
+  }, []);
+
   const [clientAccounts, setClientAccounts] = useState<ClientAccount[]>([]);
   const [importedAccountVins, setImportedAccountVins] = useState<
     Record<
@@ -1052,6 +1061,12 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       </html>
     `);
     packetWindow.document.close();
+
+    if (!isPaidActive) {
+      setTimeout(() => {
+        setIsPricingOpen(true);
+      }, 600);
+    }
   };
 
   // Prospect Risk Teaser Generators
@@ -1255,6 +1270,13 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       </html>
     `);
     reportWindow.document.close();
+
+    if (!isPaidActive) {
+      setTimeout(() => {
+        setIsTeaserModalOpen(false);
+        setIsPricingOpen(true);
+      }, 600);
+    }
   };
 
   const visibleAccounts = clientAccounts.filter((a) => {
@@ -1369,7 +1391,10 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     setTimeout(() => {
       setIsLeadModalOpen(false);
       setLeadSubmitted(false);
-    }, 1800);
+      if (!isPaidActive) {
+        setIsPricingOpen(true);
+      }
+    }, 1400);
   };
 
   const handleRunInstantVinScrub = async (e: React.FormEvent) => {
@@ -1406,6 +1431,11 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       });
 
       setIsVinScrubModalOpen(false);
+      if (!isPaidActive) {
+        setTimeout(() => {
+          setIsPricingOpen(true);
+        }, 500);
+      }
     } finally {
       setIsScrubbingVins(false);
     }
@@ -1437,11 +1467,13 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 px-6 pb-6 md:px-8 relative">
-      {/* STICKY ACTIVATE WORKSPACE BANNER */}
+      {/* PINNED TOP STICKY ACTIVATE WORKSPACE BANNER */}
       <StickyActivateBanner
         portal="broker"
         companyName={displayBrokerageName}
         isPaidActive={isPaidActive}
+        isPilotOffer={isPilotOffer}
+        exposedCount={actionNeededCount}
         onActivateClick={() => setIsPricingOpen(true)}
         className="-mx-6 md:-mx-8 mb-5"
       />

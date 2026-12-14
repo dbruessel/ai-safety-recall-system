@@ -916,9 +916,18 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       usdotNumber: rawDot,
       isDemoMode:
         !authProfile?.organizationId &&
-        (params.get('demo') === 'true' || isFromBroker || hasValidUrlFleet),
+        (params.get('demo') === 'true' || isFromBroker || hasValidUrlFleet || userTier === 'demo'),
     };
   }, [userCompany, userTier, onNavigatePortfolio, authProfile]);
+
+  const isPilotOffer = useMemo(() => {
+    const params = new URLSearchParams(window.location.search);
+    return (
+      params.get('pilot') === 'true' ||
+      Boolean(params.get('utm_campaign')) ||
+      Boolean(sessionStorage.getItem('rl_utm_campaign'))
+    );
+  }, []);
 
   const [vehicles, setVehicles] = useState<MonitoredVehicle[]>(
     resolvedFleetInfo.initialVehicles
@@ -2043,6 +2052,15 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       window.open(buildCustodyLockerUrl(targetFleet, true), '_blank');
     } finally {
       setIsExportingPDF(false);
+      if (resolvedFleetInfo.isDemoMode && userTier !== 'enterprise' && userTier !== 'growth') {
+        setScanFeedbackBanner(
+          'Sample Custody Certificate downloaded — activate 24/7 NHTSA monitoring & unwatermarked underwriter PDFs below.'
+        );
+        setShowFleetioDeepLinkInBanner(false);
+        setTimeout(() => {
+          setIsPricingOpen(true);
+        }, 500);
+      }
     }
   };
 
@@ -2085,13 +2103,15 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
   return (
     <div className="w-full text-slate-100 font-sans space-y-5">
-      {/* STICKY ACTIVATE WORKSPACE BANNER */}
+      {/* PINNED TOP STICKY ACTIVATE WORKSPACE BANNER */}
       <StickyActivateBanner
         portal="fleet"
         companyName={resolvedFleetInfo.companyName}
         isPaidActive={!resolvedFleetInfo.isDemoMode && userTier !== 'demo'}
+        isPilotOffer={isPilotOffer}
+        exposedCount={filteredCriticalCount}
         onActivateClick={() => setIsPricingOpen(true)}
-        className="rounded-xl border border-cyan-500/30"
+        className="rounded-xl border border-cyan-500/40"
       />
 
       {/* STREAMLINED HEADER & BREADCRUMBS */}
@@ -2307,7 +2327,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               onClick={() => handleOpenPricing('exposure_banner_cta')}
               className="whitespace-nowrap px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-emerald-300 border border-emerald-600/60 rounded-lg text-xs font-bold transition cursor-pointer font-mono"
             >
-              See Custody Plans →
+              {isPilotOffer ? 'Activate $99 Pilot →' : 'See Custody Plans →'}
             </button>
           </div>
         </div>
@@ -2424,7 +2444,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               onClick={() => handleOpenPricing('capacity_card_upgrade')}
               className="text-emerald-400 hover:text-emerald-300 font-semibold cursor-pointer bg-transparent border-0 p-0 text-xs"
             >
-              Compare Plans ($495+) ↗
+              {isPilotOffer ? 'Activate $99 Pilot ↗' : 'Compare Plans ($495+) ↗'}
             </button>
           </div>
         </div>
@@ -2569,8 +2589,17 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                 </div>
 
                 {jobTracker.summaryText && (
-                  <div className="text-xs font-mono text-emerald-300 bg-emerald-950/30 border border-emerald-800/50 rounded-lg px-3 py-2">
-                    {jobTracker.summaryText}
+                  <div className="text-xs font-mono text-emerald-300 bg-emerald-950/30 border border-emerald-800/50 rounded-lg px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <span>{jobTracker.summaryText}</span>
+                    {resolvedFleetInfo.isDemoMode && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenPricing('post_sync_tracker_cta')}
+                        className="px-3 py-1 rounded bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-bold text-[11px] whitespace-nowrap cursor-pointer"
+                      >
+                        {isPilotOffer ? 'Activate $99 Monitoring →' : 'Lock In 24/7 Monitoring →'}
+                      </button>
+                    )}
                   </div>
                 )}
               </div>

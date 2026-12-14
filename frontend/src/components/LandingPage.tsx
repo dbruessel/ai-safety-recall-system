@@ -7,6 +7,7 @@ import {
   PdfVehicleTask,
   scrubVinsAndExportPdf,
 } from '../utils/exportLossControlPdf';
+import { StickyActivateBanner } from './StickyActivateBanner';
 
 const CAMPAIGN_G_ID = 'campaign_g_warm_brokers_pilot';
 const BOOKING_URL =
@@ -90,6 +91,8 @@ function getActiveCampaignAttribution() {
     ''
   ).trim();
 
+  const isPilotParam = params.get('pilot') === 'true';
+
   return {
     ...attribution,
     utm_campaign: utmCampaign,
@@ -97,7 +100,9 @@ function getActiveCampaignAttribution() {
     utm_medium: utmMedium,
     referringBroker,
     isCampaignG:
-      utmCampaign.toLowerCase() === CAMPAIGN_G_ID || Boolean(referringBroker),
+      isPilotParam ||
+      utmCampaign.toLowerCase() === CAMPAIGN_G_ID ||
+      Boolean(referringBroker),
   };
 }
 
@@ -185,6 +190,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [isDragging, setIsDragging] = useState<boolean>(false);
 
   const parsedVins = extractSmartVinsFromText(pastedText);
+  const attribution = getActiveCampaignAttribution();
 
   useEffect(() => {
     trackEvent({
@@ -654,8 +660,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     customerEmail: string,
     customerCompany: string
   ) => {
-    const attribution = getActiveCampaignAttribution();
-    const campaignActive = attribution.isCampaignG;
+    const activeAttr = getActiveCampaignAttribution();
+    const campaignActive = activeAttr.isCampaignG;
     const isBrokerOffer = tier.id === 'broker' || tier.backendTierId === 'broker';
     const backendTier = (tier.backendTierId || tier.id) as 'growth' | 'enterprise' | 'broker';
 
@@ -673,7 +679,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           brokerage_name: cleanCompany,
           portfolio_size: `Landing Checkout: ${tier.name} (${
             campaignActive ? '$99 intro' : tier.price
-          })${attribution.referringBroker ? ` [via ${attribution.referringBroker}]` : ''}`,
+          })${activeAttr.referringBroker ? ` [via ${activeAttr.referringBroker}]` : ''}`,
         },
         { onConflict: 'email' }
       );
@@ -691,8 +697,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             prospect_company: cleanCompany,
             customer_email: cleanEmail,
             company_name: cleanCompany,
-            utm_campaign: attribution.utm_campaign || undefined,
-            referring_broker: attribution.referringBroker || undefined,
+            utm_campaign: activeAttr.utm_campaign || undefined,
+            referring_broker: activeAttr.referringBroker || undefined,
           },
         }),
         new Promise((resolve) => setTimeout(resolve, 350)),
@@ -716,11 +722,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           tier: backendTier,
           ui_plan: tier.id,
           company_name: cleanCompany,
-          utm_campaign: attribution.utm_campaign || (campaignActive ? CAMPAIGN_G_ID : undefined),
-          campaign: attribution.utm_campaign || (campaignActive ? CAMPAIGN_G_ID : undefined),
-          utm_source: attribution.utm_source || undefined,
-          utm_medium: attribution.utm_medium || undefined,
-          referring_broker: attribution.referringBroker || undefined,
+          utm_campaign: activeAttr.utm_campaign || (campaignActive ? CAMPAIGN_G_ID : undefined),
+          campaign: activeAttr.utm_campaign || (campaignActive ? CAMPAIGN_G_ID : undefined),
+          utm_source: activeAttr.utm_source || undefined,
+          utm_medium: activeAttr.utm_medium || undefined,
+          referring_broker: activeAttr.referringBroker || undefined,
           offer_type: campaignActive ? 'fleet_intro_99' : undefined,
           success_url: successUrl,
           cancel_url: `${window.location.origin}?checkout=cancel`,
@@ -787,12 +793,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       stripePriceId: import.meta.env.VITE_STRIPE_PRICE_STANDARD || '',
       name: 'Growth Fleet',
       subtitle: 'Core Custody & Recall Tracking',
-      price: '$495',
-      billing: '/ mo',
-      badge: 'CHAIN OF CUSTODY',
+      price: attribution.isCampaignG ? '$99' : '$495',
+      billing: attribution.isCampaignG ? '/ 30-day pilot' : '/ mo',
+      badge: attribution.isCampaignG ? 'PILOT OFFER' : 'CHAIN OF CUSTODY',
+      badgeStyle: attribution.isCampaignG ? 'bg-emerald-400 text-slate-950' : undefined,
       color: 'border-slate-800 bg-slate-900/50',
-      buttonText: 'Start Custody Tracking ($495/mo)',
-      buttonStyle: 'bg-slate-800 text-slate-200 hover:bg-slate-700 font-bold',
+      buttonText: attribution.isCampaignG
+        ? 'Activate $99 30-Day Pilot →'
+        : 'Start Custody Tracking ($495/mo)',
+      buttonStyle: attribution.isCampaignG
+        ? 'bg-emerald-400 text-slate-950 hover:bg-emerald-300 font-bold'
+        : 'bg-slate-800 text-slate-200 hover:bg-slate-700 font-bold',
       features: [
         'Up to 100 Monitored Power Units',
         'Continuous NHTSA Recall Detection & Timestamps',
@@ -874,23 +885,41 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     effectiveAuditPersona === 'broker'
       ? {
           tierName: 'Brokerage Practice ($995/mo)',
-          detail: '$100/mo credit per active fleet ($0/mo at 10 fleets) — built for renewals, BOR pitches & underwriting proof.',
+          detail:
+            '$100/mo credit per active fleet ($0/mo at 10 fleets) — built for renewals, BOR pitches & underwriting proof.',
           targetTier: pricingTiers[2],
+        }
+      : attribution.isCampaignG
+      ? {
+          tierName: '30-Day Full Custody Pilot ($99 flat)',
+          detail:
+            'Immediate 24/7 NHTSA monitoring for up to 100 power units + unwatermarked Underwriter Custody PDFs.',
+          targetTier: pricingTiers[0],
         }
       : {
           tierName: 'Enterprise Fleet ($1,450/mo) / Growth Fleet ($495/mo)',
-          detail: 'Continuous VIN custody, shop closeout tracking & audit certificates — no telematics or integration bottleneck required.',
+          detail:
+            'Continuous VIN custody, shop closeout tracking & audit certificates — no telematics or integration bottleneck required.',
           targetTier: pricingTiers[1],
         };
 
   return (
-    <div className="min-h-screen bg-[#0B0F17] text-slate-100 font-sans selection:bg-[#06B6D4] selection:text-black overflow-x-hidden relative">
+    <div className="min-h-screen bg-[#0B0F17] text-slate-100 font-sans selection:bg-[#06B6D4] selection:text-black overflow-x-clip relative">
       <div className="fixed inset-0 pointer-events-none z-0">
         <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[1000px] h-[350px] bg-gradient-to-b from-[#06B6D4]/10 via-[#EF4444]/5 to-transparent blur-3xl opacity-60" />
       </div>
 
+      {/* PINNED TOP STICKY PRICING & CONVERSION BAR */}
+      <StickyActivateBanner
+        portal="landing"
+        companyName={companyName || brokerageName || auditAccountName}
+        isPilotOffer={attribution.isCampaignG}
+        exposedCount={auditSummary?.openUnits || 0}
+        onActivateClick={() => scrollToPricing(activePersona, 'sticky_top_bar')}
+      />
+
       {/* GLOBAL NAV BAR */}
-      <nav className="border-b border-slate-800/80 bg-[#0B0F17]/90 backdrop-blur-md sticky top-0 z-40 px-4 sm:px-8 py-2.5">
+      <nav className="border-b border-slate-800/80 bg-[#0B0F17]/90 backdrop-blur-md sticky top-[44px] z-40 px-4 sm:px-8 py-2.5">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 shrink-0">
             <a href="/home" className="flex items-center gap-3 hover:opacity-95 transition">
@@ -1063,69 +1092,42 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </button>
           </div>
 
-          {/* DIRECT PAGE ENTRY, LIVE BOOKING & PRICING CTAS */}
+          {/* STREAMLINED PRIMARY FUNNEL CTAS */}
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2 font-mono text-xs">
             <a
               href="/broker"
               className="px-5 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold transition shadow-lg shadow-cyan-950"
             >
-              Explore /broker Custody →
+              Launch /broker Sandbox →
             </a>
             <a
               href="/fleet"
               className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold transition shadow-lg shadow-emerald-950"
             >
-              Explore /fleet Custody →
+              Launch /fleet Sandbox →
             </a>
-            <button
-              type="button"
-              onClick={() => handleOpenBooking('hero_book_live_demo')}
-              className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white border border-cyan-500/60 font-bold transition cursor-pointer"
-            >
-              Book 10-Min Live Demo ↗
-            </button>
             <button
               type="button"
               onClick={() => scrollToPricing(activePersona, 'hero_compare_tiers')}
               className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-300 border border-amber-500/40 font-bold transition cursor-pointer"
             >
-              Compare Tiers ($495–$1,450) ↓
+              {attribution.isCampaignG
+                ? 'Activate $99 Pilot or Compare Plans ↓'
+                : 'Compare Plans ($495–$1,450) ↓'}
             </button>
           </div>
         </div>
 
-        {/* 4-STAGE SINGLE CHAIN OF CUSTODY STRIP */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 font-mono">
-          {CUSTODY_STAGES.map((item) => (
-            <div
-              key={item.step}
-              className="p-4 rounded-xl bg-slate-900/70 border border-slate-800/90 flex flex-col justify-between space-y-2"
-            >
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-[10px] font-bold uppercase">
-                  <span className="text-cyan-400">{item.stage}</span>
-                  <span className="text-slate-500">STEP {item.step}</span>
-                </div>
-                <h2 className="text-sm font-bold text-white">{item.title}</h2>
-                <p className="text-xs text-slate-400 leading-relaxed">{item.detail}</p>
-              </div>
-              <div className="pt-2 border-t border-slate-800/70 text-[10px] text-emerald-400">
-                {item.system}
-              </div>
-            </div>
-          ))}
-        </div>
-
-        {/* LIVE 25-VIN SCRUB & 2-PAGE PDF GENERATOR CARD */}
+        {/* LIVE 25-VIN SCRUB & 2-PAGE PDF GENERATOR CARD (STEP 1 AHA MOMENT ABOVE THE FOLD) */}
         <div
           id="live-vin-audit"
-          className="rounded-2xl bg-[#0B101D] border border-cyan-500/40 p-6 shadow-2xl space-y-4 text-left backdrop-blur-xl scroll-mt-20"
+          className="rounded-2xl bg-[#0B101D] border border-cyan-500/40 p-6 shadow-2xl space-y-4 text-left backdrop-blur-xl scroll-mt-24"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-3">
             <div className="flex items-center gap-2">
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
               <span className="text-xs font-bold text-white font-mono uppercase tracking-wider">
-                LIVE 25-VIN NHTSA CUSTODY SNAPSHOT &amp; CERTIFICATE GENERATOR
+                STEP 1: LIVE 25-VIN NHTSA CUSTODY SNAPSHOT &amp; CERTIFICATE GENERATOR
               </span>
             </div>
             <span className="px-3 py-1 rounded-full bg-emerald-950/80 border border-emerald-500/50 text-[11px] font-mono text-emerald-300 font-bold">
@@ -1258,7 +1260,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
           {scanError && <p className="text-red-400 text-xs font-mono">{scanError}</p>}
 
-          {/* LIVE AUDIT SUMMARY BAR WITH CONTEXT-AWARE WORKSPACE & TIER ROUTING */}
+          {/* STEP 2 VALUE-TO-CHECKOUT BRIDGE */}
           {auditedTasks && auditSummary && (
             <div
               className={`p-5 rounded-xl border text-xs font-mono space-y-4 shadow-2xl transition-all ${
@@ -1277,7 +1279,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <div className="flex flex-wrap items-center gap-2">
                   <a
                     href={workspaceHandoff.href}
-                    className="px-3.5 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs rounded-lg transition"
+                    className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-cyan-500/40 font-bold text-xs rounded-lg transition"
                   >
                     {workspaceHandoff.label}
                   </a>
@@ -1290,17 +1292,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         auditBrokerName.trim() || undefined
                       )
                     }
-                    className="px-3.5 py-1.5 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs rounded-lg cursor-pointer"
+                    className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-bold text-xs rounded-lg cursor-pointer"
                   >
-                    Re-Open / Print 2-Page Certificate PDF ↗
+                    Re-Open Sample PDF ↗
                   </button>
                 </div>
               </div>
 
-              <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3 bg-slate-950/80 p-3.5 rounded-xl border border-slate-800">
+              <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3 bg-slate-950/90 p-4 rounded-xl border border-emerald-500/40">
                 <div>
-                  <p className="text-xs font-bold text-white">
-                    Recommended Plan: {activeTierRecommendation.tierName}
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+                    STEP 2: LOCK IN CONTINUOUS PROTECTION &amp; CERTIFIED PDFS
+                  </span>
+                  <p className="text-sm font-bold text-white mt-0.5">
+                    {activeTierRecommendation.tierName}
                   </p>
                   <p className="text-[11px] text-slate-400 mt-0.5">
                     {activeTierRecommendation.detail}
@@ -1312,23 +1317,45 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     onClick={() => scrollToPricing(effectiveAuditPersona, 'audit_result_view_plans')}
                     className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-cyan-300 font-bold text-xs rounded-lg transition cursor-pointer"
                   >
-                    Compare All Tiers ↓
+                    Compare Tiers ↓
                   </button>
                   <button
                     type="button"
                     onClick={() => handleTierCheckout(activeTierRecommendation.targetTier)}
-                    className="px-4 py-2 bg-[#06B6D4] hover:bg-cyan-400 text-slate-950 font-bold text-xs rounded-lg transition cursor-pointer"
+                    className="px-5 py-2.5 bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold text-xs rounded-lg transition cursor-pointer shadow-lg shadow-emerald-950"
                   >
-                    {activeTierRecommendation.targetTier.buttonText} →
+                    {activeTierRecommendation.targetTier.buttonText}
                   </button>
                 </div>
               </div>
             </div>
           )}
         </div>
+
+        {/* 4-STAGE SINGLE CHAIN OF CUSTODY STRIP */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 font-mono">
+          {CUSTODY_STAGES.map((item) => (
+            <div
+              key={item.step}
+              className="p-4 rounded-xl bg-slate-900/70 border border-slate-800/90 flex flex-col justify-between space-y-2"
+            >
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[10px] font-bold uppercase">
+                  <span className="text-cyan-400">{item.stage}</span>
+                  <span className="text-slate-500">STEP {item.step}</span>
+                </div>
+                <h2 className="text-sm font-bold text-white">{item.title}</h2>
+                <p className="text-xs text-slate-400 leading-relaxed">{item.detail}</p>
+              </div>
+              <div className="pt-2 border-t border-slate-800/70 text-[10px] text-emerald-400">
+                {item.system}
+              </div>
+            </div>
+          ))}
+        </div>
       </section>
 
-      {/* SECTION 2: HOW THE CUSTODY CHAIN CONNECTS (RECALLLOGIC AS THE CORE CHAIN) */}
+      {/* SECTION 2: HOW THE CUSTODY CHAIN CONNECTS */}
       <section className="py-14 bg-slate-950/80 border-y border-slate-800/80">
         <div className="max-w-6xl mx-auto px-4 sm:px-6">
           <div className="text-center max-w-3xl mx-auto mb-10 space-y-2">
@@ -1344,7 +1371,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
 
           <div className="grid md:grid-cols-3 gap-5 items-stretch font-mono">
-            {/* STEP 1: VIN & EXPOSURE */}
             <div className="p-6 rounded-2xl bg-slate-900/50 border border-slate-800 space-y-3 flex flex-col justify-between">
               <div className="space-y-3">
                 <div className="flex items-center justify-between border-b border-slate-800 pb-2.5 gap-2">
@@ -1365,7 +1391,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
             </div>
 
-            {/* STEP 2: SHOP WORK ORDERS & CLOSEOUT */}
             <div className="p-6 rounded-2xl bg-slate-900/50 border border-slate-800 space-y-3 flex flex-col justify-between">
               <div className="space-y-3">
                 <div className="flex items-center justify-between border-b border-slate-800 pb-2.5 gap-2">
@@ -1386,7 +1411,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
             </div>
 
-            {/* STEP 3: RECALLLOGIC CUSTODY & UNDERWRITING PROOF */}
             <div className="p-6 rounded-2xl bg-gradient-to-b from-cyan-950/50 to-slate-900/90 border border-cyan-500/60 space-y-3 shadow-xl shadow-cyan-950/40 flex flex-col justify-between">
               <div className="space-y-3">
                 <div className="flex items-center justify-between border-b border-cyan-800/60 pb-2.5 gap-2">
@@ -1455,7 +1479,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
           {activePersona === 'broker' ? (
             <div className="p-8 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-6">
-              {/* NEW ACORD 127 SCHEDULE IMPORTER CALLOUT BANNER */}
               <div className="rounded-xl bg-sky-950/60 border border-sky-400/50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 font-mono">
                 <div className="flex items-start sm:items-center gap-3">
                   <span className="px-2 py-0.5 rounded bg-sky-400 text-slate-950 font-black text-[10px] uppercase tracking-wider shrink-0 mt-0.5 sm:mt-0">
@@ -1553,7 +1576,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     onClick={() => scrollToPricing('fleet', 'fleet_tab_view_plans')}
                     className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-cyan-300 font-bold text-xs font-mono rounded-xl text-center cursor-pointer"
                   >
-                    See Fleet Plans ($495+) ↓
+                    See Fleet Plans ↓
                   </button>
                 </div>
               </div>
@@ -1592,12 +1615,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
       </section>
 
-      {/* PRICING GRID */}
-      <section id="pricing" className="relative z-10 py-14 bg-slate-950 border-t border-slate-800/80 scroll-mt-16">
+      {/* STEP 3: SELF-SERVE PRICING GRID */}
+      <section id="pricing" className="relative z-10 py-14 bg-slate-950 border-t border-slate-800/80 scroll-mt-24">
         <div className="max-w-7xl mx-auto px-4 sm:px-6">
           <div className="text-center max-w-2xl mx-auto mb-10 space-y-1.5">
             <h2 className="text-[10px] font-bold text-[#06B6D4] uppercase tracking-widest font-mono">
-              Self-Serve Custody &amp; Agency Plans
+              Step 3 • Instant Stripe Checkout &amp; Workspace Activation
             </h2>
             <p className="text-xl sm:text-2xl font-extrabold text-white font-mono">
               Choose Your Chain of Custody Plan
