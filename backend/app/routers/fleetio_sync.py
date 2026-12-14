@@ -119,23 +119,72 @@ def get_active_fleetio_service_for_org(
 
 
 # =====================================================================
-# NHTSA RECALL AUDIT HELPER
+# NHTSA RECALL AUDIT HELPER (PUBLIC vPIC + RECALLS BY VEHICLE)
 # =====================================================================
-def check_vin_recalls(vin: str) -> List[Dict[str, Any]]:
+def check_vin_recalls(
+    vin: str,
+    fallback_make: Optional[str] = None,
+    fallback_model: Optional[str] = None,
+    fallback_year: Optional[Any] = None,
+) -> Dict[str, Any]:
     """
-    Direct NHTSA API recall lookup for a given VIN.
-    Normalizes the response into a structured list of defect dictionaries.
+    Two-step public NHTSA recall lookup for a given 17-character VIN:
+    1. Decodes Make, Model, and ModelYear via NHTSA vPIC (public, no auth token required).
+    2. Queries NHTSA Recalls by Vehicle (make + model + modelYear) for active federal campaigns.
+    Returns {"recalls": List[Dict], "decoded": {"make": ..., "model": ..., "year": ...}}.
     """
-    if not vin or len(vin) < 11:
-        return []
+    clean_vin = (vin or "").strip().upper()
+    decoded_info: Dict[str, Any] = {
+        "make": (fallback_make or "").strip().upper() or None,
+        "model": (fallback_model or "").strip().upper() or None,
+        "year": int(fallback_year) if str(fallback_year or "").isdigit() else None,
+    }
+
+    if len(clean_vin) < 11:
+        return {"recalls": [], "decoded": decoded_info}
+
+    headers = {
+        "User-Agent": "Mozilla/5.0 (compatible; RecallLogic-CustodyEngine/1.0; +https://recalllogic.ai)",
+        "Accept": "application/json",
+    }
 
     try:
-        url = f"https://api.nhtsa.gov/recalls/recallsByVin?vin={vin}&issueType=r"
-        headers = {
-            "User-Agent": "Mozilla/5.0 (compatible; RecallLogic-CustodyEngine/1.0; +https://recalllogic.ai)",
-            "Accept": "application/json",
+        # Step 1: Decode VIN via public NHTSA vPIC API
+        vpic_url = f"https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/{clean_vin}?format=json"
+        vpic_res = requests.get(vpic_url, headers=headers, timeout=10)
+        if vpic_res.status_code == 200:
+            vpic_results = vpic_res.json().get("Results") or []
+            if vpic_results:
+                row = vpic_results[0]
+                vpic_make = str(row.get("Make") or "").strip().upper()
+                vpic_model = str(row.get("Model") or "").strip().upper()
+                vpic_year = str(row.get("ModelYear") or "").strip()
+
+                if vpic_make:
+                    decoded_info["make"] = vpic_make
+                if vpic_model:
+                    decoded_info["model"] = vpic_model
+                if vpic_year.isdigit():
+                    decoded_info["year"] = int(vpic_year)
+        else:
+            logger.warning(f"NHTSA vPIC returned status {vpic_res.status_code} for VIN {clean_vin}")
+
+        make = decoded_info.get("make")
+        model = decoded_info.get("model")
+        model_year = decoded_info.get("year")
+
+        if not make or make == "COMMERCIAL" or not model or model == "POWER UNIT" or not model_year:
+            logger.info(f"Insufficient Make/Model/Year for NHTSA recall lookup on VIN {clean_vin}: {decoded_info}")
+            return {"recalls": [], "decoded": decoded_info}
+
+        # Step 2: Query public NHTSA Recalls by Make, Model, and ModelYear
+        recalls_url = "https://api.nhtsa.gov/recalls/recallsByVehicle"
+        params = {
+            "make": make,
+            "model": model,
+            "modelYear": str(model_year),
         }
-        response = requests.get(url, headers=headers, timeout=10)
+        response = requests.get(recalls_url, headers=headers, params=params, timeout=10)
         if response.status_code == 200:
             data = response.json()
             raw_results = data.get("results") or []
@@ -150,15 +199,17 @@ def check_vin_recalls(vin: str) -> List[Dict[str, Any]]:
                     "component": component,
                     "summary": summary,
                     "remedy": remedy,
-                    "status": "open"
+                    "status": "open",
                 })
-            return normalized
+            return {"recalls": normalized, "decoded": decoded_info}
         else:
-            logger.warning(f"NHTSA API returned status {response.status_code} for VIN {vin}")
+            logger.warning(
+                f"NHTSA recallsByVehicle returned {response.status_code} for {model_year} {make} {model}"
+            )
     except Exception as e:
-        logger.error(f"Error querying NHTSA for VIN {vin}: {e}")
+        logger.error(f"Error querying NHTSA for VIN {clean_vin}: {e}")
 
-    return []
+    return {"recalls": [], "decoded": decoded_info}
 
 
 # =====================================================================
@@ -186,6 +237,30 @@ def audit_and_persist_single_vehicle(
     fleetio_veh_id = str(vehicle_dict.get("fleetio_id") or vehicle_dict.get("id", "")).strip()
     fleetio_provision_error: Optional[str] = None
 
+    # 1. Query NHTSA safety defects & decode vehicle specs via vPIC
+    nhtsa_lookup = check_vin_recalls(
+        vin=vin,
+        fallback_make=vehicle_dict.get("make"),
+        fallback_model=vehicle_dict.get("model"),
+        fallback_year=vehicle_dict.get("year"),
+    )
+    recalls = nhtsa_lookup.get("recalls", [])
+    decoded_specs = nhtsa_lookup.get("decoded", {})
+
+    resolved_make = decoded_specs.get("make") or vehicle_dict.get("make") or "COMMERCIAL"
+    resolved_model = decoded_specs.get("model") or vehicle_dict.get("model") or "POWER UNIT"
+    resolved_year = decoded_specs.get("year") or (
+        int(vehicle_dict["year"]) if str(vehicle_dict.get("year", "")).isdigit() else 2023
+    )
+
+    enriched_vehicle = {
+        **vehicle_dict,
+        "vin": vin,
+        "make": resolved_make,
+        "model": resolved_model,
+        "year": resolved_year,
+    }
+
     fleetio = None
     try:
         fleetio = get_active_fleetio_service_for_org(
@@ -199,17 +274,15 @@ def audit_and_persist_single_vehicle(
 
     supabase = get_supabase_client()
 
-    # Auto-provision vehicle in Fleetio if missing fleetio_veh_id (e.g. CSV roster upload)
+    # 2. Auto-provision vehicle in Fleetio if missing fleetio_veh_id (e.g. CSV roster upload)
     if not fleetio_veh_id and fleetio is not None:
-        prov_res = fleetio.create_or_find_vehicle(vehicle_dict)
+        prov_res = fleetio.create_or_find_vehicle(enriched_vehicle)
         fleetio_record = prov_res.get("vehicle")
         fleetio_provision_error = prov_res.get("error")
         if fleetio_record and fleetio_record.get("id"):
             fleetio_veh_id = str(fleetio_record["id"])
             logger.info(f"Provisioned/matched Fleetio vehicle ID {fleetio_veh_id} for VIN {vin}")
 
-    # 1. Query NHTSA safety defects
-    recalls = check_vin_recalls(vin)
     active_recalls = [r for r in recalls if r.get("status") == "open"]
 
     has_defect = len(active_recalls) > 0
@@ -229,7 +302,7 @@ def audit_and_persist_single_vehicle(
     fleetio_issue_id = None
     is_remediated_in_fleetio = False
 
-    # 2. Check existing Fleetio Work Orders before creating duplicates
+    # 3. Check existing Fleetio Work Orders before creating duplicates
     if fleetio_veh_id and fleetio is not None:
         existing_wos = fleetio.get_vehicle_work_orders(fleetio_veh_id)
         if existing_wos:
@@ -246,7 +319,7 @@ def audit_and_persist_single_vehicle(
             if any(k in wo_status.lower() for k in ["complete", "closed"]):
                 is_remediated_in_fleetio = True
 
-    # 3. Create Work Order & Issue in Fleetio if defect is active and unassigned
+    # 4. Create Work Order & Issue in Fleetio if defect is active and unassigned
     if has_defect and not fleetio_wo_id and fleetio_veh_id and fleetio is not None:
         try:
             wo_res = fleetio.create_work_order(fleetio_veh_id, primary_recall, vin=vin)
@@ -260,7 +333,7 @@ def audit_and_persist_single_vehicle(
         except Exception as issue_err:
             logger.error(f"Failed to dispatch Fleetio Issue for {vin}: {issue_err}")
 
-    # 4. Resolve Liability and Compliance Status
+    # 5. Resolve Liability and Compliance Status
     if not has_defect or is_remediated_in_fleetio:
         compliance_status = "CLEARED"
         punitive_exposure = 0
@@ -280,11 +353,8 @@ def audit_and_persist_single_vehicle(
         else:
             remedy_logistics = "Remediation Required"
 
-    # 5. Persist record in Supabase
+    # 6. Persist record in Supabase
     unit_name = vehicle_dict.get("name") or vehicle_dict.get("unit_number") or f"UNIT-{vin[-4:]}"
-    make_name = vehicle_dict.get("make") or "COMMERCIAL"
-    model_name = vehicle_dict.get("model") or "POWER UNIT"
-    year_val = vehicle_dict.get("year") or 2023
     meter_reading = (
         vehicle_dict.get("meter_reading")
         or vehicle_dict.get("primary_meter_value")
@@ -294,9 +364,9 @@ def audit_and_persist_single_vehicle(
     vehicle_data = {
         "vin": vin,
         "unit_number": unit_name,
-        "make": str(make_name).upper(),
-        "model": str(model_name).upper(),
-        "year": int(year_val) if str(year_val).isdigit() else 2023,
+        "make": str(resolved_make).upper(),
+        "model": str(resolved_model).upper(),
+        "year": int(resolved_year),
         "fleetio_vehicle_id": fleetio_veh_id or None,
         "fleetio_meter_reading": meter_reading,
         "campaign_id": campaign_number,
@@ -623,9 +693,16 @@ async def dispatch_single_fleetio_work_order(payload: FleetioDispatchWoRequest):
     except Exception as auth_err:
         raise HTTPException(status_code=400, detail=f"Fleetio not connected: {auth_err}")
 
+    nhtsa_lookup = check_vin_recalls(clean_vin)
+    decoded = nhtsa_lookup.get("decoded", {})
+    recalls = nhtsa_lookup.get("recalls", [])
+
     prov = fleetio.create_or_find_vehicle({
         "vin": clean_vin,
         "unit_number": payload.unit_number or f"UNIT-{clean_vin[-4:]}",
+        "make": decoded.get("make") or "COMMERCIAL",
+        "model": decoded.get("model") or "POWER UNIT",
+        "year": decoded.get("year") or 2023,
     })
     fleetio_veh = prov.get("vehicle")
     if not fleetio_veh or not fleetio_veh.get("id"):
@@ -635,7 +712,6 @@ async def dispatch_single_fleetio_work_order(payload: FleetioDispatchWoRequest):
         )
 
     fleetio_veh_id = str(fleetio_veh["id"])
-    recalls = check_vin_recalls(clean_vin)
     recall_payload = recalls[0] if recalls else {
         "campaign_number": payload.campaign_id or "NHTSA-RECALL",
         "component": payload.safety_recall_details or "SAFETY RECALL",
