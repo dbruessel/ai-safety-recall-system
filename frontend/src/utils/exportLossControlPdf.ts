@@ -32,20 +32,27 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
-export function parseVinBatch(rawInput: string): string[] {
+export function formatExportVin(vin: string, isPaid: boolean): string {
+  const clean = (vin || '').trim().toUpperCase();
+  if (isPaid) return clean;
+  return clean.length >= 11 ? `${clean.slice(0, 11)}******` : '***********';
+}
+
+export function parseVinBatch(rawInput: string, maxVins = 25): string[] {
   const tokens = rawInput
     .toUpperCase()
     .split(/[\s,;|\n\r\t]+/)
     .map((s) => s.replace(/[^A-HJ-NPR-Z0-9]/g, ''))
     .filter((s) => s.length === 17);
 
-  return Array.from(new Set(tokens)).slice(0, 25);
+  return Array.from(new Set(tokens)).slice(0, maxVins);
 }
 
 export async function exportLossControlPdf(
   companyName: string = 'Standard Company',
   providedTasks?: PdfVehicleTask[],
-  preparedBy?: string
+  preparedBy?: string,
+  isPaid: boolean = false
 ) {
   let tasks: PdfVehicleTask[] = providedTasks || [];
 
@@ -146,10 +153,21 @@ export async function exportLossControlPdf(
     month: 'long',
     day: 'numeric',
   });
-  const certificateId = `RL-CERT-${Math.random().toString(36).substring(2, 9).toUpperCase()}-2026`;
+  const certificateId = isPaid
+    ? `RL-CERT-${Math.random().toString(36).substring(2, 9).toUpperCase()}-2026`
+    : `RL-SAMPLE-${Math.random().toString(36).substring(2, 9).toUpperCase()}`;
 
   const safeCompanyName = escapeHtml(companyName);
   const safePreparedBy = preparedBy ? escapeHtml(preparedBy) : '';
+
+  const watermarkBannerHtml = isPaid
+    ? ''
+    : `
+      <div class="watermark-stamp">SAMPLE PREVIEW • ACTIVATE TO BIND</div>
+      <div class="preview-notice">
+        WATERMARKED SANDBOX PREVIEW — Last 6 VIN digits masked. Activate your RecallLogic account ($99 Pilot or Agency/Fleet Plan) to issue unmasked, carrier-valid Underwriter Certificates.
+      </div>
+    `;
 
   const printWindow = window.open('', '_blank');
   if (!printWindow) {
@@ -164,7 +182,35 @@ export async function exportLossControlPdf(
       <title>RecallLogic Underwriter Loss Control Audit - ${safeCompanyName}</title>
       <style>
         @page { size: letter; margin: 12mm 14mm; }
-        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #0f172a; margin: 0; padding: 12px; font-size: 9.5pt; }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #0f172a; margin: 0; padding: 12px; font-size: 9.5pt; position: relative; }
+        .watermark-stamp {
+          position: fixed;
+          top: 44%;
+          left: 50%;
+          transform: translate(-50%, -50%) rotate(-32deg);
+          font-size: 36pt;
+          font-weight: 900;
+          color: rgba(220, 38, 38, 0.14);
+          border: 5px solid rgba(220, 38, 38, 0.18);
+          padding: 14px 28px;
+          border-radius: 10px;
+          white-space: nowrap;
+          pointer-events: none;
+          z-index: 9999;
+          text-transform: uppercase;
+          letter-spacing: 0.08em;
+        }
+        .preview-notice {
+          background: #fef2f2;
+          border: 1px solid #fecaca;
+          color: #b91c1c;
+          padding: 7px 10px;
+          border-radius: 6px;
+          font-size: 7.5pt;
+          font-weight: 700;
+          text-align: center;
+          margin-bottom: 10px;
+        }
         .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 10px; margin-bottom: 14px; }
         .logo-area { font-family: monospace; font-size: 17pt; font-weight: 800; letter-spacing: -0.5px; }
         .logo-sub { font-size: 7.5pt; color: #475569; text-transform: uppercase; letter-spacing: 0.8px; font-weight: 600; margin-top: 2px; }
@@ -193,6 +239,7 @@ export async function exportLossControlPdf(
       </style>
     </head>
     <body>
+      ${watermarkBannerHtml}
       <div class="header">
         <div>
           <div class="logo-area">${safePreparedBy ? safePreparedBy.toUpperCase() : 'RECALLLOGIC'}</div>
@@ -252,7 +299,9 @@ export async function exportLossControlPdf(
               (t) => `
             <tr>
               <td><strong>${escapeHtml(t.unit_number)}</strong></td>
-              <td style="font-family: monospace; font-size: 7.5pt;">${escapeHtml(t.vin)}</td>
+              <td style="font-family: monospace; font-size: 7.5pt;">${escapeHtml(
+                formatExportVin(t.vin, isPaid)
+              )}</td>
               <td>${escapeHtml(t.make_model)}</td>
               <td>
                 <strong>${escapeHtml(t.campaign_number)}</strong>
@@ -298,10 +347,14 @@ export async function exportLossControlPdf(
             ? `${safePreparedBy} • Powered by RecallLogic`
             : 'RecallLogic Autonomous Loss-Control Engine'
         }</strong></div>
-        <div>Validation Hash: <code>${Math.random().toString(36).substring(2, 10).toUpperCase()}-${Math.random()
-          .toString(36)
-          .substring(2, 10)
-          .toUpperCase()}</code></div>
+        <div>Validation Hash: <code>${
+          isPaid
+            ? `${Math.random().toString(36).substring(2, 10).toUpperCase()}-${Math.random()
+                .toString(36)
+                .substring(2, 10)
+                .toUpperCase()}`
+            : 'PREVIEW-MODE-UNVERIFIED'
+        }</code></div>
       </div>
 
       <script>
@@ -322,8 +375,9 @@ export async function scrubVinsAndExportPdf(params: {
   vins: string[];
   accountName: string;
   preparedBy?: string;
+  isPaid?: boolean;
 }): Promise<PdfVehicleTask[]> {
-  const { vins, accountName, preparedBy } = params;
+  const { vins, accountName, preparedBy, isPaid = false } = params;
   const tasks: PdfVehicleTask[] = [];
 
   for (let idx = 0; idx < vins.length; idx++) {
@@ -416,6 +470,6 @@ export async function scrubVinsAndExportPdf(params: {
     }
   }
 
-  await exportLossControlPdf(accountName || 'Prospective Commercial Fleet', tasks, preparedBy);
+  await exportLossControlPdf(accountName || 'Prospective Commercial Fleet', tasks, preparedBy, isPaid);
   return tasks;
 }
