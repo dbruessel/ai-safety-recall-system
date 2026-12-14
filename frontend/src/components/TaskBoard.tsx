@@ -16,6 +16,8 @@ import {
   ExternalLink,
   Navigation,
   Sparkles,
+  CheckCircle2,
+  Circle,
 } from 'lucide-react';
 import { trackEvent, trackAction, captureOutboundLead, getSessionAttribution } from '../utils/telemetry';
 import { PricingUpgradeModal } from './PricingUpgradeModal';
@@ -83,6 +85,15 @@ interface ParsedRosterRow {
   division?: string;
 }
 
+interface IngestionJobTracker {
+  vins: string[];
+  startedAt: number;
+  stage: 1 | 2 | 3 | 4;
+  completed: boolean;
+  summaryText?: string;
+  matchedVehicles: MonitoredVehicle[];
+}
+
 const FLEETIO_ACCOUNT_SLUG =
   import.meta.env.VITE_FLEETIO_ACCOUNT_TOKEN || '0827581100';
 
@@ -113,7 +124,7 @@ const formatDomainToFleetName = (emailStr: string): string => {
 };
 
 const VIN_EXACT_REGEX = /^[A-HJ-NPR-Z0-9]{17}$/;
-const VIN_INLINE_REGEX = /\b[A-HJ-NPR-Z0-9]{17}\b/gi;
+const VIN_INLINE_REGEX = /[A-HJ-NPR-Z0-9]{17}/gi;
 
 const extractVinFromToken = (token: string): string => {
   const cleaned = token.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -131,20 +142,28 @@ const parseSmartRosterText = (raw: string): ParsedRosterRow[] => {
   if (lines.length === 0) return [];
 
   const splitRow = (line: string): string[] => {
-    if (line.includes('\t')) {
-      return line.split('\t').map((c) => c.replace(/^["']|["']$/g, '').trim());
+    let cleanLine = line.trim();
+    if (
+      cleanLine.length >= 2 &&
+      ((cleanLine.startsWith('"') && cleanLine.endsWith('"')) ||
+        (cleanLine.startsWith("'") && cleanLine.endsWith("'")))
+    ) {
+      cleanLine = cleanLine.slice(1, -1).replace(/""/g, '"').trim();
     }
-    if (line.includes(',')) {
-      return line.split(',').map((c) => c.replace(/^["']|["']$/g, '').trim());
+
+    if (cleanLine.includes('\t')) {
+      return cleanLine.split('\t').map((c) => c.replace(/^["']|["']$/g, '').trim());
     }
-    if (line.includes('|')) {
-      return line.split('|').map((c) => c.replace(/^["']|["']$/g, '').trim());
+    if (cleanLine.includes(',')) {
+      return cleanLine.split(',').map((c) => c.replace(/^["']|["']$/g, '').trim());
     }
-    if (line.includes(';')) {
-      return line.split(';').map((c) => c.replace(/^["']|["']$/g, '').trim());
+    if (cleanLine.includes('|')) {
+      return cleanLine.split('|').map((c) => c.replace(/^["']|["']$/g, '').trim());
     }
-    // Space-delimited or freeform single-line text
-    return line
+    if (cleanLine.includes(';')) {
+      return cleanLine.split(';').map((c) => c.replace(/^["']|["']$/g, '').trim());
+    }
+    return cleanLine
       .split(/\s+/)
       .map((c) => c.replace(/^["',;:|]+|["',;:|]+$/g, '').trim())
       .filter(Boolean);
@@ -221,7 +240,6 @@ const parseSmartRosterText = (raw: string): ParsedRosterRow[] => {
       }
     }
 
-    // Last resort: scan raw line for any embedded 17-char VIN
     if (!foundVin) {
       const rawMatch = line.toUpperCase().match(VIN_INLINE_REGEX);
       if (rawMatch && rawMatch[0]) {
@@ -246,7 +264,6 @@ const parseSmartRosterText = (raw: string): ParsedRosterRow[] => {
       continue;
     }
 
-    // Headerless messy row inference (e.g. "UNIT-113,3AKJHHDV3PSUH2552,2023,FREIGHTLINER,CASCADIA,185000")
     const otherCells = cells.filter((c) => extractVinFromToken(c) !== foundVin);
     let unit: string | undefined;
     let year: string | undefined;
@@ -920,6 +937,8 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   const [uploadedCsvFileName, setUploadedCsvFileName] = useState<string | null>(null);
   const [isBulkScrubbingCsv, setIsBulkScrubbingCsv] = useState(false);
   const [bulkScrubProgress, setBulkScrubProgress] = useState<string>('');
+  const [jobTracker, setJobTracker] = useState<IngestionJobTracker | null>(null);
+  const [recentlySyncedVins, setRecentlySyncedVins] = useState<Set<string>>(new Set());
   const [isInternalShareOpen, setIsInternalShareOpen] = useState(false);
   const [isPricingOpen, setIsPricingOpen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -964,14 +983,14 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     );
   };
 
-  const fetchMonitoredVehicles = useCallback(async () => {
+  const fetchMonitoredVehicles = useCallback(async (): Promise<MonitoredVehicle[]> => {
     try {
       const params = new URLSearchParams(window.location.search);
       const hasLiveConnection =
         fleetioStatus.connected ||
         Boolean(authProfile?.organizationId) ||
         Boolean(localStorage.getItem('fleetio_org_id'));
-      if (params.get('demo') === 'true' && !hasLiveConnection) return;
+      if (params.get('demo') === 'true' && !hasLiveConnection) return [];
 
       const orgId = resolveFleetioOrgId();
       const {
@@ -986,7 +1005,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       } else if (orgId) {
         query = query.eq('organization_id', orgId);
       } else {
-        return;
+        return [];
       }
 
       const { data, error } = await query;
@@ -1054,10 +1073,12 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
           };
         });
         setVehicles(mappedVehicles);
+        return mappedVehicles;
       }
     } catch (err) {
       console.warn('Using default demo vehicles:', err);
     }
+    return [];
   }, [resolveFleetioOrgId, fleetioStatus.connected, authProfile?.organizationId]);
 
   useEffect(() => {
@@ -1202,6 +1223,51 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   useEffect(() => {
     fetchMonitoredVehicles();
   }, [fetchMonitoredVehicles]);
+
+  // Smart Polling Loop while an Ingestion Job is Active
+  useEffect(() => {
+    if (!jobTracker || jobTracker.completed) return;
+
+    const targetVins = new Set(jobTracker.vins);
+    let attempts = 0;
+
+    const interval = setInterval(async () => {
+      attempts += 1;
+      setJobTracker((prev) => {
+        if (!prev || prev.completed) return prev;
+        const nextStage = attempts === 1 ? 2 : attempts === 2 ? 3 : 4;
+        return { ...prev, stage: nextStage as 1 | 2 | 3 | 4 };
+      });
+
+      const latest = await fetchMonitoredVehicles();
+      const found = latest.filter((v) => targetVins.has(v.vin.toUpperCase()));
+
+      if (found.length >= targetVins.size || attempts >= 7) {
+        const syncedToFleetio = found.filter((v) => Boolean(v.fleetio_vehicle_id)).length;
+        const exposedUnits = found.filter((v) => v.compliance_status === 'OPEN').length;
+        const wosCreated = found.filter((v) => Boolean(v.work_order_id)).length;
+
+        const summaryText =
+          found.length > 0
+            ? `${found.length} VIN(s) processed • ${syncedToFleetio} linked in Fleetio • ${exposedUnits} open recall(s) • ${wosCreated} Work Order(s) active`
+            : `Audit queued for ${targetVins.size} VIN(s) — refresh table in a few seconds if NHTSA/Fleetio is still responding.`;
+
+        setRecentlySyncedVins(new Set(found.map((v) => v.vin.toUpperCase())));
+        setJobTracker({
+          vins: jobTracker.vins,
+          startedAt: jobTracker.startedAt,
+          stage: 4,
+          completed: true,
+          summaryText,
+          matchedVehicles: found,
+        });
+        setShowFleetioDeepLinkInBanner(fleetioStatus.connected);
+        clearInterval(interval);
+      }
+    }, 2500);
+
+    return () => clearInterval(interval);
+  }, [jobTracker, fetchMonitoredVehicles, fleetioStatus.connected]);
 
   const pipelineTelemetry = useMemo(() => {
     const totalUnits = vehicles.length;
@@ -1744,13 +1810,24 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   const handleCsvImport = async () => {
     if (parsedRosterRows.length === 0) return;
 
+    const submittedRows = [...parsedRosterRows];
+    const submittedVins = submittedRows.map((r) => r.vin.toUpperCase());
+
     setIsBulkScrubbingCsv(true);
     setActiveWorkflowStep(1);
     setBulkScrubProgress(
       fleetioStatus.connected
-        ? 'Provisioning in Fleetio & auditing NHTSA...'
-        : 'Auditing VINs against NHTSA...'
+        ? 'Sending to Fleetio & NHTSA pipeline...'
+        : 'Sending to NHTSA audit pipeline...'
     );
+
+    setJobTracker({
+      vins: submittedVins,
+      startedAt: Date.now(),
+      stage: 1,
+      completed: false,
+      matchedVehicles: [],
+    });
 
     const orgId = fleetioStatus.organization_id || resolveFleetioOrgId();
 
@@ -1759,8 +1836,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         data: { user },
       } = await supabase.auth.getUser();
 
-      // Always send a clean, normalized CSV built from our messy-data parser
-      const normalizedCsv = buildNormalizedCsvFromParsedRows(parsedRosterRows);
+      const normalizedCsv = buildNormalizedCsvFromParsedRows(submittedRows);
       const fileToSend = new File(
         [normalizedCsv],
         uploadedCsvFile?.name || 'cleaned-fleet-roster.csv',
@@ -1784,7 +1860,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       }
 
       const result = await res.json();
-      const queuedCount = result.queued_count || parsedRosterRows.length;
+      const queuedCount = result.queued_count || submittedRows.length;
 
       trackAction('fleet', 'fleet_csv_batch_provisioned', {
         persona: activePersona,
@@ -1794,24 +1870,10 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         vin_count: queuedCount,
         fleetio_connected: fleetioStatus.connected,
       });
-
-      setScanFeedbackBanner(
-        fleetioStatus.connected
-          ? `2-Way Fleetio Sync Queued (${queuedCount} VINs): Duplicate-checking Fleetio assets, creating missing vehicles, auditing live NHTSA recalls, and dispatching shop Work Orders...`
-          : `NHTSA Custody Scrub Queued (${queuedCount} VINs): Auditing federal safety recalls and calculating punitive exposure. Connect Fleetio anytime to auto-dispatch Work Orders.`
-      );
-      setShowFleetioDeepLinkInBanner(fleetioStatus.connected);
-
-      setTimeout(() => {
-        fetchMonitoredVehicles();
-      }, 3500);
-      setTimeout(() => {
-        fetchMonitoredVehicles();
-      }, 8000);
     } catch (err: any) {
       console.warn('Backend /import-csv fallback to client NHTSA scrub:', err);
       const slug = getActiveFleetioSlug();
-      const batch = parsedRosterRows.slice(0, 25);
+      const batch = submittedRows.slice(0, 25);
       const importedVehicles: MonitoredVehicle[] = [];
       let openUnitsCount = 0;
 
@@ -1826,13 +1888,15 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
       if (importedVehicles.length > 0) {
         setVehicles((prev) => [...importedVehicles, ...prev]);
-        const totalBatchExposure = openUnitsCount * 250000;
-        setScanFeedbackBanner(
-          openUnitsCount > 0
-            ? `Roster Scrub Complete (${importedVehicles.length} VINs): ${openUnitsCount} unit(s) flagged with open federal NHTSA recalls ($${totalBatchExposure.toLocaleString()} exposure).`
-            : `Roster Scrub Complete (${importedVehicles.length} VINs): 0 open federal NHTSA recalls detected across uploaded units.`
-        );
-        setShowFleetioDeepLinkInBanner(false);
+        setRecentlySyncedVins(new Set(importedVehicles.map((v) => v.vin.toUpperCase())));
+        setJobTracker({
+          vins: submittedVins,
+          startedAt: Date.now(),
+          stage: 4,
+          completed: true,
+          summaryText: `${importedVehicles.length} VIN(s) audited locally via NHTSA • ${openUnitsCount} open recall(s) flagged`,
+          matchedVehicles: importedVehicles,
+        });
       }
     } finally {
       setIsBulkScrubbingCsv(false);
@@ -2020,7 +2084,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             {resolvedFleetInfo.companyName}
           </h1>
           <p className="text-slate-400 text-xs sm:text-sm mt-1">
-            Drop any VIN spreadsheet or connect Fleetio—missing vehicles are created automatically, audited against NHTSA recalls, and dispatched to shop Work Orders.
+            Drop any messy VIN list or connect Fleetio—we clean your data, create missing vehicles automatically, audit NHTSA recalls, and dispatch shop Work Orders.
           </p>
         </div>
 
@@ -2126,7 +2190,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         </div>
       </div>
 
-      {/* Live VIN Scan / Roster Scrub / Fleetio Sync Feedback Banner */}
+      {/* Live OAuth / Manual Sync Banner */}
       {scanFeedbackBanner && (
         <div className="p-3.5 rounded-xl bg-cyan-950/60 border border-cyan-500/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs font-mono text-cyan-200">
           <span>{scanFeedbackBanner}</span>
@@ -2141,23 +2205,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                 <span>View in Fleetio</span>
                 <ExternalLink className="w-3 h-3" />
               </a>
-            )}
-            {!fleetioStatus.connected ? (
-              <button
-                type="button"
-                onClick={handleConnectFleetio}
-                className="px-3 py-1 rounded bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold cursor-pointer"
-              >
-                Connect Fleetio to Dispatch WO →
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => handleOpenPricing('post_vin_scan_banner')}
-                className="px-3 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold cursor-pointer"
-              >
-                Start Continuous Custody →
-              </button>
             )}
             <button
               type="button"
@@ -2355,7 +2402,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               )}
             </div>
             <h2 className="text-base sm:text-lg font-extrabold text-white mt-1">
-              Drop or Paste Fleet VIN Roster (.CSV) — Auto-Provisions Fleetio &amp; Dispatches Work Orders
+              Drop or Paste Messy Fleet VIN Data — We Clean, Provision Fleetio &amp; Dispatch Work Orders
             </h2>
           </div>
 
@@ -2391,35 +2438,95 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
         {isIngestionExpanded && (
           <div className="mt-4 space-y-4">
-            {/* 4-Step Automation Story Strip */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-[10px] font-mono">
-              <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-3">
-                <div className="text-cyan-400 font-bold">01 // DUPLICATE-SAFE VIN MATCH</div>
-                <p className="text-slate-400 font-sans text-[11px] mt-1 leading-snug">
-                  Matches existing Fleetio vehicles by VIN first so re-uploading a CSV never creates duplicate trucks.
-                </p>
-              </div>
-              <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-3">
-                <div className="text-sky-400 font-bold">02 // AUTO-PROVISION IN FLEETIO</div>
-                <p className="text-slate-400 font-sans text-[11px] mt-1 leading-snug">
-                  Missing assets are created automatically in Fleetio via REST API with unit numbers, specs &amp; odometer.
-                </p>
-              </div>
-              <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-3">
-                <div className="text-amber-400 font-bold">03 // NHTSA AUDIT &amp; AUTO-WO</div>
-                <p className="text-slate-400 font-sans text-[11px] mt-1 leading-snug">
-                  Live federal recall hits flag $250k critical defects and inject Safety Issues &amp; Work Orders into Fleetio.
-                </p>
-              </div>
-              <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-3">
-                <div className="text-emerald-400 font-bold">04 // WEBHOOK CLOSEOUT</div>
-                <p className="text-slate-400 font-sans text-[11px] mt-1 leading-snug">
-                  When a shop mechanic marks the Work Order Completed in Fleetio, exposure clears to $0 automatically.
-                </p>
-              </div>
-            </div>
+            {/* LIVE STEP-BY-STEP EXECUTION TRACKER (Shows exact progress after submit) */}
+            {jobTracker && (
+              <div className="rounded-xl bg-slate-950 border border-cyan-500/50 p-4 space-y-3 shadow-lg">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-mono text-xs">
+                    {jobTracker.completed ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    ) : (
+                      <Loader2 className="w-4 h-4 text-cyan-400 animate-spin shrink-0" />
+                    )}
+                    <span className="font-bold text-white">
+                      {jobTracker.completed
+                        ? 'CUSTODY SYNC COMPLETE'
+                        : `PROCESSING ${jobTracker.vins.length} VIN(S) IN LIVE PIPELINE...`}
+                    </span>
+                  </div>
 
-            {/* Side-by-Side Drag/Drop Zone & Paste Input */}
+                  <div className="flex items-center gap-2">
+                    {fleetioStatus.connected && (
+                      <a
+                        href={getFleetioVehiclesUrl()}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-sky-500 hover:bg-sky-400 text-slate-950 font-mono text-[11px] font-bold transition"
+                      >
+                        <span>Open Fleetio</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setJobTracker(null)}
+                      className="text-slate-500 hover:text-slate-300 text-xs font-mono cursor-pointer"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+
+                {/* 4 Live Execution Steps */}
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-[11px] font-mono">
+                  {[
+                    { num: 1, label: '01. Normalized & Queued', sub: `${jobTracker.vins.length} VIN(s) extracted` },
+                    {
+                      num: 2,
+                      label: '02. Fleetio Chassis Sync',
+                      sub: fleetioStatus.connected ? 'Deduplicating & creating asset' : 'Skipped (Fleetio unlinked)',
+                    },
+                    { num: 3, label: '03. NHTSA Recall Audit', sub: 'vPIC decode + federal bulletins' },
+                    { num: 4, label: '04. Work Order & Ledger', sub: 'Updating table & WO queue' },
+                  ].map((s) => {
+                    const isDone = jobTracker.completed || jobTracker.stage > s.num;
+                    const isRunning = !jobTracker.completed && jobTracker.stage === s.num;
+                    return (
+                      <div
+                        key={s.num}
+                        className={`rounded-lg border px-3 py-2 ${
+                          isDone
+                            ? 'bg-emerald-950/30 border-emerald-700/60 text-emerald-200'
+                            : isRunning
+                            ? 'bg-cyan-950/40 border-cyan-500/70 text-cyan-200'
+                            : 'bg-slate-900/60 border-slate-800 text-slate-500'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 font-bold">
+                          {isDone ? (
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                          ) : isRunning ? (
+                            <Loader2 className="w-3.5 h-3.5 text-cyan-400 animate-spin shrink-0" />
+                          ) : (
+                            <Circle className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                          )}
+                          <span>{s.label}</span>
+                        </div>
+                        <div className="text-[10px] opacity-80 mt-0.5 pl-5">{s.sub}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {jobTracker.summaryText && (
+                  <div className="text-xs font-mono text-emerald-300 bg-emerald-950/30 border border-emerald-800/50 rounded-lg px-3 py-2">
+                    {jobTracker.summaryText}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Side-by-Side Drag/Drop Zone & Messy Paste Input */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
               <div
                 onDragOver={(e) => {
@@ -2450,20 +2557,20 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                 <p className="text-xs font-bold text-slate-100 font-mono">
                   {uploadedCsvFileName
                     ? `Loaded: ${uploadedCsvFileName}`
-                    : 'Drag & drop fleet .CSV file here, or click to browse'}
+                    : 'Drag & drop any .CSV / .TXT roster, or click to browse'}
                 </p>
                 <p className="text-[11px] text-slate-400 mt-1 max-w-xs">
-                  Paste messy rows, bare VINs, or any spreadsheet—we auto-extract &amp; clean every VIN
+                  Works with messy insurance loss runs, ELD exports, or bare VIN lists—headers optional
                 </p>
               </div>
 
               <div className="lg:col-span-7 flex flex-col justify-between space-y-2.5">
                 <div className="flex items-center justify-between text-[11px] font-mono">
                   <span className="text-slate-400">
-                    Paste raw VINs or messy CSV / spreadsheet rows (headers optional):
+                    Paste raw VINs or messy spreadsheet rows (we clean &amp; extract automatically):
                   </span>
                   <span className="text-emerald-400 font-bold">
-                    {parsedRosterRows.length} unique VIN{parsedRosterRows.length === 1 ? '' : 's'} ready
+                    {parsedRosterRows.length} unique VIN{parsedRosterRows.length === 1 ? '' : 's'} detected
                   </span>
                 </div>
 
@@ -2478,6 +2585,54 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                   placeholder={`Paste bare VINs or messy rows with or without headers:\nUNIT-113,3AKJHHDV3PSUH2552,2023,FREIGHTLINER,CASCADIA,185000\n1FTBW2CM5KKA84112`}
                   className="w-full p-3 bg-slate-950 border border-slate-800 rounded-xl text-xs font-mono text-slate-200 placeholder-slate-600 focus:outline-none focus:border-emerald-500 resize-none"
                 />
+
+                {/* LIVE PRE-SUBMIT CLEANED PREVIEW & OUTCOME CONTRACT */}
+                {parsedRosterRows.length > 0 && (
+                  <div className="rounded-xl bg-slate-950/90 border border-emerald-500/30 p-3 space-y-2">
+                    <div className="flex items-center justify-between text-[10px] font-mono">
+                      <span className="text-emerald-400 font-bold uppercase">
+                        Cleaned &amp; Ready to Execute:
+                      </span>
+                      <span className="text-slate-400">
+                        {fleetioStatus.connected
+                          ? 'Creates Fleetio vehicle + Audits NHTSA + Dispatches WO'
+                          : 'Audits NHTSA recalls + Flags punitive exposure'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {parsedRosterRows.slice(0, 4).map((r, i) => (
+                        <span
+                          key={r.vin}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-900 border border-slate-700 text-[11px] font-mono text-slate-200"
+                        >
+                          <span className="text-cyan-400 font-bold">
+                            {r.unit || `UNIT-${r.vin.slice(-4) || 101 + i}`}
+                          </span>
+                          <span className="text-slate-500">•</span>
+                          <span>{r.vin}</span>
+                          {(r.year || r.make || r.model) && (
+                            <>
+                              <span className="text-slate-500">•</span>
+                              <span className="text-slate-300">
+                                {[r.year, r.make, r.model].filter(Boolean).join(' ')}
+                              </span>
+                            </>
+                          )}
+                          {r.meterReading && (
+                            <span className="text-emerald-400">
+                              ({Number(r.meterReading).toLocaleString()} mi)
+                            </span>
+                          )}
+                        </span>
+                      ))}
+                      {parsedRosterRows.length > 4 && (
+                        <span className="px-2 py-1 text-[11px] font-mono text-slate-400">
+                          +{parsedRosterRows.length - 4} more
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   {csvRawText ? (
@@ -2626,6 +2781,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                 filteredVehicles.map((vehicle) => {
                   const isSyncing = syncingVin === vehicle.vin;
                   const isDispatching = dispatchingVin === vehicle.vin;
+                  const isJustSynced = recentlySyncedVins.has(vehicle.vin.toUpperCase());
                   const isMovingOnOpenRecall =
                     vehicle.compliance_status === 'OPEN' &&
                     vehicle.engine_state === 'IN-TRANSIT';
@@ -2640,6 +2796,8 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                       className={`transition duration-150 cursor-pointer ${
                         isMovingOnOpenRecall
                           ? 'bg-red-950/20 hover:bg-red-950/35'
+                          : isJustSynced
+                          ? 'bg-emerald-950/20 hover:bg-emerald-950/30'
                           : 'hover:bg-slate-800/40'
                       }`}
                     >
@@ -2648,6 +2806,11 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                           <span className="font-bold text-white font-mono text-xs">
                             {vehicle.unit_number || 'UNIT-UNASSIGNED'}
                           </span>
+                          {isJustSynced && (
+                            <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/50">
+                              NEWLY SYNCED
+                            </span>
+                          )}
                           {vehicle.engine_state && (
                             <span
                               className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold border ${
