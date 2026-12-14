@@ -102,8 +102,7 @@ function getActiveCampaignAttribution() {
     referringBroker,
     isCampaignG:
       isPilotParam ||
-      utmCampaign.toLowerCase() === CAMPAIGN_G_ID ||
-      Boolean(referringBroker),
+      utmCampaign.toLowerCase() === CAMPAIGN_G_ID,
   };
 }
 
