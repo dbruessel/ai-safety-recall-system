@@ -938,7 +938,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       params.get('utm_campaign') ||
       params.get('campaign') ||
       sessionStorage.getItem('rl_utm_campaign') ||
-      localStorage.getItem('rl_utm_campaign') ||
       ''
     )
       .trim()
@@ -999,7 +998,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     [vehicles, selectedAuditVehicleId]
   );
 
-  // Prefer valid UUIDs (authProfile.organizationId) so Supabase UUID columns never receive string slugs
   const resolveFleetioOrgId = useCallback(() => {
     const params = new URLSearchParams(window.location.search);
     const urlOrg = params.get('org');
@@ -1131,6 +1129,15 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   }, [resolveFleetioOrgId, fleetioStatus.connected, authProfile?.organizationId]);
 
   useEffect(() => {
+    try {
+      localStorage.removeItem('rl_utm_campaign');
+      localStorage.removeItem('rl_utm_source');
+      localStorage.removeItem('rl_utm_medium');
+      localStorage.removeItem('rl_referring_broker');
+    } catch {
+      // Ignore storage restrictions
+    }
+
     const rawSearch = window.location.search.replace(/&;/g, '&').replace(/\]\(https?:.*$/i, '');
     const params = new URLSearchParams(rawSearch);
     const isFromBroker = params.get('from') === 'broker';
@@ -1146,19 +1153,15 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
     if (urlCampaign) {
       sessionStorage.setItem('rl_utm_campaign', urlCampaign);
-      localStorage.setItem('rl_utm_campaign', urlCampaign);
     }
     if (urlSource) {
       sessionStorage.setItem('rl_utm_source', urlSource);
-      localStorage.setItem('rl_utm_source', urlSource);
     }
     if (urlMedium) {
       sessionStorage.setItem('rl_utm_medium', urlMedium);
-      localStorage.setItem('rl_utm_medium', urlMedium);
     }
     if (urlBroker) {
       sessionStorage.setItem('rl_referring_broker', urlBroker);
-      localStorage.setItem('rl_referring_broker', urlBroker);
       sessionStorage.setItem('broker_name', urlBroker);
     }
     if (urlDot) {
@@ -1273,7 +1276,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     fetchMonitoredVehicles();
   }, [fetchMonitoredVehicles]);
 
-  // Smart Polling Loop while an Ingestion Job is Active
   useEffect(() => {
     if (!jobTracker || jobTracker.completed) return;
 
@@ -1584,7 +1586,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       return matchesSearch && matchesStatus && matchesTerminal;
     });
 
-    // Pin newly synced/uploaded VINs to the top, then open exposures
     return [...matches].sort((a, b) => {
       const aNew = recentlySyncedVins.has(a.vin.toUpperCase()) ? 1 : 0;
       const bNew = recentlySyncedVins.has(b.vin.toUpperCase()) ? 1 : 0;

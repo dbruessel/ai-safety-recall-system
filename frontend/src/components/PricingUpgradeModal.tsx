@@ -38,7 +38,6 @@ function getActiveCampaignAttribution() {
     params.get('utm_campaign') ||
     params.get('campaign') ||
     sessionStorage.getItem('rl_utm_campaign') ||
-    localStorage.getItem('rl_utm_campaign') ||
     attribution.utm_campaign ||
     ''
   ).trim();
@@ -46,7 +45,6 @@ function getActiveCampaignAttribution() {
   const utmSource = (
     params.get('utm_source') ||
     sessionStorage.getItem('rl_utm_source') ||
-    localStorage.getItem('rl_utm_source') ||
     attribution.utm_source ||
     ''
   ).trim();
@@ -54,7 +52,6 @@ function getActiveCampaignAttribution() {
   const utmMedium = (
     params.get('utm_medium') ||
     sessionStorage.getItem('rl_utm_medium') ||
-    localStorage.getItem('rl_utm_medium') ||
     attribution.utm_medium ||
     ''
   ).trim();
@@ -63,7 +60,6 @@ function getActiveCampaignAttribution() {
     params.get('broker_name') ||
     params.get('broker') ||
     sessionStorage.getItem('rl_referring_broker') ||
-    localStorage.getItem('rl_referring_broker') ||
     ''
   ).trim();
 
@@ -97,6 +93,15 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
     if (!isOpen) return;
     setCheckoutError(null);
     setPendingPlan(null);
+
+    try {
+      localStorage.removeItem('rl_utm_campaign');
+      localStorage.removeItem('rl_utm_source');
+      localStorage.removeItem('rl_utm_medium');
+      localStorage.removeItem('rl_referring_broker');
+    } catch {
+      // Ignore storage restrictions
+    }
 
     const hydrateIdentity = async () => {
       const {

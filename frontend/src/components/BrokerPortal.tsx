@@ -284,7 +284,6 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       params.get("utm_campaign") ||
       params.get("campaign") ||
       sessionStorage.getItem("rl_utm_campaign") ||
-      localStorage.getItem("rl_utm_campaign") ||
       ""
     )
       .trim()
@@ -411,6 +410,16 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
   useEffect(() => {
     document.title = "RecallLogic — Single Chain of Custody for Fleet Safety Recalls";
 
+    // Purge legacy localStorage campaign keys so promo pricing never persists across sessions
+    try {
+      localStorage.removeItem("rl_utm_campaign");
+      localStorage.removeItem("rl_utm_source");
+      localStorage.removeItem("rl_utm_medium");
+      localStorage.removeItem("rl_referring_broker");
+    } catch {
+      // Ignore storage restrictions
+    }
+
     trackEvent({
       event: "sandbox_opened",
       portal: "broker",
@@ -429,7 +438,6 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     ).trim();
     if (urlCampaign) {
       sessionStorage.setItem("rl_utm_campaign", urlCampaign);
-      localStorage.setItem("rl_utm_campaign", urlCampaign);
     }
 
     const paramEmail = urlParams.get("email") || urlParams.get(";email");
