@@ -97,9 +97,16 @@ interface IngestionJobTracker {
 const FLEETIO_ACCOUNT_SLUG =
   import.meta.env.VITE_FLEETIO_ACCOUNT_TOKEN || '0827581100';
 
+const PAGE_SIZE = 15;
+
 const SAMPLE_ROSTER_CSV = `unit_number,vin,year,make,model,fleetio_meter_reading
 UNIT-111,3AKJHHDR7KSKB7190,2019,FREIGHTLINER,CASCADIA,418920
 UNIT-112,1FTBW2CM5KKA84112,2019,FORD,TRANSIT 250,142310`;
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const isValidUuid = (value?: string | null): boolean =>
+  Boolean(value && UUID_REGEX.test(value.trim()));
 
 const formatDomainToFleetName = (emailStr: string): string => {
   const domain = emailStr.split('@')[1]?.toLowerCase() || '';
@@ -809,7 +816,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
           .maybeSingle();
 
         if (!error && profile) {
-          if (profile.organization_id) {
+          if (profile.organization_id && isValidUuid(profile.organization_id)) {
             localStorage.setItem('fleetio_org_id', profile.organization_id);
           }
           setAuthProfile({
@@ -919,6 +926,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'OPEN' | 'SCHEDULED' | 'CLEARED'>('ALL');
   const [selectedTerminal, setSelectedTerminal] = useState<string>('ALL');
+  const [currentPage, setCurrentPage] = useState<number>(1);
   const [syncingVin, setSyncingVin] = useState<string | null>(null);
   const [dispatchingVin, setDispatchingVin] = useState<string | null>(null);
   const [selectedAuditVehicleId, setSelectedAuditVehicleId] = useState<string | null>(null);
@@ -965,12 +973,25 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     [vehicles, selectedAuditVehicleId]
   );
 
+  // Prefer valid UUIDs (authProfile.organizationId) so Supabase UUID columns never receive string slugs
   const resolveFleetioOrgId = useCallback(() => {
     const params = new URLSearchParams(window.location.search);
+    const urlOrg = params.get('org');
+    const storedOrg = localStorage.getItem('fleetio_org_id');
+
+    if (authProfile?.organizationId && isValidUuid(authProfile.organizationId)) {
+      return authProfile.organizationId;
+    }
+    if (urlOrg && isValidUuid(urlOrg)) {
+      return urlOrg;
+    }
+    if (storedOrg && isValidUuid(storedOrg)) {
+      return storedOrg;
+    }
     return (
-      params.get('org') ||
       authProfile?.organizationId ||
-      localStorage.getItem('fleetio_org_id') ||
+      urlOrg ||
+      storedOrg ||
       resolvedFleetInfo.companyName.toLowerCase().replace(/[^a-z0-9]+/g, '-')
     );
   }, [authProfile?.organizationId, resolvedFleetInfo.companyName]);
@@ -998,12 +1019,14 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       } = await supabase.auth.getUser();
 
       let query = supabase.from('monitored_vehicles').select('*');
-      if (user && orgId) {
-        query = query.or(`profile_id.eq.${user.id},organization_id.eq.${orgId}`);
+      const validUuidOrg = isValidUuid(orgId) ? orgId : null;
+
+      if (user && validUuidOrg) {
+        query = query.or(`profile_id.eq.${user.id},organization_id.eq.${validUuidOrg}`);
       } else if (user) {
         query = query.eq('profile_id', user.id);
-      } else if (orgId) {
-        query = query.eq('organization_id', orgId);
+      } else if (validUuidOrg) {
+        query = query.eq('organization_id', validUuidOrg);
       } else {
         return [];
       }
@@ -1167,12 +1190,12 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     const fleetioParam = params.get('fleetio');
     const returnedOrg = params.get('org');
 
-    if (returnedOrg) {
+    if (returnedOrg && isValidUuid(returnedOrg)) {
       localStorage.setItem('fleetio_org_id', returnedOrg);
     }
 
     if (fleetioParam === 'connected') {
-      const orgId = returnedOrg || resolveFleetioOrgId();
+      const orgId = resolveFleetioOrgId();
       setScanFeedbackBanner(
         'Fleetio Connected: OAuth authorization verified. Syncing active fleet VINs and work orders now...'
       );
@@ -1353,20 +1376,26 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
   const handleConnectFleetio = () => {
     const orgId = resolveFleetioOrgId();
-    localStorage.setItem('fleetio_org_id', orgId);
+    if (isValidUuid(orgId)) {
+      localStorage.setItem('fleetio_org_id', orgId);
+    }
     trackAction('fleet', 'fleetio_oauth_started', {
       persona: activePersona,
       organization_id: orgId,
     });
     const redirectAfter = `${window.location.origin}${window.location.pathname}`;
-    window.location.href = `${apiBaseUrl}/api/v1/integrations/fleetio/connect?organization_id=${encodeURIComponent(
-      orgId
-    )}&redirect_after=${encodeURIComponent(redirectAfter)}`;
+    const connectUrl = new URL(`${apiBaseUrl}/api/v1/integrations/fleetio/connect`);
+    connectUrl.searchParams.set('organization_id', orgId);
+    if (authProfile?.profileId) {
+      connectUrl.searchParams.set('profile_id', authProfile.profileId);
+    }
+    connectUrl.searchParams.set('redirect_after', redirectAfter);
+    window.location.href = connectUrl.toString();
   };
 
   const handleTriggerFleetioSync = async () => {
     setIsSyncingFleetio(true);
-    const orgId = fleetioStatus.organization_id || resolveFleetioOrgId();
+    const orgId = resolveFleetioOrgId();
     trackAction('fleet', 'fleetio_manual_sync_triggered', {
       persona: activePersona,
       organization_id: orgId,
@@ -1495,7 +1524,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   }, [vehicles]);
 
   const filteredVehicles = useMemo(() => {
-    return vehicles.filter((v) => {
+    const matches = vehicles.filter((v) => {
       const q = searchQuery.toLowerCase().trim();
       const matchesSearch =
         !q ||
@@ -1514,7 +1543,28 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
       return matchesSearch && matchesStatus && matchesTerminal;
     });
-  }, [vehicles, searchQuery, statusFilter, selectedTerminal]);
+
+    // Pin newly synced/uploaded VINs to the top, then open exposures
+    return [...matches].sort((a, b) => {
+      const aNew = recentlySyncedVins.has(a.vin.toUpperCase()) ? 1 : 0;
+      const bNew = recentlySyncedVins.has(b.vin.toUpperCase()) ? 1 : 0;
+      if (aNew !== bNew) return bNew - aNew;
+
+      const statusRank = { OPEN: 0, SCHEDULED: 1, CLEARED: 2 };
+      return statusRank[a.compliance_status] - statusRank[b.compliance_status];
+    });
+  }, [vehicles, searchQuery, statusFilter, selectedTerminal, recentlySyncedVins]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery, statusFilter, selectedTerminal, recentlySyncedVins]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredVehicles.length / PAGE_SIZE));
+  const paginatedVehicles = useMemo(() => {
+    const safePage = Math.min(currentPage, totalPages);
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filteredVehicles.slice(start, start + PAGE_SIZE);
+  }, [filteredVehicles, currentPage, totalPages]);
 
   const filteredCriticalCount = useMemo(() => {
     return filteredVehicles.filter((v) => v.compliance_status === 'OPEN').length;
@@ -1829,7 +1879,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       matchedVehicles: [],
     });
 
-    const orgId = fleetioStatus.organization_id || resolveFleetioOrgId();
+    const orgId = resolveFleetioOrgId();
 
     try {
       const {
@@ -2438,7 +2488,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
         {isIngestionExpanded && (
           <div className="mt-4 space-y-4">
-            {/* LIVE STEP-BY-STEP EXECUTION TRACKER (Shows exact progress after submit) */}
+            {/* LIVE STEP-BY-STEP EXECUTION TRACKER */}
             {jobTracker && (
               <div className="rounded-xl bg-slate-950 border border-cyan-500/50 p-4 space-y-3 shadow-lg">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2771,14 +2821,14 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60 font-sans">
-              {filteredVehicles.length === 0 ? (
+              {paginatedVehicles.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-12 text-center text-slate-500 font-mono text-xs">
                     No vehicles found matching current search and terminal filters.
                   </td>
                 </tr>
               ) : (
-                filteredVehicles.map((vehicle) => {
+                paginatedVehicles.map((vehicle) => {
                   const isSyncing = syncingVin === vehicle.vin;
                   const isDispatching = dispatchingVin === vehicle.vin;
                   const isJustSynced = recentlySyncedVins.has(vehicle.vin.toUpperCase());
@@ -3022,6 +3072,38 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             </tbody>
           </table>
         </div>
+
+        {/* TABLE PAGINATION FOOTER */}
+        {filteredVehicles.length > PAGE_SIZE && (
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 bg-slate-950/90 border-t border-slate-800 text-xs font-mono text-slate-400">
+            <span>
+              Showing {(currentPage - 1) * PAGE_SIZE + 1}–
+              {Math.min(currentPage * PAGE_SIZE, filteredVehicles.length)} of{' '}
+              {filteredVehicles.length} units
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={currentPage <= 1}
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                className="px-3 py-1 rounded bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-slate-200 border border-slate-700 cursor-pointer"
+              >
+                ← Prev
+              </button>
+              <span className="text-cyan-400 font-bold">
+                Page {currentPage} of {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={currentPage >= totalPages}
+                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                className="px-3 py-1 rounded bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-slate-200 border border-slate-700 cursor-pointer"
+              >
+                Next →
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* SLIDE-OVER PER-VIN CHAIN-OF-CUSTODY AUDIT DRAWER */}
