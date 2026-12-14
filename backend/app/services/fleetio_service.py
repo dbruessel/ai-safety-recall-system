@@ -209,12 +209,10 @@ class FleetioService:
 
                 clean_vin = raw_vin.strip().upper()
 
-                # Partner Certification Rule: Filter out non-17 character assets (forklifts, shop equipment)
                 if len(clean_vin) != 17:
                     logger.debug(f"Skipping non-standard VIN asset: {v.get('name')} ({clean_vin})")
                     continue
 
-                # Only include active assets
                 if status != "active":
                     continue
 
@@ -237,6 +235,35 @@ class FleetioService:
         logger.info(f"Successfully fetched {len(parsed_vehicles)} active highway vehicles from Fleetio.")
         return parsed_vehicles
 
+    def get_default_vehicle_type_id(self, preferred_type: Optional[str] = None) -> Optional[int]:
+        """
+        Fetches valid vehicle_types from the customer's Fleetio account so
+        POST /api/v1/vehicles never fails due to a mismatched vehicle_type_name.
+        """
+        url = f"{FLEETIO_BASE_URL}/vehicle_types"
+        try:
+            res = requests.get(url, headers=self.headers, params={"per_page": 50}, timeout=10)
+            if res.status_code == 200:
+                data = res.json()
+                records = data if isinstance(data, list) else data.get("records", [])
+
+                if preferred_type:
+                    pref_lower = preferred_type.strip().lower()
+                    for vt in records:
+                        if pref_lower == str(vt.get("name", "")).strip().lower():
+                            return vt.get("id")
+
+                for keyword in ("semi truck", "truck", "tractor", "van", "car"):
+                    for vt in records:
+                        if keyword in str(vt.get("name", "")).lower():
+                            return vt.get("id")
+
+                if records:
+                    return records[0].get("id")
+        except Exception as e:
+            logger.warning(f"Could not fetch Fleetio vehicle_types: {e}")
+        return None
+
     def find_vehicle_by_vin(self, vin: str) -> Optional[Dict[str, Any]]:
         """
         Looks up an existing vehicle in Fleetio by exact VIN to avoid duplicates.
@@ -255,18 +282,19 @@ class FleetioService:
             logger.error(f"Error looking up Fleetio vehicle by VIN {clean_vin}: {e}")
         return None
 
-    def create_or_find_vehicle(self, vehicle_dict: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def create_or_find_vehicle(self, vehicle_dict: Dict[str, Any]) -> Dict[str, Any]:
         """
         Finds an existing vehicle in Fleetio by VIN, or provisions a new vehicle
         via POST /api/v1/vehicles when a fleet manager uploads a CSV roster.
+        Returns {"vehicle": dict | None, "error": str | None}.
         """
         vin = str(vehicle_dict.get("vin") or "").strip().upper()
         if not vin:
-            return None
+            return {"vehicle": None, "error": "Missing VIN"}
 
         existing = self.find_vehicle_by_vin(vin)
         if existing:
-            return existing
+            return {"vehicle": existing, "error": None}
 
         unit_name = (
             vehicle_dict.get("unit_number")
@@ -282,9 +310,14 @@ class FleetioService:
             "year": year_val,
             "make": str(vehicle_dict.get("make") or "COMMERCIAL").strip().upper(),
             "model": str(vehicle_dict.get("model") or "POWER UNIT").strip().upper(),
-            "vehicle_type_name": vehicle_dict.get("vehicle_type_name") or "Truck",
             "vehicle_status_name": "Active",
         }
+
+        vtype_id = self.get_default_vehicle_type_id(vehicle_dict.get("vehicle_type_name"))
+        if vtype_id:
+            body["vehicle_type_id"] = vtype_id
+        else:
+            body["vehicle_type_name"] = vehicle_dict.get("vehicle_type_name") or "Semi Truck"
 
         meter_val = vehicle_dict.get("fleetio_meter_reading") or vehicle_dict.get("meter_reading")
         if meter_val is not None and str(meter_val).strip().isdigit():
@@ -297,12 +330,14 @@ class FleetioService:
             if res.status_code in (200, 201):
                 created = res.json()
                 logger.info(f"Created new Fleetio vehicle #{created.get('id')} for VIN {vin}")
-                return created
+                return {"vehicle": created, "error": None}
 
-            logger.error(f"Fleetio create_vehicle failed for VIN {vin} ({res.status_code}): {res.text}")
+            err_text = res.text[:240]
+            logger.error(f"Fleetio create_vehicle failed for VIN {vin} ({res.status_code}): {err_text}")
+            return {"vehicle": None, "error": f"Fleetio HTTP {res.status_code}: {err_text}"}
         except Exception as e:
             logger.error(f"Exception creating Fleetio vehicle for VIN {vin}: {e}")
-        return None
+            return {"vehicle": None, "error": str(e)}
 
     # =====================================================================
     # ISSUES & WORK ORDERS
@@ -343,7 +378,6 @@ class FleetioService:
         """
         campaign_number = str(recall.get("campaign_number", "N/A")).strip()
 
-        # 1. Deduplication Guard: Check if ticket already exists
         existing = self.check_existing_issue(fleetio_vehicle_id, campaign_number)
         if existing:
             return str(existing.get("id"))

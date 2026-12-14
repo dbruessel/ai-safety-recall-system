@@ -184,6 +184,7 @@ def audit_and_persist_single_vehicle(
 
     vin = vin.strip().upper()
     fleetio_veh_id = str(vehicle_dict.get("fleetio_id") or vehicle_dict.get("id", "")).strip()
+    fleetio_provision_error: Optional[str] = None
 
     fleetio = None
     try:
@@ -200,13 +201,12 @@ def audit_and_persist_single_vehicle(
 
     # Auto-provision vehicle in Fleetio if missing fleetio_veh_id (e.g. CSV roster upload)
     if not fleetio_veh_id and fleetio is not None:
-        try:
-            fleetio_record = fleetio.create_or_find_vehicle(vehicle_dict)
-            if fleetio_record and fleetio_record.get("id"):
-                fleetio_veh_id = str(fleetio_record["id"])
-                logger.info(f"Provisioned/matched Fleetio vehicle ID {fleetio_veh_id} for VIN {vin}")
-        except Exception as prov_err:
-            logger.warning(f"Could not auto-provision VIN {vin} in Fleetio: {prov_err}")
+        prov_res = fleetio.create_or_find_vehicle(vehicle_dict)
+        fleetio_record = prov_res.get("vehicle")
+        fleetio_provision_error = prov_res.get("error")
+        if fleetio_record and fleetio_record.get("id"):
+            fleetio_veh_id = str(fleetio_record["id"])
+            logger.info(f"Provisioned/matched Fleetio vehicle ID {fleetio_veh_id} for VIN {vin}")
 
     # 1. Query NHTSA safety defects
     recalls = check_vin_recalls(vin)
@@ -266,19 +266,30 @@ def audit_and_persist_single_vehicle(
         punitive_exposure = 0
         if is_remediated_in_fleetio:
             remedy_logistics = f"Closed in Fleetio ({fleetio_wo_id})"
+        elif fleetio_provision_error:
+            remedy_logistics = f"NHTSA Defect-Free • Fleetio Sync Note: {fleetio_provision_error[:90]}"
         else:
             remedy_logistics = "NHTSA Safety Certified Defect-Free"
     else:
         compliance_status = "OPEN"
         punitive_exposure = 250000 if is_critical else 0
-        remedy_logistics = "Fleetio Work Order Issued" if fleetio_wo_id else "Remediation Required"
+        if fleetio_wo_id:
+            remedy_logistics = f"Fleetio Work Order Issued ({fleetio_wo_id})"
+        elif fleetio_provision_error:
+            remedy_logistics = f"Remediation Required • Fleetio Sync Note: {fleetio_provision_error[:90]}"
+        else:
+            remedy_logistics = "Remediation Required"
 
     # 5. Persist record in Supabase
     unit_name = vehicle_dict.get("name") or vehicle_dict.get("unit_number") or f"UNIT-{vin[-4:]}"
     make_name = vehicle_dict.get("make") or "COMMERCIAL"
     model_name = vehicle_dict.get("model") or "POWER UNIT"
     year_val = vehicle_dict.get("year") or 2023
-    meter_reading = vehicle_dict.get("meter_reading") or vehicle_dict.get("primary_meter_value") or vehicle_dict.get("fleetio_meter_reading")
+    meter_reading = (
+        vehicle_dict.get("meter_reading")
+        or vehicle_dict.get("primary_meter_value")
+        or vehicle_dict.get("fleetio_meter_reading")
+    )
 
     vehicle_data = {
         "vin": vin,
@@ -340,11 +351,8 @@ def run_fleetio_sync_task(
     """
     Background worker that fetches vehicles from Fleetio, checks NHTSA recalls,
     respects completed work orders, and synchronizes fleet state to Supabase.
-    When called with no arguments by the scheduled cron loop, syncs all active
-    OAuth connections in `fleetio_connections` plus the default env workspace.
     """
     try:
-        # Single-org or explicit credential run
         if api_token or access_token or account_token or organization_id:
             fleetio = get_active_fleetio_service_for_org(
                 organization_id=organization_id,
@@ -368,7 +376,6 @@ def run_fleetio_sync_task(
             logger.info(f"Fleetio batch sync finished (org={organization_id or 'default'}): {synced_count} vehicles audited.")
             return
 
-        # Scheduled multi-tenant sweep across all active OAuth connections
         supabase = get_supabase_client()
         try:
             conns_res = (
@@ -399,7 +406,6 @@ def run_fleetio_sync_task(
             except Exception as org_err:
                 logger.error(f"Fleetio OAuth sync failed for org={org_id}: {org_err}")
 
-        # Also sync default env workspace if configured
         if os.getenv("FLEETIO_API_KEY") and os.getenv("FLEETIO_ACCOUNT_TOKEN"):
             fleetio = FleetioService()
             vehicles = fleetio.fetch_active_vehicles()
@@ -421,9 +427,6 @@ async def fleetio_oauth_connect(
     profile_id: Optional[str] = Query(None),
     redirect_after: Optional[str] = Query("https://recalllogic.ai/fleet"),
 ):
-    """
-    Redirects a fleet manager to Fleetio's OAuth 2.0 authorization screen.
-    """
     client_id = os.getenv("FLEETIO_CLIENT_ID")
     redirect_uri = os.getenv("FLEETIO_REDIRECT_URI")
 
@@ -457,11 +460,6 @@ async def fleetio_oauth_callback(
     error: Optional[str] = Query(None),
     error_description: Optional[str] = Query(None),
 ):
-    """
-    Handles Fleetio's OAuth 2.0 callback, exchanges the code for access_token,
-    refresh_token, and account_token, saves them in Supabase, and kicks off
-    an immediate background vehicle & recall sync.
-    """
     state_data = _decode_oauth_state(state)
     frontend_redirect = state_data.get("redirect_after") or "https://recalllogic.ai/fleet"
     separator = "&" if "?" in frontend_redirect else "?"
@@ -504,7 +502,6 @@ async def fleetio_oauth_callback(
             on_conflict="account_token",
         ).execute()
 
-        # Trigger immediate initial sync for this newly connected fleet
         background_tasks.add_task(
             run_fleetio_sync_task,
             access_token=access_token,
@@ -528,9 +525,6 @@ async def fleetio_oauth_callback(
 
 @router.get("/status")
 async def fleetio_connection_status(organization_id: Optional[str] = Query(None)):
-    """
-    Returns whether Fleetio is connected (via OAuth in Supabase or global env credentials).
-    """
     if organization_id:
         supabase = get_supabase_client()
         res = (
@@ -561,7 +555,7 @@ async def fleetio_connection_status(organization_id: Optional[str] = Query(None)
 
 
 # =====================================================================
-# MANUAL SYNC, CSV BATCH PROVISIONING & WEBHOOK ENDPOINTS
+# MANUAL SYNC, CSV BATCH PROVISIONING, WO DISPATCH & WEBHOOK ENDPOINTS
 # =====================================================================
 class FleetioSyncRequest(BaseModel):
     api_token: Optional[str] = Field(None, description="Fleetio API User Key/Token (defaults to env)")
@@ -570,14 +564,20 @@ class FleetioSyncRequest(BaseModel):
     profile_id: Optional[str] = Field(None, description="Supabase Profile ID")
 
 
+class FleetioDispatchWoRequest(BaseModel):
+    organization_id: Optional[str] = None
+    profile_id: Optional[str] = None
+    vin: str
+    unit_number: Optional[str] = None
+    campaign_id: Optional[str] = None
+    safety_recall_details: Optional[str] = None
+
+
 @router.post("/sync")
 async def sync_fleetio_fleet(
     payload: FleetioSyncRequest,
     background_tasks: BackgroundTasks
 ):
-    """
-    Manual/Cron API trigger to run a full fleet sync against Fleetio and NHTSA.
-    """
     try:
         fleetio = get_active_fleetio_service_for_org(
             organization_id=payload.organization_id,
@@ -602,6 +602,69 @@ async def sync_fleetio_fleet(
     return {
         "status": "processing",
         "message": "Fleetio sync running in background. Vehicles and Work Orders are updating."
+    }
+
+
+@router.post("/dispatch-wo")
+async def dispatch_single_fleetio_work_order(payload: FleetioDispatchWoRequest):
+    """
+    One-click Work Order dispatch from /fleet table row or audit drawer:
+    1. Ensures the vehicle exists in Fleetio (provisions if missing).
+    2. Queries NHTSA for recall details (or uses passed campaign details).
+    3. Creates a deduplicated Fleetio Safety Issue & Open Work Order.
+    4. Updates Supabase `monitored_vehicles` and returns the live WO# + URL.
+    """
+    clean_vin = payload.vin.strip().upper()
+    if len(clean_vin) < 11:
+        raise HTTPException(status_code=400, detail="Valid 17-character VIN is required.")
+
+    try:
+        fleetio = get_active_fleetio_service_for_org(organization_id=payload.organization_id)
+    except Exception as auth_err:
+        raise HTTPException(status_code=400, detail=f"Fleetio not connected: {auth_err}")
+
+    prov = fleetio.create_or_find_vehicle({
+        "vin": clean_vin,
+        "unit_number": payload.unit_number or f"UNIT-{clean_vin[-4:]}",
+    })
+    fleetio_veh = prov.get("vehicle")
+    if not fleetio_veh or not fleetio_veh.get("id"):
+        raise HTTPException(
+            status_code=422,
+            detail=prov.get("error") or f"Unable to match or provision VIN {clean_vin} in Fleetio.",
+        )
+
+    fleetio_veh_id = str(fleetio_veh["id"])
+    recalls = check_vin_recalls(clean_vin)
+    recall_payload = recalls[0] if recalls else {
+        "campaign_number": payload.campaign_id or "NHTSA-RECALL",
+        "component": payload.safety_recall_details or "SAFETY RECALL",
+        "summary": payload.safety_recall_details or "Federal safety defect remediation.",
+        "remedy": "Contact authorized OEM dealer for remedy.",
+    }
+
+    wo_res = fleetio.create_work_order(fleetio_veh_id, recall_payload, vin=clean_vin)
+    if not wo_res:
+        raise HTTPException(status_code=502, detail="Fleetio Work Order creation failed.")
+
+    fleetio.create_safety_recall_issue(fleetio_veh_id, recall_payload)
+    wo_label = f"WO #{wo_res.get('number', wo_res.get('id'))}"
+    wo_url = f"https://secure.fleetio.com/{fleetio.account_token}/work_orders/{wo_res.get('id')}"
+
+    supabase = get_supabase_client()
+    supabase.table("monitored_vehicles").update({
+        "fleetio_vehicle_id": fleetio_veh_id,
+        "compliance_status": "SCHEDULED",
+        "punitive_exposure": 0,
+        "work_order_id": wo_label,
+        "remedy_logistics": f"In Shop Custody • Dispatched to Fleetio ({wo_label})",
+    }).eq("vin", clean_vin).execute()
+
+    return {
+        "status": "dispatched",
+        "fleetio_vehicle_id": fleetio_veh_id,
+        "work_order_id": wo_label,
+        "fleetio_wo_url": wo_url,
     }
 
 
@@ -641,6 +704,7 @@ async def import_fleet_csv_and_sync_fleetio(
             "year": normalized.get("year") or "2023",
             "make": normalized.get("make") or "COMMERCIAL",
             "model": normalized.get("model") or "POWER UNIT",
+            "vehicle_type_name": normalized.get("vehicle_type_name") or normalized.get("type"),
             "fleetio_meter_reading": normalized.get("fleetio_meter_reading") or normalized.get("odometer") or normalized.get("meter_reading"),
         })
 
@@ -672,18 +736,12 @@ async def fleetio_webhook_listener(
     request: Request,
     background_tasks: BackgroundTasks
 ):
-    """
-    Unified Fleetio Webhook Listener:
-    1. Handles vehicle.created / vehicle.updated -> Triggers instant NHTSA recall audit.
-    2. Handles work_order.updated / work_order.closed -> Updates compliance status and punitive exposure.
-    """
     try:
         payload = await request.json()
         event_type = str(payload.get("event") or "").lower()
         data = payload.get("payload") or payload.get("data") or payload
         supabase = get_supabase_client()
 
-        # Resolve organization_id from webhook account_token if present
         webhook_account_token = (
             payload.get("account_token")
             or (data.get("account_token") if isinstance(data, dict) else None)
@@ -703,9 +761,6 @@ async def fleetio_webhook_listener(
                 resolved_org_id = conn_res.data[0].get("organization_id")
                 resolved_prof_id = conn_res.data[0].get("profile_id")
 
-        # -------------------------------------------------------------
-        # 1. EVENT: Vehicle Lifecycle (Created, Updated)
-        # -------------------------------------------------------------
         is_vehicle_event = (
             "vehicle" in event_type
             or (isinstance(data, dict) and data.get("vin") and not data.get("work_order_status"))
@@ -736,9 +791,6 @@ async def fleetio_webhook_listener(
                 )
                 return {"received": True, "action": "vehicle_audit_queued"}
 
-        # -------------------------------------------------------------
-        # 2. EVENT: Work Order Lifecycle (Updated, Closed, Completed)
-        # -------------------------------------------------------------
         if isinstance(data, dict) and (data.get("work_order_status") or "work_order" in event_type or data.get("status")):
             status_name = ""
             if isinstance(data.get("work_order_status"), dict):
