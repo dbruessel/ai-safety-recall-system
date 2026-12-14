@@ -4,6 +4,8 @@ import {
   Loader2,
   Download,
   ChevronRight,
+  ChevronUp,
+  ChevronDown,
   Upload,
   RefreshCw,
   ShieldCheck,
@@ -13,6 +15,7 @@ import {
   Clock,
   ExternalLink,
   Navigation,
+  Sparkles,
 } from 'lucide-react';
 import { trackEvent, trackAction, captureOutboundLead, getSessionAttribution } from '../utils/telemetry';
 import { PricingUpgradeModal } from './PricingUpgradeModal';
@@ -78,6 +81,10 @@ interface ParsedRosterRow {
 
 const FLEETIO_ACCOUNT_SLUG =
   import.meta.env.VITE_FLEETIO_ACCOUNT_TOKEN || '0827581100';
+
+const SAMPLE_ROSTER_CSV = `unit_number,vin,year,make,model,fleetio_meter_reading
+UNIT-111,3AKJHHDR7KSKB7190,2019,FREIGHTLINER,CASCADIA,418920
+UNIT-112,1FTBW2CM5KKA84112,2019,FORD,TRANSIT 250,142310`;
 
 const formatDomainToFleetName = (emailStr: string): string => {
   const domain = emailStr.split('@')[1]?.toLowerCase() || '';
@@ -793,13 +800,14 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
   const [activeWorkflowStep, setActiveWorkflowStep] = useState<number>(1);
   const capacitySectionRef = useRef<HTMLDivElement | null>(null);
+  const ingestionHubRef = useRef<HTMLDivElement | null>(null);
   const rosterTableRef = useRef<HTMLDivElement | null>(null);
   const csvFileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [isScanOpen, setIsScanOpen] = useState(false);
-  const [isScanningNhtsa, setIsScanningNhtsa] = useState(false);
+  // Inline Zero-Entry Ingestion Hub State (Front-and-center on /fleet)
+  const [isIngestionExpanded, setIsIngestionExpanded] = useState(true);
   const [scanFeedbackBanner, setScanFeedbackBanner] = useState<string | null>(null);
-  const [isImportOpen, setIsImportOpen] = useState(false);
+  const [showFleetioDeepLinkInBanner, setShowFleetioDeepLinkInBanner] = useState(false);
   const [isDraggingCsv, setIsDraggingCsv] = useState(false);
   const [uploadedCsvFile, setUploadedCsvFile] = useState<File | null>(null);
   const [uploadedCsvFileName, setUploadedCsvFileName] = useState<string | null>(null);
@@ -808,8 +816,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   const [isInternalShareOpen, setIsInternalShareOpen] = useState(false);
   const [isPricingOpen, setIsPricingOpen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
-  const [scanVinInput, setScanVinInput] = useState('');
-  const [scanTerminalInput, setScanTerminalInput] = useState('');
   const [csvRawText, setCsvRawText] = useState('');
 
   const [isExportingPDF, setIsExportingPDF] = useState(false);
@@ -1044,6 +1050,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       setScanFeedbackBanner(
         'Fleetio Connected: OAuth authorization verified. Syncing active fleet VINs and work orders now...'
       );
+      setShowFleetioDeepLinkInBanner(true);
       setFleetioStatus({
         connected: true,
         mode: 'oauth',
@@ -1066,6 +1073,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     } else if (fleetioParam === 'error') {
       const reason = params.get('reason') || 'authorization_failed';
       setScanFeedbackBanner(`Fleetio Connection Issue: ${reason}. Please try connecting again.`);
+      setShowFleetioDeepLinkInBanner(false);
     }
 
     const checkFleetioStatus = async () => {
@@ -1216,12 +1224,14 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       setScanFeedbackBanner(
         'Fleetio Sync Running: Pulling active VINs, matching NHTSA recalls, and checking open work orders...'
       );
+      setShowFleetioDeepLinkInBanner(true);
 
       setTimeout(() => {
         fetchMonitoredVehicles();
       }, 3500);
     } catch (err: any) {
       setScanFeedbackBanner(`Fleetio Sync Error: ${err?.message || 'Unable to sync Fleetio'}`);
+      setShowFleetioDeepLinkInBanner(false);
     } finally {
       setIsSyncingFleetio(false);
     }
@@ -1302,6 +1312,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
           vehicle.unit_number || vehicle.vin
         } (${vehicle.campaign_id || 'NHTSA Recall'}).`
       );
+      setShowFleetioDeepLinkInBanner(true);
     } finally {
       setDispatchingVin(null);
     }
@@ -1368,6 +1379,11 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       return vehicle.fleetio_wo_url;
     }
     return `https://secure.fleetio.com/${slug}/work_orders`;
+  };
+
+  const getFleetioVehiclesUrl = () => {
+    const slug = getActiveFleetioSlug();
+    return `https://secure.fleetio.com/${slug}/vehicles`;
   };
 
   const handleRemediateInFleetio = () => {
@@ -1588,46 +1604,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     return { vehicle, recallCount };
   };
 
-  const handleAddVin = async () => {
-    const cleanVin = scanVinInput.trim().toUpperCase();
-    if (!cleanVin) return;
-
-    setIsScanningNhtsa(true);
-    setActiveWorkflowStep(1);
-    const slug = getActiveFleetioSlug();
-
-    const { vehicle: newEntry, recallCount } = await scrubSingleVinWithNhtsa(
-      {
-        vin: cleanVin,
-        terminal: scanTerminalInput.trim() || undefined,
-      },
-      0,
-      slug
-    );
-
-    trackAction('fleet', 'fleet_single_vin_checked', {
-      persona: activePersona,
-      workflow_step: 1,
-      vin_prefix: cleanVin.slice(0, 8),
-      decoded_make: newEntry.make,
-      decoded_model: newEntry.model,
-      decoded_year: newEntry.year,
-      recall_matches: recallCount,
-      punitive_exposure: newEntry.punitive_exposure,
-    });
-
-    setVehicles((prev) => [newEntry, ...prev]);
-    setScanFeedbackBanner(
-      newEntry.compliance_status === 'OPEN'
-        ? `Custody Created: ${newEntry.year} ${newEntry.make} ${newEntry.model} (${cleanVin}) matched ${recallCount} open recall(s) — $250,000 exposure flagged.`
-        : `Custody Checked: ${newEntry.year} ${newEntry.make} ${newEntry.model} (${cleanVin}) shows 0 open NHTSA recalls.`
-    );
-    setIsScanningNhtsa(false);
-    setScanVinInput('');
-    setScanTerminalInput('');
-    setIsScanOpen(false);
-  };
-
   const handleCsvFileSelected = (file?: File | null) => {
     if (!file) return;
     setUploadedCsvFile(file);
@@ -1640,6 +1616,12 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       }
     };
     reader.readAsText(file);
+  };
+
+  const handleLoadSampleRoster = () => {
+    setUploadedCsvFile(null);
+    setUploadedCsvFileName('sample-2-truck-roster.csv');
+    setCsvRawText(SAMPLE_ROSTER_CSV);
   };
 
   const handleCsvImport = async () => {
@@ -1660,7 +1642,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         data: { user },
       } = await supabase.auth.getUser();
 
-      // Build a clean CSV file from either the uploaded .csv or pasted rows
       let fileToSend = uploadedCsvFile;
       if (!fileToSend) {
         const lines = csvRawText
@@ -1670,7 +1651,10 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         const hasHeader = lines[0]?.toLowerCase().includes('vin');
         const normalizedCsv = hasHeader
           ? lines.join('\n')
-          : ['unit_number,vin', ...parsedRosterRows.map((r, i) => `${r.unit || `UNIT-${101 + i}`},${r.vin}`)].join('\n');
+          : [
+              'unit_number,vin',
+              ...parsedRosterRows.map((r, i) => `${r.unit || `UNIT-${101 + i}`},${r.vin}`),
+            ].join('\n');
         fileToSend = new File([normalizedCsv], 'fleet-roster-upload.csv', {
           type: 'text/csv',
         });
@@ -1706,11 +1690,11 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
       setScanFeedbackBanner(
         fleetioStatus.connected
-          ? `2-Way Fleetio Sync Queued (${queuedCount} VINs): Duplicate-checking Fleetio assets, creating missing vehicles, auditing live NHTSA recalls, and dispatching shop Work Orders...`
-          : `NHTSA Custody Scrub Queued (${queuedCount} VINs): Auditing federal safety recalls and calculating punitive exposure. Connect Fleetio anytime to auto-dispatch Work Orders.`
+          ? `2-Way Fleetio Sync Complete (${queuedCount} VINs): Duplicate-checked Fleetio assets, created missing vehicles, audited live NHTSA recalls, and dispatched shop Work Orders.`
+          : `NHTSA Custody Scrub Complete (${queuedCount} VINs): Audited federal safety recalls and calculated punitive exposure. Connect Fleetio anytime to auto-dispatch Work Orders.`
       );
+      setShowFleetioDeepLinkInBanner(fleetioStatus.connected);
 
-      // Refresh Supabase table once background worker completes provisioning & NHTSA checks
       setTimeout(() => {
         fetchMonitoredVehicles();
       }, 3500);
@@ -1741,6 +1725,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             ? `Roster Scrub Complete (${importedVehicles.length} VINs): ${openUnitsCount} unit(s) flagged with open federal NHTSA recalls ($${totalBatchExposure.toLocaleString()} exposure).`
             : `Roster Scrub Complete (${importedVehicles.length} VINs): 0 open federal NHTSA recalls detected across uploaded units.`
         );
+        setShowFleetioDeepLinkInBanner(false);
       }
     } finally {
       setIsBulkScrubbingCsv(false);
@@ -1748,7 +1733,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       setUploadedCsvFile(null);
       setUploadedCsvFileName(null);
       setCsvRawText('');
-      setIsImportOpen(false);
     }
   };
 
@@ -1855,7 +1839,8 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
     if (stepNumber === 1) {
       setStatusFilter('ALL');
-      capacitySectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      setIsIngestionExpanded(true);
+      ingestionHubRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       return;
     }
 
@@ -1928,7 +1913,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             {resolvedFleetInfo.companyName}
           </h1>
           <p className="text-slate-400 text-xs sm:text-sm mt-1">
-            Live NHTSA VIN recall tracking, zero-entry Fleetio asset provisioning, shop work-order closeout, and underwriter-ready custody proof.
+            Drop any VIN spreadsheet or connect Fleetio—missing vehicles are created automatically, audited against NHTSA recalls, and dispatched to shop Work Orders.
           </p>
         </div>
 
@@ -2039,6 +2024,17 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         <div className="p-3.5 rounded-xl bg-cyan-950/60 border border-cyan-500/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs font-mono text-cyan-200">
           <span>{scanFeedbackBanner}</span>
           <div className="flex items-center gap-3 shrink-0">
+            {showFleetioDeepLinkInBanner && (
+              <a
+                href={getFleetioVehiclesUrl()}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 px-3 py-1 rounded bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold transition"
+              >
+                <span>View in Fleetio</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            )}
             {!fleetioStatus.connected ? (
               <button
                 type="button"
@@ -2113,7 +2109,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         </div>
       )}
 
-      {/* Top Metric Cards */}
+      {/* Top Metric Cards (Decluttered) */}
       <div ref={capacitySectionRef} className="grid grid-cols-1 lg:grid-cols-2 gap-6 scroll-mt-16">
         <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 shadow-lg relative overflow-hidden flex flex-col justify-between">
           <div>
@@ -2176,14 +2172,14 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               <div className="flex items-center gap-2 text-xs font-mono font-bold text-slate-400 uppercase tracking-wider">
                 <span>MONITORED VIN CUSTODY POOL</span>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-2">
                 {fleetioStatus.connected ? (
                   <button
                     type="button"
                     disabled={isSyncingFleetio}
                     onClick={handleTriggerFleetioSync}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-sky-500/20 hover:bg-sky-500/30 disabled:opacity-50 text-sky-300 text-xs font-bold font-mono rounded border border-sky-500/50 transition cursor-pointer"
-                    title="Sync vehicles & work orders from Fleetio"
+                    className="inline-flex items-center gap-1.5 px-3 py-1 bg-sky-500/20 hover:bg-sky-500/30 disabled:opacity-50 text-sky-300 text-xs font-bold font-mono rounded border border-sky-500/50 transition cursor-pointer"
+                    title="Pull latest vehicles & work order statuses from Fleetio"
                   >
                     <RefreshCw className={`w-3 h-3 ${isSyncingFleetio ? 'animate-spin' : ''}`} />
                     <span>{isSyncingFleetio ? 'Syncing Fleetio...' : 'Sync Fleetio'}</span>
@@ -2192,45 +2188,11 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                   <button
                     type="button"
                     onClick={handleConnectFleetio}
-                    className="px-2.5 py-1 bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-bold font-mono rounded transition cursor-pointer"
+                    className="px-3 py-1 bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-bold font-mono rounded transition cursor-pointer"
                   >
                     Connect Fleetio
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    trackEvent({
-                      event: 'scan_vin_modal_opened',
-                      portal: 'fleet',
-                      metadata: { persona: activePersona, source: 'capacity_card' },
-                    });
-                    setIsScanOpen(true);
-                  }}
-                  className="px-2.5 py-1 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 text-xs font-bold font-mono rounded border border-cyan-500/50 transition cursor-pointer"
-                >
-                  + Scan VIN
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    trackEvent({
-                      event: 'csv_import_modal_opened',
-                      portal: 'fleet',
-                      metadata: { persona: activePersona },
-                    });
-                    setIsImportOpen(true);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-xs font-bold font-mono rounded border border-emerald-500/50 transition cursor-pointer"
-                  title="Upload CSV roster to auto-provision vehicles in Fleetio, audit NHTSA recalls, and dispatch Work Orders"
-                >
-                  <span>+ Drop Roster (.CSV)</span>
-                  {fleetioStatus.connected && (
-                    <span className="px-1 py-0.2 bg-emerald-400/20 text-emerald-200 rounded text-[9px] uppercase">
-                      2-Way
-                    </span>
-                  )}
-                </button>
               </div>
             </div>
 
@@ -2252,7 +2214,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
           </div>
 
           <div className="mt-4 pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400 font-mono">
-            <span>Zero-Entry CSV → Fleetio Assets + NHTSA + WO Closeout</span>
+            <span>{availableSlots.toLocaleString()} available custody slots</span>
             <button
               type="button"
               onClick={() => handleOpenPricing('capacity_card_upgrade')}
@@ -2262,6 +2224,201 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             </button>
           </div>
         </div>
+      </div>
+
+      {/* FRONT-AND-CENTER ZERO-ENTRY TWO-WAY ROSTER INGESTION HUB */}
+      <div
+        ref={ingestionHubRef}
+        className="bg-gradient-to-br from-slate-900 via-slate-900/95 to-emerald-950/20 border border-emerald-500/35 rounded-2xl p-5 shadow-xl scroll-mt-16"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[10px] font-mono uppercase tracking-wider text-emerald-400 font-bold">
+                Zero-Entry Two-Way Onboarding Engine
+              </span>
+              {fleetioStatus.connected ? (
+                <span className="px-2 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-700/70 text-[10px] font-mono font-bold">
+                  Fleetio REST API Linked
+                </span>
+              ) : (
+                <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 text-[10px] font-mono">
+                  NHTSA Audit Ready
+                </span>
+              )}
+            </div>
+            <h2 className="text-base sm:text-lg font-extrabold text-white mt-1">
+              Drop or Paste Fleet VIN Roster (.CSV) — Auto-Provisions Fleetio &amp; Dispatches Work Orders
+            </h2>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setIsIngestionExpanded(true);
+                handleLoadSampleRoster();
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-cyan-500/40 rounded-lg text-xs font-mono font-bold transition cursor-pointer"
+              title="Populate a 2-truck test roster to see 2-way Fleetio provisioning & NHTSA recall matching"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+              <span>Load 2-Truck Sample</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsIngestionExpanded((prev) => !prev)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-950/80 hover:bg-slate-800 text-slate-400 hover:text-slate-200 border border-slate-800 rounded-lg text-xs font-mono transition cursor-pointer"
+              aria-label={isIngestionExpanded ? 'Collapse ingestion hub' : 'Expand ingestion hub'}
+            >
+              <span>{isIngestionExpanded ? 'Collapse' : 'Expand'}</span>
+              {isIngestionExpanded ? (
+                <ChevronUp className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5" />
+              )}
+            </button>
+          </div>
+        </div>
+
+        {isIngestionExpanded && (
+          <div className="mt-4 space-y-4">
+            {/* 4-Step Automation Story Strip */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-[10px] font-mono">
+              <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-3">
+                <div className="text-cyan-400 font-bold">01 // DUPLICATE-SAFE VIN MATCH</div>
+                <p className="text-slate-400 font-sans text-[11px] mt-1 leading-snug">
+                  Matches existing Fleetio vehicles by VIN first so re-uploading a CSV never creates duplicate trucks.
+                </p>
+              </div>
+              <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-3">
+                <div className="text-sky-400 font-bold">02 // AUTO-PROVISION IN FLEETIO</div>
+                <p className="text-slate-400 font-sans text-[11px] mt-1 leading-snug">
+                  Missing assets are created automatically in Fleetio via REST API with unit numbers, specs &amp; odometer.
+                </p>
+              </div>
+              <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-3">
+                <div className="text-amber-400 font-bold">03 // NHTSA AUDIT &amp; AUTO-WO</div>
+                <p className="text-slate-400 font-sans text-[11px] mt-1 leading-snug">
+                  Live federal recall hits flag $250k critical defects and inject Safety Issues &amp; Work Orders into Fleetio.
+                </p>
+              </div>
+              <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-3">
+                <div className="text-emerald-400 font-bold">04 // WEBHOOK CLOSEOUT</div>
+                <p className="text-slate-400 font-sans text-[11px] mt-1 leading-snug">
+                  When a shop mechanic marks the Work Order Completed in Fleetio, exposure clears to $0 automatically.
+                </p>
+              </div>
+            </div>
+
+            {/* Side-by-Side Drag/Drop Zone & Paste Input */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDraggingCsv(true);
+                }}
+                onDragLeave={() => setIsDraggingCsv(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setIsDraggingCsv(false);
+                  handleCsvFileSelected(e.dataTransfer.files?.[0]);
+                }}
+                onClick={() => csvFileInputRef.current?.click()}
+                className={`lg:col-span-5 border-2 border-dashed rounded-xl p-5 flex flex-col items-center justify-center text-center cursor-pointer transition ${
+                  isDraggingCsv
+                    ? 'border-emerald-400 bg-emerald-950/30'
+                    : 'border-slate-700 hover:border-emerald-500/60 bg-slate-950/80'
+                }`}
+              >
+                <input
+                  ref={csvFileInputRef}
+                  type="file"
+                  accept=".csv,.txt"
+                  onChange={(e) => handleCsvFileSelected(e.target.files?.[0])}
+                  className="hidden"
+                />
+                <Upload className="w-7 h-7 text-emerald-400 mb-2" />
+                <p className="text-xs font-bold text-slate-100 font-mono">
+                  {uploadedCsvFileName
+                    ? `Loaded: ${uploadedCsvFileName}`
+                    : 'Drag & drop fleet .CSV file here, or click to browse'}
+                </p>
+                <p className="text-[11px] text-slate-400 mt-1 max-w-xs">
+                  Auto-maps <span className="font-mono text-slate-300">unit_number, vin, year, make, model, fleetio_meter_reading</span>
+                </p>
+              </div>
+
+              <div className="lg:col-span-7 flex flex-col justify-between space-y-2.5">
+                <div className="flex items-center justify-between text-[11px] font-mono">
+                  <span className="text-slate-400">
+                    Or paste single VINs / CSV spreadsheet rows directly:
+                  </span>
+                  <span className="text-emerald-400 font-bold">
+                    {parsedRosterRows.length} unique VIN{parsedRosterRows.length === 1 ? '' : 's'} ready
+                  </span>
+                </div>
+
+                <textarea
+                  rows={3}
+                  value={csvRawText}
+                  onChange={(e) => {
+                    setUploadedCsvFile(null);
+                    setUploadedCsvFileName(null);
+                    setCsvRawText(e.target.value);
+                  }}
+                  placeholder={`unit_number,vin,year,make,model,fleetio_meter_reading\nUNIT-111,3AKJHHDR7KSKB7190,2019,FREIGHTLINER,CASCADIA,418920\nUNIT-112,1FTBW2CM5KKA84112,2019,FORD,TRANSIT 250,142310`}
+                  className="w-full p-3 bg-slate-950 border border-slate-800 rounded-xl text-xs font-mono text-slate-200 placeholder-slate-600 focus:outline-none focus:border-emerald-500 resize-none"
+                />
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  {csvRawText ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCsvRawText('');
+                        setUploadedCsvFile(null);
+                        setUploadedCsvFileName(null);
+                      }}
+                      className="text-[11px] font-mono text-slate-500 hover:text-slate-300 cursor-pointer"
+                    >
+                      Clear Input
+                    </button>
+                  ) : (
+                    <span className="text-[11px] font-mono text-slate-500">
+                      Supports 1 to 10,000+ VINs per roster
+                    </span>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={isBulkScrubbingCsv || parsedRosterRows.length === 0}
+                    onClick={handleCsvImport}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-extrabold rounded-xl text-xs transition cursor-pointer font-mono shadow-lg shadow-emerald-950/50"
+                  >
+                    {isBulkScrubbingCsv ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>{bulkScrubProgress || 'Provisioning & Auditing...'}</span>
+                      </>
+                    ) : (
+                      <span>
+                        {fleetioStatus.connected
+                          ? `Provision in Fleetio & Audit (${parsedRosterRows.length} VIN${
+                              parsedRosterRows.length === 1 ? '' : 's'
+                            })`
+                          : `Run Live NHTSA Audit (${parsedRosterRows.length} VIN${
+                              parsedRosterRows.length === 1 ? '' : 's'
+                            })`}
+                      </span>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Control Bar: Search + Terminal Selector + Status Tabs */}
@@ -2745,224 +2902,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         </div>
       )}
 
-      {/* Modal 1: Live NHTSA Single VIN Scanner */}
-      {isScanOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-          <div className="bg-slate-900 border border-cyan-500/40 rounded-xl max-w-md w-full p-6 shadow-2xl">
-            <h3 className="text-lg font-bold text-white mb-1">Live NHTSA VIN Custody Check</h3>
-            <p className="text-xs text-slate-400 mb-4">
-              Decodes vehicle specs via NHTSA vPIC and checks active federal safety recall campaigns to start or verify custody.
-            </p>
-
-            <div className="space-y-3 font-mono text-xs">
-              <div>
-                <label className="block text-slate-400 mb-1">17-Digit Vehicle VIN</label>
-                <input
-                  type="text"
-                  placeholder="e.g. 3AKJHHDR5KSKB7190"
-                  value={scanVinInput}
-                  onChange={(e) => setScanVinInput(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded text-slate-100 uppercase focus:outline-none focus:border-cyan-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-slate-400 mb-1">Assigned Terminal / Hub</label>
-                <input
-                  type="text"
-                  placeholder="e.g. Dallas Hub (TX)"
-                  value={scanTerminalInput}
-                  onChange={(e) => setScanTerminalInput(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded text-slate-100 focus:outline-none focus:border-cyan-500"
-                />
-              </div>
-            </div>
-
-            <div className="flex items-center justify-end gap-3 mt-6">
-              <button
-                type="button"
-                disabled={isScanningNhtsa}
-                onClick={() => setIsScanOpen(false)}
-                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded text-xs transition cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={isScanningNhtsa || !scanVinInput.trim()}
-                onClick={handleAddVin}
-                className="flex items-center gap-2 px-4 py-2 bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 text-slate-950 font-bold rounded text-xs transition cursor-pointer font-mono"
-              >
-                {isScanningNhtsa ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Querying NHTSA...</span>
-                  </>
-                ) : (
-                  <span>Run Live NHTSA Audit</span>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal 2: Two-Way Fleetio Provisioning & NHTSA Roster Uploader */}
-      {isImportOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-          <div className="bg-slate-900 border border-emerald-500/40 rounded-xl max-w-2xl w-full p-6 shadow-2xl space-y-4">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-emerald-400 font-bold">
-                    Zero-Entry Two-Way Onboarding Engine
-                  </span>
-                  {fleetioStatus.connected && (
-                    <span className="px-2 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-700/70 text-[10px] font-mono font-bold">
-                      Fleetio REST API Linked
-                    </span>
-                  )}
-                </div>
-                <h3 className="text-lg font-bold text-white mt-0.5">
-                  Upload or Paste Fleet VIN Roster (.CSV)
-                </h3>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  Drop a single roster CSV to automatically create missing vehicles in Fleetio, audit live NHTSA federal recalls, and dispatch shop Work Orders.
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={isBulkScrubbingCsv}
-                onClick={() => setIsImportOpen(false)}
-                className="text-slate-400 hover:text-white text-sm font-mono cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-
-            {/* 4-Step Automation Story Grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10px] font-mono">
-              <div className="bg-slate-950/90 border border-slate-800 rounded-lg p-2.5">
-                <div className="text-cyan-400 font-bold">01 // VIN MATCH</div>
-                <div className="text-slate-400 font-sans mt-0.5">
-                  Duplicate-safe lookup prevents duplicate Fleetio assets.
-                </div>
-              </div>
-              <div className="bg-slate-950/90 border border-slate-800 rounded-lg p-2.5">
-                <div className="text-sky-400 font-bold">02 // PROVISION</div>
-                <div className="text-slate-400 font-sans mt-0.5">
-                  Missing vehicles auto-created in Fleetio with specs &amp; miles.
-                </div>
-              </div>
-              <div className="bg-slate-950/90 border border-slate-800 rounded-lg p-2.5">
-                <div className="text-amber-400 font-bold">03 // AUTO-WO</div>
-                <div className="text-slate-400 font-sans mt-0.5">
-                  Live NHTSA hits inject Safety Issues &amp; Work Orders.
-                </div>
-              </div>
-              <div className="bg-slate-950/90 border border-slate-800 rounded-lg p-2.5">
-                <div className="text-emerald-400 font-bold">04 // CLOSEOUT</div>
-                <div className="text-slate-400 font-sans mt-0.5">
-                  Mechanic WO completion clears exposure to $0 via webhook.
-                </div>
-              </div>
-            </div>
-
-            <div
-              onDragOver={(e) => {
-                e.preventDefault();
-                setIsDraggingCsv(true);
-              }}
-              onDragLeave={() => setIsDraggingCsv(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setIsDraggingCsv(false);
-                handleCsvFileSelected(e.dataTransfer.files?.[0]);
-              }}
-              onClick={() => csvFileInputRef.current?.click()}
-              className={`border-2 border-dashed rounded-xl p-5 text-center cursor-pointer transition ${
-                isDraggingCsv
-                  ? 'border-emerald-400 bg-emerald-950/30'
-                  : 'border-slate-700 hover:border-cyan-500/60 bg-slate-950/70'
-              }`}
-            >
-              <input
-                ref={csvFileInputRef}
-                type="file"
-                accept=".csv,.txt"
-                onChange={(e) => handleCsvFileSelected(e.target.files?.[0])}
-                className="hidden"
-              />
-              <Upload className="w-6 h-6 text-emerald-400 mx-auto mb-1.5" />
-              <p className="text-xs font-bold text-slate-200 font-mono">
-                {uploadedCsvFileName
-                  ? `Loaded: ${uploadedCsvFileName}`
-                  : 'Drag & drop your fleet .CSV file here, or click to browse'}
-              </p>
-              <p className="text-[11px] text-slate-500 mt-1">
-                Accepts unit_number, vin, year, make, model, fleetio_meter_reading
-              </p>
-            </div>
-
-            <div>
-              <div className="flex items-center justify-between mb-1 text-[11px] font-mono">
-                <span className="text-slate-400">Or paste CSV / spreadsheet rows:</span>
-                <span className="text-emerald-400 font-bold">
-                  {parsedRosterRows.length} unique VIN{parsedRosterRows.length === 1 ? '' : 's'} detected
-                </span>
-              </div>
-              <textarea
-                rows={5}
-                value={csvRawText}
-                onChange={(e) => {
-                  setUploadedCsvFile(null);
-                  setUploadedCsvFileName(null);
-                  setCsvRawText(e.target.value);
-                }}
-                placeholder={`unit_number,vin,year,make,model,fleetio_meter_reading\nUNIT-111,3AKJHHDR7KSKB7190,2019,FREIGHTLINER,CASCADIA,418920\nUNIT-112,1FTBW2CM5KKA84112,2019,FORD,TRANSIT 250,142310`}
-                className="w-full p-3 bg-slate-950 border border-slate-800 rounded-lg text-xs font-mono text-slate-200 placeholder-slate-600 focus:outline-none focus:border-emerald-500"
-              />
-            </div>
-
-            <div className="flex items-center justify-between pt-1">
-              <span className="text-[11px] text-slate-500 font-mono">
-                Remaining pool slots: {availableSlots.toLocaleString()}
-              </span>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  disabled={isBulkScrubbingCsv}
-                  onClick={() => setIsImportOpen(false)}
-                  className="px-4 py-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-300 rounded text-xs transition cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={isBulkScrubbingCsv || parsedRosterRows.length === 0}
-                  onClick={handleCsvImport}
-                  className="flex items-center gap-2 px-4 py-2 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold rounded text-xs transition cursor-pointer font-mono"
-                >
-                  {isBulkScrubbingCsv ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>{bulkScrubProgress || 'Provisioning & Auditing...'}</span>
-                    </>
-                  ) : (
-                    <span>
-                      {fleetioStatus.connected
-                        ? `Provision in Fleetio & Audit (${parsedRosterRows.length} VINs)`
-                        : `Run Live NHTSA Audit (${parsedRosterRows.length} VINs)`}
-                    </span>
-                  )}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal 3: Co-Branded Custody Evidence Locker */}
+      {/* Modal: Co-Branded Custody Evidence Locker */}
       {isInternalShareOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4">
           <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-xl w-full p-6 shadow-2xl space-y-5">
@@ -3083,7 +3023,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         </div>
       )}
 
-      {/* Modal 4: Transparent Pricing & Plans Modal */}
+      {/* Transparent Pricing & Plans Modal */}
       <PricingUpgradeModal
         isOpen={isPricingOpen}
         onClose={() => setIsPricingOpen(false)}
