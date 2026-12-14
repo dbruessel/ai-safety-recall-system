@@ -95,6 +95,8 @@ interface IngestionJobTracker {
   matchedVehicles: MonitoredVehicle[];
 }
 
+const CAMPAIGN_G_ID = 'campaign_g_warm_brokers_pilot';
+
 const FLEETIO_ACCOUNT_SLUG =
   import.meta.env.VITE_FLEETIO_ACCOUNT_TOKEN || '0827581100';
 
@@ -932,11 +934,16 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
   const isPilotOffer = useMemo(() => {
     const params = new URLSearchParams(window.location.search);
-    return (
-      params.get('pilot') === 'true' ||
-      Boolean(params.get('utm_campaign')) ||
-      Boolean(sessionStorage.getItem('rl_utm_campaign'))
-    );
+    const campaign = (
+      params.get('utm_campaign') ||
+      params.get('campaign') ||
+      sessionStorage.getItem('rl_utm_campaign') ||
+      localStorage.getItem('rl_utm_campaign') ||
+      ''
+    )
+      .trim()
+      .toLowerCase();
+    return params.get('pilot') === 'true' || campaign === CAMPAIGN_G_ID;
   }, []);
 
   const [vehicles, setVehicles] = useState<MonitoredVehicle[]>(
