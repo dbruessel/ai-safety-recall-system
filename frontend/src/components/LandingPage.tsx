@@ -18,10 +18,11 @@ const SAMPLE_COMMERCIAL_VINS =
   '3AKJHHDR5KSKB7190\n1FTBW2CM5KKA84112\n4V4NC9EHXKN904821';
 
 const VIN_17_REGEX = /\b[A-HJ-NPR-Z0-9]{17}\b/g;
+const FREE_SANDBOX_VIN_CAP = 5;
 
 function extractSmartVinsFromText(raw: string): string[] {
   const fromParser = parseVinBatch(raw);
-  const regexMatches = (raw.toUpperCase().match(VIN_17_REGEX) || []);
+  const regexMatches = raw.toUpperCase().match(VIN_17_REGEX) || [];
   const combined = Array.from(new Set([...fromParser, ...regexMatches]));
   return combined.slice(0, 25);
 }
@@ -179,12 +180,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   // AUDIENCE PERSONA TOGGLE STATE ('broker' | 'fleet')
   const [activePersona, setActivePersona] = useState<'broker' | 'fleet'>('broker');
 
-  // DUAL-MODE 25-VIN SCANNER STATE
+  // DUAL-MODE VIN SCANNER STATE
   const [ingestMode, setIngestMode] = useState<'paste' | 'upload'>('paste');
   const [auditAccountName, setAuditAccountName] = useState<string>('');
   const [auditBrokerName, setAuditBrokerName] = useState<string>('');
   const [pastedText, setPastedText] = useState<string>(SAMPLE_COMMERCIAL_VINS);
   const [auditedTasks, setAuditedTasks] = useState<PdfVehicleTask[] | null>(null);
+  const [lockedVinCount, setLockedVinCount] = useState<number>(0);
   const [isAuditing, setIsAuditing] = useState<boolean>(false);
   const [scanError, setScanError] = useState<string>('');
   const [isDragging, setIsDragging] = useState<boolean>(false);
@@ -523,7 +525,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         await exportLossControlPdf(
           auditAccountName.trim() || finalCompanyName,
           auditedTasks || undefined,
-          auditBrokerName.trim() || undefined
+          auditBrokerName.trim() || undefined,
+          false
         );
 
         setIsSubmittingAuth(false);
@@ -543,12 +546,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
   const runLiveVinBatchAudit = async (rawInput: string, exportPdfImmediately: boolean) => {
     setScanError('');
+    setLockedVinCount(0);
     const uniqueVins = extractSmartVinsFromText(rawInput);
 
     if (uniqueVins.length === 0) {
-      setScanError('No valid 17-character VINs found. Paste or upload up to 25 VINs and try again.');
+      setScanError('No valid 17-character VINs found. Paste or upload up to 5 VINs for a free snapshot.');
       return;
     }
+
+    const vinsToAudit = uniqueVins.slice(0, FREE_SANDBOX_VIN_CAP);
+    const truncated = Math.max(0, uniqueVins.length - vinsToAudit.length);
 
     if (auditAccountName.trim() && !auditBrokerName.trim()) {
       setActivePersona('fleet');
@@ -572,7 +579,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       portal: 'landing',
       metadata: {
         is_high_intent: true,
-        vin_count: uniqueVins.length,
+        vin_count: vinsToAudit.length,
+        total_detected_vins: uniqueVins.length,
+        gated_vin_count: truncated,
         account_name: targetAccount,
         brokerage_name: targetBroker || 'direct',
         export_pdf: exportPdfImmediately,
@@ -581,12 +590,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
     try {
       const tasks = await scrubVinsAndExportPdf({
-        vins: uniqueVins,
+        vins: vinsToAudit,
         accountName: targetAccount,
         preparedBy: targetBroker,
+        isPaid: false,
       });
 
       setAuditedTasks(tasks);
+      setLockedVinCount(truncated);
+
+      if (truncated > 0) {
+        setScanError(
+          `Free snapshot audited the first ${FREE_SANDBOX_VIN_CAP} of ${uniqueVins.length} VINs (sample watermark applied). Activate a plan below to audit all ${uniqueVins.length} VINs and unlock unwatermarked Underwriter PDFs.`
+        );
+      }
 
       const openCount = tasks.filter((t) => t.compliance_status === 'OPEN').length;
 
@@ -595,8 +612,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         portal: 'landing',
         metadata: {
           is_high_intent: true,
-          vin_count: uniqueVins.length,
+          vin_count: vinsToAudit.length,
           open_recalls: openCount,
+          watermarked_preview: true,
           account_name: targetAccount,
           brokerage_name: targetBroker || 'direct',
         },
@@ -607,9 +625,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         .insert([
           {
             email: email ? email.trim().toLowerCase() : null,
-            vins: uniqueVins,
+            vins: vinsToAudit,
             open_recalls_found: openCount,
-            ref_source: 'landing_25vin_pdf_audit',
+            ref_source: 'landing_5vin_preview_audit',
             user_agent: typeof navigator !== 'undefined' ? navigator.userAgent : null,
           },
         ])
@@ -626,7 +644,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const handlePasteSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!pastedText.trim()) {
-      setScanError('Please paste up to 25 17-character VINs.');
+      setScanError('Please paste up to 5 17-character VINs for a free preview.');
       return;
     }
     runLiveVinBatchAudit(pastedText, true);
@@ -903,6 +921,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           targetTier: pricingTiers[1],
         };
 
+  const previewCount = Math.min(parsedVins.length, FREE_SANDBOX_VIN_CAP);
+
   return (
     <div className="min-h-screen bg-[#0B0F17] text-slate-100 font-sans selection:bg-[#06B6D4] selection:text-black overflow-x-clip relative">
       <div className="fixed inset-0 pointer-events-none z-0">
@@ -1037,7 +1057,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
       </nav>
 
-      {/* HERO SECTION: SINGLE CHAIN OF CUSTODY & LIVE 25-VIN AUDIT ENGINE */}
+      {/* HERO SECTION: SINGLE CHAIN OF CUSTODY & LIVE 5-VIN PREVIEW AUDIT ENGINE */}
       <section className="relative pt-8 pb-10 px-4 max-w-6xl mx-auto space-y-8">
         <div className="text-center space-y-4 max-w-4xl mx-auto">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-950/80 border border-cyan-800/80 text-xs font-mono text-cyan-300 font-bold uppercase tracking-wider">
@@ -1118,7 +1138,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </div>
 
-        {/* LIVE 25-VIN SCRUB & 2-PAGE PDF GENERATOR CARD (STEP 1 AHA MOMENT ABOVE THE FOLD) */}
+        {/* LIVE 5-VIN PREVIEW SCRUB & WATERMARKED PDF GENERATOR CARD */}
         <div
           id="live-vin-audit"
           className="rounded-2xl bg-[#0B101D] border border-cyan-500/40 p-6 shadow-2xl space-y-4 text-left backdrop-blur-xl scroll-mt-24"
@@ -1127,11 +1147,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div className="flex items-center gap-2">
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
               <span className="text-xs font-bold text-white font-mono uppercase tracking-wider">
-                STEP 1: LIVE 25-VIN NHTSA CUSTODY SNAPSHOT &amp; CERTIFICATE GENERATOR
+                STEP 1: LIVE 5-VIN NHTSA CUSTODY SNAPSHOT &amp; SAMPLE CERTIFICATE PREVIEW
               </span>
             </div>
-            <span className="px-3 py-1 rounded-full bg-emerald-950/80 border border-emerald-500/50 text-[11px] font-mono text-emerald-300 font-bold">
-              NO LOGIN REQUIRED • INSTANT 2-PAGE PDF
+            <span className="px-3 py-1 rounded-full bg-amber-950/80 border border-amber-500/50 text-[11px] font-mono text-amber-300 font-bold">
+              FREE 5-VIN PREVIEW • ACTIVATE FOR UNMASKED PDFS
             </span>
           </div>
 
@@ -1174,7 +1194,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     : 'border-transparent text-slate-400 hover:text-slate-200'
                 }`}
               >
-                Paste Up to 25 VINs ({parsedVins.length}/25 Valid)
+                Paste VINs ({previewCount}/{FREE_SANDBOX_VIN_CAP} Free Preview
+                {parsedVins.length > FREE_SANDBOX_VIN_CAP
+                  ? ` · ${parsedVins.length} detected`
+                  : ''}
+                )
               </button>
               <button
                 type="button"
@@ -1204,7 +1228,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <form onSubmit={handlePasteSubmit} className="space-y-3">
               <textarea
                 rows={3}
-                placeholder="Paste up to 25 17-character commercial VINs (or drop multi-column CSV rows—VINs auto-detected)..."
+                placeholder="Paste commercial VINs (free preview scrubs up to 5 VINs with a sample watermark; activate for full fleet)..."
                 value={pastedText}
                 onChange={(e) => setPastedText(e.target.value.toUpperCase())}
                 disabled={isAuditing}
@@ -1212,7 +1236,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               />
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
                 <span className="text-[11px] text-slate-400 font-mono">
-                  Checks live federal <strong className="text-cyan-300">NHTSA vPIC &amp; ODI</strong> recall data, flags open liability exposure, and exports a 2-page custody certificate PDF.
+                  Checks live federal <strong className="text-cyan-300">NHTSA vPIC &amp; ODI</strong> recall data and generates a watermarked sample preview PDF.
                 </span>
                 <button
                   type="submit"
@@ -1220,8 +1244,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   className="px-6 py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-600 text-slate-950 font-bold text-xs font-mono rounded-xl transition cursor-pointer whitespace-nowrap self-end sm:self-auto shadow-lg shadow-emerald-950"
                 >
                   {isAuditing
-                    ? 'QUERYING NHTSA & BUILDING PDF...'
-                    : `RUN LIVE NHTSA SCRUB & EXPORT PDF (${parsedVins.length} VINS) →`}
+                    ? 'QUERYING NHTSA & BUILDING PREVIEW...'
+                    : `RUN LIVE NHTSA SCRUB (${previewCount} VIN${previewCount === 1 ? '' : 'S'}) →`}
                 </button>
               </div>
             </form>
@@ -1252,13 +1276,26 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <span className="text-[#06B6D4] underline">browse files</span>
                 </p>
                 <p className="text-[11px] text-slate-500 font-mono">
-                  Supports multi-column Fleetio, Samsara, Geotab &amp; DOT .csv/.txt exports (auto-extracts first 25 VINs &amp; exports PDF)
+                  Supports Fleetio, Samsara, Geotab &amp; DOT .csv/.txt exports (free preview scrubs first 5 VINs)
                 </p>
               </label>
             </div>
           )}
 
-          {scanError && <p className="text-red-400 text-xs font-mono">{scanError}</p>}
+          {scanError && (
+            <div className="p-3 rounded-xl bg-amber-950/60 border border-amber-500/50 text-amber-200 text-xs font-mono flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <span>{scanError}</span>
+              {lockedVinCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => scrollToPricing(effectiveAuditPersona, 'vin_cap_gate_notice')}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-bold text-[11px] whitespace-nowrap cursor-pointer"
+                >
+                  Unlock Full Fleet →
+                </button>
+              )}
+            </div>
+          )}
 
           {/* STEP 2 VALUE-TO-CHECKOUT BRIDGE */}
           {auditedTasks && auditSummary && (
@@ -1271,7 +1308,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             >
               <div className="flex flex-wrap justify-between items-center gap-2 border-b border-slate-800/80 pb-3">
                 <span className="text-white text-sm font-bold">
-                  {auditSummary.totalUnits} Power Unit(s) Audited •{' '}
+                  {auditSummary.totalUnits} Power Unit(s) Previewed
+                  {lockedVinCount > 0 ? ` (+${lockedVinCount} locked)` : ''} •{' '}
                   {auditSummary.totalExposure > 0
                     ? `$${auditSummary.totalExposure.toLocaleString()} Open Liability Exposure`
                     : '$0 Open Recall Exposure Identified'}
@@ -1289,12 +1327,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       exportLossControlPdf(
                         auditAccountName.trim() || 'Prospective Commercial Fleet',
                         auditedTasks,
-                        auditBrokerName.trim() || undefined
+                        auditBrokerName.trim() || undefined,
+                        false
                       )
                     }
                     className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-bold text-xs rounded-lg cursor-pointer"
                   >
-                    Re-Open Sample PDF ↗
+                    Re-Open Watermarked Sample PDF ↗
                   </button>
                 </div>
               </div>
@@ -1302,7 +1341,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3 bg-slate-950/90 p-4 rounded-xl border border-emerald-500/40">
                 <div>
                   <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
-                    STEP 2: LOCK IN CONTINUOUS PROTECTION &amp; CERTIFIED PDFS
+                    STEP 2: REMOVE WATERMARK &amp; UNLOCK FULL FLEET UNDERWRITER CERTIFICATES
                   </span>
                   <p className="text-sm font-bold text-white mt-0.5">
                     {activeTierRecommendation.tierName}
