@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useMemo } from 'react';
 
 interface IngestionDropzoneProps {
   onProcessManifest: (rawLines: string[]) => void;
@@ -9,10 +9,154 @@ interface IngestionDropzoneProps {
   onFleetioImportComplete?: () => Promise<void> | void;
 }
 
+interface CleanRosterRow {
+  vin: string;
+  unit?: string;
+  year?: string;
+  make?: string;
+  model?: string;
+  meterReading?: string;
+}
+
 const API_BASE =
   (import.meta as any).env?.VITE_API_URL || 'https://ai-safety-recall-system.onrender.com';
 
-const VIN_REGEX = /\b[A-HJ-NPR-Z0-9]{17}\b/i;
+const VIN_EXACT_REGEX = /^[A-HJ-NPR-Z0-9]{17}$/;
+const VIN_INLINE_REGEX = /\b[A-HJ-NPR-Z0-9]{17}\b/gi;
+
+const extractVin = (token: string): string => {
+  const cleaned = token.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (VIN_EXACT_REGEX.test(cleaned)) return cleaned;
+  const embedded = token.toUpperCase().match(VIN_INLINE_REGEX);
+  return embedded && embedded[0] ? embedded[0] : '';
+};
+
+const cleanMessyRoster = (raw: string): CleanRosterRow[] => {
+  const lines = raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  if (lines.length === 0) return [];
+
+  const splitRow = (line: string): string[] => {
+    if (line.includes('\t')) return line.split('\t').map((c) => c.replace(/^["']|["']$/g, '').trim());
+    if (line.includes(',')) return line.split(',').map((c) => c.replace(/^["']|["']$/g, '').trim());
+    if (line.includes('|')) return line.split('|').map((c) => c.replace(/^["']|["']$/g, '').trim());
+    if (line.includes(';')) return line.split(';').map((c) => c.replace(/^["']|["']$/g, '').trim());
+    return line.split(/\s+/).map((c) => c.replace(/^["',;:|]+|["',;:|]+$/g, '').trim()).filter(Boolean);
+  };
+
+  const firstCells = splitRow(lines[0]);
+  const firstRowHasVin = firstCells.some((c) => Boolean(extractVin(c)));
+  const lowerHeaders = firstCells.map((h) => h.toLowerCase());
+
+  const hasHeader =
+    !firstRowHasVin &&
+    lowerHeaders.some(
+      (h) =>
+        h === 'vin' ||
+        h.includes('vin') ||
+        h === 'unit' ||
+        h === 'unit_number' ||
+        h === 'make' ||
+        h === 'model' ||
+        h === 'year' ||
+        h.includes('meter') ||
+        h.includes('odometer')
+    );
+
+  const vinIdx = hasHeader ? lowerHeaders.findIndex((h) => h === 'vin' || h.includes('vin')) : -1;
+  const unitIdx = hasHeader ? lowerHeaders.findIndex((h) => h.includes('unit') || h.includes('truck') || h.includes('asset') || h.includes('name')) : -1;
+  const yearIdx = hasHeader ? lowerHeaders.findIndex((h) => h === 'year' || h.includes('yr')) : -1;
+  const makeIdx = hasHeader ? lowerHeaders.findIndex((h) => h === 'make' || h.includes('oem')) : -1;
+  const modelIdx = hasHeader ? lowerHeaders.findIndex((h) => h === 'model') : -1;
+  const meterIdx = hasHeader ? lowerHeaders.findIndex((h) => h.includes('meter') || h.includes('odometer') || h.includes('miles')) : -1;
+
+  const dataLines = hasHeader ? lines.slice(1) : lines;
+  const seen = new Set<string>();
+  const rows: CleanRosterRow[] = [];
+
+  for (const line of dataLines) {
+    const cells = splitRow(line);
+    let foundVin = vinIdx >= 0 && cells[vinIdx] ? extractVin(cells[vinIdx]) : '';
+
+    if (!foundVin) {
+      for (const cell of cells) {
+        const candidate = extractVin(cell);
+        if (candidate) {
+          foundVin = candidate;
+          break;
+        }
+      }
+    }
+
+    if (!foundVin) {
+      const rawMatch = line.toUpperCase().match(VIN_INLINE_REGEX);
+      if (rawMatch && rawMatch[0]) foundVin = rawMatch[0];
+    }
+
+    if (!foundVin || seen.has(foundVin)) continue;
+    seen.add(foundVin);
+
+    if (hasHeader) {
+      rows.push({
+        vin: foundVin,
+        unit: unitIdx >= 0 ? cells[unitIdx] || undefined : undefined,
+        year: yearIdx >= 0 ? cells[yearIdx] || undefined : undefined,
+        make: makeIdx >= 0 ? cells[makeIdx] || undefined : undefined,
+        model: modelIdx >= 0 ? cells[modelIdx] || undefined : undefined,
+        meterReading: meterIdx >= 0 ? cells[meterIdx] || undefined : undefined,
+      });
+      continue;
+    }
+
+    const otherCells = cells.filter((c) => extractVin(c) !== foundVin);
+    let unit: string | undefined;
+    let year: string | undefined;
+    let make: string | undefined;
+    let model: string | undefined;
+    let meterReading: string | undefined;
+    const textTokens: string[] = [];
+
+    for (const c of otherCells) {
+      const trimmed = c.trim();
+      if (!trimmed) continue;
+      if (!year && /^(19[89]\d|20[0-3]\d)$/.test(trimmed)) {
+        year = trimmed;
+      } else if (!meterReading && /^\d{1,3}(?:,\d{3})+$/.test(trimmed)) {
+        meterReading = trimmed.replace(/,/g, '');
+      } else if (!meterReading && /^\d{4,7}$/.test(trimmed)) {
+        meterReading = trimmed;
+      } else if (!unit && /^(unit|truck|tr|veh|asset|#|-|\d)/i.test(trimmed) && trimmed.length <= 20) {
+        unit = trimmed;
+      } else {
+        textTokens.push(trimmed);
+      }
+    }
+
+    if (!unit && textTokens.length >= 3) unit = textTokens.shift();
+    if (textTokens.length >= 1) make = textTokens[0];
+    if (textTokens.length >= 2) model = textTokens[1];
+
+    rows.push({ vin: foundVin, unit, year, make, model, meterReading });
+  }
+
+  return rows;
+};
+
+const toCleanCsv = (rows: CleanRosterRow[]): string => {
+  const header = 'unit_number,vin,year,make,model,fleetio_meter_reading';
+  const body = rows.map((r, i) => {
+    const unit = (r.unit || `UNIT-${r.vin.slice(-4) || 101 + i}`).replace(/,/g, ' ');
+    const year = r.year || '';
+    const make = (r.make || '').replace(/,/g, ' ');
+    const model = (r.model || '').replace(/,/g, ' ');
+    const meter = (r.meterReading || '').replace(/[^0-9]/g, '');
+    return `${unit},${r.vin},${year},${make},${model},${meter}`;
+  });
+  return [header, ...body].join('\n');
+};
 
 export default function IngestionDropzone({
   onProcessManifest,
@@ -33,19 +177,24 @@ export default function IngestionDropzone({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const submitCsvToFleetioPipeline = async (file: File) => {
+  const cleanedRows = useMemo(() => cleanMessyRoster(bulkInput), [bulkInput]);
+
+  const submitCleanedRowsToPipeline = async (rows: CleanRosterRow[], sourceLabel: string) => {
     setIsProvisioning(true);
     setPipelineStatus({
       type: 'processing',
-      title: `INGESTING ${file.name.toUpperCase()} INTO CUSTODY PIPELINE...`,
+      title: `CLEANED ${rows.length} VIN(S) FROM ${sourceLabel.toUpperCase()} — SYNCING...`,
       detail: isFleetioConnected
         ? '1. Deduplicating VINs against Fleetio → 2. Provisioning missing chassis → 3. Auditing live NHTSA recalls → 4. Auto-dispatching Work Orders'
         : 'Auditing 17-character VINs against live NHTSA safety recalls & calculating punitive exposure...',
     });
 
     try {
+      const cleanCsvString = toCleanCsv(rows);
+      const virtualCsv = new File([cleanCsvString], 'cleaned-roster.csv', { type: 'text/csv' });
+
       const formData = new FormData();
-      formData.append('file', file);
+      formData.append('file', virtualCsv);
       if (organizationId) formData.append('organization_id', organizationId);
       if (profileId) formData.append('profile_id', profileId);
 
@@ -90,12 +239,11 @@ export default function IngestionDropzone({
       if (!text) return;
 
       setBulkInput(text);
+      const parsed = cleanMessyRoster(text);
 
-      // If the file contains 17-character VINs, route through the 2-way Fleetio + NHTSA pipeline
-      if (VIN_REGEX.test(text)) {
-        await submitCsvToFleetioPipeline(file);
+      if (parsed.length > 0) {
+        await submitCleanedRowsToPipeline(parsed, file.name);
       } else {
-        // Fallback to existing Make, Model, Year manifest analyzer
         onProcessManifest(text.split('\n'));
       }
     };
@@ -106,17 +254,8 @@ export default function IngestionDropzone({
     e.preventDefault();
     if (!bulkInput.trim()) return;
 
-    // Allow pasting raw VINs or CSV lines directly into the stream box
-    if (VIN_REGEX.test(bulkInput)) {
-      const lines = bulkInput
-        .split('\n')
-        .map((l) => l.trim())
-        .filter(Boolean);
-
-      const hasHeader = lines[0]?.toLowerCase().includes('vin');
-      const csvContent = hasHeader ? lines.join('\n') : `vin\n${lines.join('\n')}`;
-      const virtualCsv = new File([csvContent], 'stream-roster.csv', { type: 'text/csv' });
-      await submitCsvToFleetioPipeline(virtualCsv);
+    if (cleanedRows.length > 0) {
+      await submitCleanedRowsToPipeline(cleanedRows, 'pasted stream');
       return;
     }
 
@@ -157,7 +296,7 @@ export default function IngestionDropzone({
             01 // Zero Double-Entry
           </div>
           <p className="text-[11px] text-slate-400 mt-0.5 leading-snug">
-            Drop any VIN CSV; duplicate-safe lookup matches existing Fleetio chassis first.
+            Drop messy VIN lists or spreadsheets; we auto-clean &amp; match existing Fleetio chassis first.
           </p>
         </div>
 
@@ -223,15 +362,17 @@ export default function IngestionDropzone({
             <label className="text-xs font-black font-mono uppercase tracking-wider text-slate-300">
               Ingestion Dropzone Stream
             </label>
-            <span className="text-[10px] text-slate-500 font-mono font-medium">
-              Accepts 17-Char VINs or Make, Model, Year
+            <span className="text-[10px] text-emerald-400 font-mono font-bold">
+              {cleanedRows.length > 0
+                ? `${cleanedRows.length} unique VIN${cleanedRows.length === 1 ? '' : 's'} extracted`
+                : 'Messy VINs, CSV rows, or Make/Model/Year'}
             </span>
           </div>
           <textarea
             value={bulkInput}
             onChange={(e) => setBulkInput(e.target.value)}
             placeholder={
-              '3AKJHHDR7KSKB7190\n1FTBW2CM5KKA84112\n— or —\nFord, F-150, 2022\nFreightliner, Cascadia, 2021'
+              'UNIT-113,3AKJHHDV3PSUH2552,2023,FREIGHTLINER,CASCADIA,185000\n1FTBW2CM5KKA84112\n— or —\nFord, F-150, 2022'
             }
             className="w-full h-32 bg-slate-950 border border-slate-800 rounded-xl p-4 text-slate-300 placeholder-slate-700 font-mono text-xs focus:outline-none focus:ring-1 focus:ring-cyan-500/30 resize-none transition-all"
           />
@@ -244,6 +385,8 @@ export default function IngestionDropzone({
               ? 'Provisioning Fleetio & Auditing NHTSA...'
               : loading
               ? 'Analyzing Manifest Records...'
+              : cleanedRows.length > 0
+              ? `Provision & Audit (${cleanedRows.length} VIN${cleanedRows.length === 1 ? '' : 's'})`
               : 'Provision & Audit Fleet Roster'}
           </button>
         </form>
@@ -281,7 +424,7 @@ export default function IngestionDropzone({
             )}
           </div>
           <p className="text-[11px] text-slate-500 max-w-[220px] mt-1.5 leading-relaxed">
-            Drop a VIN roster (.csv, .txt) to auto-create Fleetio vehicles, check NHTSA recalls, and dispatch Work Orders.
+            Drop any messy VIN roster (.csv, .txt) to auto-clean, create Fleetio vehicles, check NHTSA recalls, and dispatch Work Orders.
           </p>
         </div>
       </div>

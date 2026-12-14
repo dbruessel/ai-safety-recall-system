@@ -75,6 +75,10 @@ interface TaskBoardProps {
 interface ParsedRosterRow {
   vin: string;
   unit?: string;
+  year?: string;
+  make?: string;
+  model?: string;
+  meterReading?: string;
   terminal?: string;
   division?: string;
 }
@@ -108,7 +112,15 @@ const formatDomainToFleetName = (emailStr: string): string => {
     : root.replace(/\b\w/g, (c) => c.toUpperCase());
 };
 
-const VIN_REGEX = /^[A-HJ-NPR-Z0-9]{17}$/;
+const VIN_EXACT_REGEX = /^[A-HJ-NPR-Z0-9]{17}$/;
+const VIN_INLINE_REGEX = /\b[A-HJ-NPR-Z0-9]{17}\b/gi;
+
+const extractVinFromToken = (token: string): string => {
+  const cleaned = token.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (VIN_EXACT_REGEX.test(cleaned)) return cleaned;
+  const embedded = token.toUpperCase().match(VIN_INLINE_REGEX);
+  return embedded && embedded[0] ? embedded[0] : '';
+};
 
 const parseSmartRosterText = (raw: string): ParsedRosterRow[] => {
   const lines = raw
@@ -118,33 +130,74 @@ const parseSmartRosterText = (raw: string): ParsedRosterRow[] => {
 
   if (lines.length === 0) return [];
 
-  const splitRow = (line: string) =>
-    line.includes('\t')
-      ? line.split('\t').map((c) => c.replace(/^["']|["']$/g, '').trim())
-      : line.split(',').map((c) => c.replace(/^["']|["']$/g, '').trim());
+  const splitRow = (line: string): string[] => {
+    if (line.includes('\t')) {
+      return line.split('\t').map((c) => c.replace(/^["']|["']$/g, '').trim());
+    }
+    if (line.includes(',')) {
+      return line.split(',').map((c) => c.replace(/^["']|["']$/g, '').trim());
+    }
+    if (line.includes('|')) {
+      return line.split('|').map((c) => c.replace(/^["']|["']$/g, '').trim());
+    }
+    if (line.includes(';')) {
+      return line.split(';').map((c) => c.replace(/^["']|["']$/g, '').trim());
+    }
+    // Space-delimited or freeform single-line text
+    return line
+      .split(/\s+/)
+      .map((c) => c.replace(/^["',;:|]+|["',;:|]+$/g, '').trim())
+      .filter(Boolean);
+  };
 
   const firstCells = splitRow(lines[0]);
+  const firstRowHasVin = firstCells.some((c) => Boolean(extractVinFromToken(c)));
   const lowerHeaders = firstCells.map((h) => h.toLowerCase());
-  const hasHeader = lowerHeaders.some(
-    (h) =>
-      h === 'vin' ||
-      h.includes('vehicle identification') ||
-      h.includes('unit') ||
-      h.includes('terminal')
-  );
 
-  const vinColIdx = lowerHeaders.findIndex(
-    (h) => h === 'vin' || h.includes('vin') || h.includes('vehicle identification')
-  );
-  const unitColIdx = lowerHeaders.findIndex(
-    (h) => h.includes('unit') || h.includes('truck') || h.includes('asset') || h.includes('vehicle #')
-  );
-  const terminalColIdx = lowerHeaders.findIndex(
-    (h) => h.includes('terminal') || h.includes('hub') || h.includes('location') || h.includes('yard') || h.includes('domicile')
-  );
-  const divisionColIdx = lowerHeaders.findIndex(
-    (h) => h.includes('division') || h.includes('region') || h.includes('fleet') || h.includes('group')
-  );
+  const hasHeader =
+    !firstRowHasVin &&
+    lowerHeaders.some(
+      (h) =>
+        h === 'vin' ||
+        h === 'vin#' ||
+        h.includes('vehicle identification') ||
+        h === 'unit' ||
+        h === 'unit#' ||
+        h === 'unit_number' ||
+        h === 'truck' ||
+        h === 'asset' ||
+        h === 'make' ||
+        h === 'model' ||
+        h === 'year' ||
+        h.includes('meter') ||
+        h.includes('odometer') ||
+        h.includes('terminal')
+    );
+
+  const vinColIdx = hasHeader
+    ? lowerHeaders.findIndex((h) => h === 'vin' || h.includes('vin') || h.includes('vehicle identification'))
+    : -1;
+  const unitColIdx = hasHeader
+    ? lowerHeaders.findIndex((h) => h.includes('unit') || h.includes('truck') || h.includes('asset') || h.includes('name'))
+    : -1;
+  const yearColIdx = hasHeader
+    ? lowerHeaders.findIndex((h) => h === 'year' || h.includes('model_year') || h.includes('yr'))
+    : -1;
+  const makeColIdx = hasHeader
+    ? lowerHeaders.findIndex((h) => h === 'make' || h.includes('manufacturer') || h.includes('oem'))
+    : -1;
+  const modelColIdx = hasHeader
+    ? lowerHeaders.findIndex((h) => h === 'model')
+    : -1;
+  const meterColIdx = hasHeader
+    ? lowerHeaders.findIndex((h) => h.includes('meter') || h.includes('odometer') || h.includes('miles'))
+    : -1;
+  const terminalColIdx = hasHeader
+    ? lowerHeaders.findIndex((h) => h.includes('terminal') || h.includes('hub') || h.includes('location') || h.includes('yard') || h.includes('domicile'))
+    : -1;
+  const divisionColIdx = hasHeader
+    ? lowerHeaders.findIndex((h) => h.includes('division') || h.includes('region') || h.includes('fleet') || h.includes('group'))
+    : -1;
 
   const dataLines = hasHeader ? lines.slice(1) : lines;
   const seen = new Set<string>();
@@ -155,35 +208,90 @@ const parseSmartRosterText = (raw: string): ParsedRosterRow[] => {
     let foundVin = '';
 
     if (vinColIdx >= 0 && cells[vinColIdx]) {
-      const candidate = cells[vinColIdx].toUpperCase().replace(/[^A-Z0-9]/g, '');
-      if (VIN_REGEX.test(candidate)) foundVin = candidate;
+      foundVin = extractVinFromToken(cells[vinColIdx]);
     }
 
     if (!foundVin) {
       for (const cell of cells) {
-        const candidate = cell.toUpperCase().replace(/[^A-Z0-9]/g, '');
-        if (VIN_REGEX.test(candidate)) {
+        const candidate = extractVinFromToken(cell);
+        if (candidate) {
           foundVin = candidate;
           break;
         }
       }
     }
 
+    // Last resort: scan raw line for any embedded 17-char VIN
+    if (!foundVin) {
+      const rawMatch = line.toUpperCase().match(VIN_INLINE_REGEX);
+      if (rawMatch && rawMatch[0]) {
+        foundVin = rawMatch[0];
+      }
+    }
+
     if (!foundVin || seen.has(foundVin)) continue;
     seen.add(foundVin);
 
-    const nonVinCells = cells.filter(
-      (c) => c.toUpperCase().replace(/[^A-Z0-9]/g, '') !== foundVin
-    );
+    if (hasHeader) {
+      parsed.push({
+        vin: foundVin,
+        unit: unitColIdx >= 0 ? cells[unitColIdx] || undefined : undefined,
+        year: yearColIdx >= 0 ? cells[yearColIdx] || undefined : undefined,
+        make: makeColIdx >= 0 ? cells[makeColIdx] || undefined : undefined,
+        model: modelColIdx >= 0 ? cells[modelColIdx] || undefined : undefined,
+        meterReading: meterColIdx >= 0 ? cells[meterColIdx] || undefined : undefined,
+        terminal: terminalColIdx >= 0 ? cells[terminalColIdx] || undefined : undefined,
+        division: divisionColIdx >= 0 ? cells[divisionColIdx] || undefined : undefined,
+      });
+      continue;
+    }
 
-    const unit =
-      (unitColIdx >= 0 ? cells[unitColIdx] : nonVinCells[0]) || undefined;
-    const terminal =
-      (terminalColIdx >= 0 ? cells[terminalColIdx] : nonVinCells[1]) || undefined;
-    const division =
-      (divisionColIdx >= 0 ? cells[divisionColIdx] : nonVinCells[2]) || undefined;
+    // Headerless messy row inference (e.g. "UNIT-113,3AKJHHDV3PSUH2552,2023,FREIGHTLINER,CASCADIA,185000")
+    const otherCells = cells.filter((c) => extractVinFromToken(c) !== foundVin);
+    let unit: string | undefined;
+    let year: string | undefined;
+    let make: string | undefined;
+    let model: string | undefined;
+    let meterReading: string | undefined;
+    const leftoverText: string[] = [];
 
-    parsed.push({ vin: foundVin, unit, terminal, division });
+    for (const c of otherCells) {
+      const trimmed = c.trim();
+      if (!trimmed) continue;
+
+      if (!year && /^(19[89]\d|20[0-3]\d)$/.test(trimmed)) {
+        year = trimmed;
+      } else if (!meterReading && /^\d{1,3}(?:,\d{3})+$/.test(trimmed)) {
+        meterReading = trimmed.replace(/,/g, '');
+      } else if (!meterReading && /^\d{4,7}$/.test(trimmed)) {
+        meterReading = trimmed;
+      } else if (!unit && /^(unit|truck|tr|veh|asset|#|-|\d)/i.test(trimmed) && trimmed.length <= 20) {
+        unit = trimmed;
+      } else {
+        leftoverText.push(trimmed);
+      }
+    }
+
+    if (!unit && leftoverText.length >= 3) {
+      unit = leftoverText.shift();
+    }
+    if (leftoverText.length >= 1) {
+      make = leftoverText[0];
+    }
+    if (leftoverText.length >= 2) {
+      model = leftoverText[1];
+    }
+
+    parsed.push({
+      vin: foundVin,
+      unit,
+      year,
+      make,
+      model,
+      meterReading,
+      terminal: leftoverText[2] || undefined,
+      division: leftoverText[3] || undefined,
+    });
   }
 
   return parsed;
@@ -804,7 +912,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   const rosterTableRef = useRef<HTMLDivElement | null>(null);
   const csvFileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Inline Zero-Entry Ingestion Hub State (Front-and-center on /fleet)
   const [isIngestionExpanded, setIsIngestionExpanded] = useState(true);
   const [scanFeedbackBanner, setScanFeedbackBanner] = useState<string | null>(null);
   const [showFleetioDeepLinkInBanner, setShowFleetioDeepLinkInBanner] = useState(false);
@@ -820,7 +927,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
   const [isExportingPDF, setIsExportingPDF] = useState(false);
 
-  // Fleetio OAuth & Live Sync State
   const [fleetioStatus, setFleetioStatus] = useState<{
     connected: boolean;
     mode: string | null;
@@ -1035,7 +1141,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     setStatusFilter('ALL');
   }, [resolvedFleetInfo]);
 
-  // Fleetio OAuth Callback Handler & Status Check
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const fleetioParam = params.get('fleetio');
@@ -1098,7 +1203,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     fetchMonitoredVehicles();
   }, [fetchMonitoredVehicles]);
 
-  // Live Telemetry & Custody Pipeline Metrics
   const pipelineTelemetry = useMemo(() => {
     const totalUnits = vehicles.length;
     const inTransitUnits = vehicles.filter((v) => v.engine_state === 'IN-TRANSIT').length;
@@ -1237,7 +1341,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     }
   };
 
-  // 1-Click Shop Work-Order Dispatch into Fleetio
   const handleDispatchWorkOrder = async (vehicle: MonitoredVehicle) => {
     setDispatchingVin(vehicle.vin);
     setActiveWorkflowStep(3);
@@ -1508,9 +1611,9 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     slug: string
   ): Promise<{ vehicle: MonitoredVehicle; recallCount: number }> => {
     const cleanVin = row.vin.trim().toUpperCase();
-    let decodedMake = 'COMMERCIAL';
-    let decodedModel = 'POWER UNIT';
-    let decodedYear = 2023;
+    let decodedMake = row.make ? row.make.toUpperCase() : 'COMMERCIAL';
+    let decodedModel = row.model ? row.model.toUpperCase() : 'POWER UNIT';
+    let decodedYear = row.year && !isNaN(Number(row.year)) ? Number(row.year) : 2023;
     let recallCount = 0;
     let topCampaign = 'CLEAN';
     let topDetails = 'No Open NHTSA Defect Campaigns';
@@ -1594,6 +1697,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       punitive_exposure: isCriticalOpen ? 250000 : 0,
       miles_since_detection: isCriticalOpen ? 1420 : 0,
       days_open: isCriticalOpen ? 6 : 0,
+      odometer_miles: row.meterReading ? Number(row.meterReading) : undefined,
       ecosystem_feeds: isCriticalOpen ? ['NHTSA LIVE', 'CUSTODY LOG'] : ['NHTSA LIVE', 'VERIFIED'],
       remedy_logistics: isCriticalOpen
         ? 'Exposed • Dispatch Fleetio Work Order'
@@ -1624,6 +1728,19 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     setCsvRawText(SAMPLE_ROSTER_CSV);
   };
 
+  const buildNormalizedCsvFromParsedRows = (rows: ParsedRosterRow[]): string => {
+    const header = 'unit_number,vin,year,make,model,fleetio_meter_reading';
+    const csvLines = rows.map((r, i) => {
+      const unit = (r.unit || `UNIT-${r.vin.slice(-4) || 101 + i}`).replace(/,/g, ' ');
+      const year = r.year || '';
+      const make = (r.make || '').replace(/,/g, ' ');
+      const model = (r.model || '').replace(/,/g, ' ');
+      const meter = (r.meterReading || '').replace(/[^0-9]/g, '');
+      return `${unit},${r.vin},${year},${make},${model},${meter}`;
+    });
+    return [header, ...csvLines].join('\n');
+  };
+
   const handleCsvImport = async () => {
     if (parsedRosterRows.length === 0) return;
 
@@ -1642,23 +1759,13 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         data: { user },
       } = await supabase.auth.getUser();
 
-      let fileToSend = uploadedCsvFile;
-      if (!fileToSend) {
-        const lines = csvRawText
-          .split(/\r?\n/)
-          .map((l) => l.trim())
-          .filter(Boolean);
-        const hasHeader = lines[0]?.toLowerCase().includes('vin');
-        const normalizedCsv = hasHeader
-          ? lines.join('\n')
-          : [
-              'unit_number,vin',
-              ...parsedRosterRows.map((r, i) => `${r.unit || `UNIT-${101 + i}`},${r.vin}`),
-            ].join('\n');
-        fileToSend = new File([normalizedCsv], 'fleet-roster-upload.csv', {
-          type: 'text/csv',
-        });
-      }
+      // Always send a clean, normalized CSV built from our messy-data parser
+      const normalizedCsv = buildNormalizedCsvFromParsedRows(parsedRosterRows);
+      const fileToSend = new File(
+        [normalizedCsv],
+        uploadedCsvFile?.name || 'cleaned-fleet-roster.csv',
+        { type: 'text/csv' }
+      );
 
       const formData = new FormData();
       formData.append('file', fileToSend);
@@ -1690,8 +1797,8 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
       setScanFeedbackBanner(
         fleetioStatus.connected
-          ? `2-Way Fleetio Sync Complete (${queuedCount} VINs): Duplicate-checked Fleetio assets, created missing vehicles, audited live NHTSA recalls, and dispatched shop Work Orders.`
-          : `NHTSA Custody Scrub Complete (${queuedCount} VINs): Audited federal safety recalls and calculated punitive exposure. Connect Fleetio anytime to auto-dispatch Work Orders.`
+          ? `2-Way Fleetio Sync Queued (${queuedCount} VINs): Duplicate-checking Fleetio assets, creating missing vehicles, auditing live NHTSA recalls, and dispatching shop Work Orders...`
+          : `NHTSA Custody Scrub Queued (${queuedCount} VINs): Auditing federal safety recalls and calculating punitive exposure. Connect Fleetio anytime to auto-dispatch Work Orders.`
       );
       setShowFleetioDeepLinkInBanner(fleetioStatus.connected);
 
@@ -2109,7 +2216,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         </div>
       )}
 
-      {/* Top Metric Cards (Decluttered) */}
+      {/* Top Metric Cards */}
       <div ref={capacitySectionRef} className="grid grid-cols-1 lg:grid-cols-2 gap-6 scroll-mt-16">
         <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 shadow-lg relative overflow-hidden flex flex-col justify-between">
           <div>
@@ -2346,14 +2453,14 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                     : 'Drag & drop fleet .CSV file here, or click to browse'}
                 </p>
                 <p className="text-[11px] text-slate-400 mt-1 max-w-xs">
-                  Auto-maps <span className="font-mono text-slate-300">unit_number, vin, year, make, model, fleetio_meter_reading</span>
+                  Paste messy rows, bare VINs, or any spreadsheet—we auto-extract &amp; clean every VIN
                 </p>
               </div>
 
               <div className="lg:col-span-7 flex flex-col justify-between space-y-2.5">
                 <div className="flex items-center justify-between text-[11px] font-mono">
                   <span className="text-slate-400">
-                    Or paste single VINs / CSV spreadsheet rows directly:
+                    Paste raw VINs or messy CSV / spreadsheet rows (headers optional):
                   </span>
                   <span className="text-emerald-400 font-bold">
                     {parsedRosterRows.length} unique VIN{parsedRosterRows.length === 1 ? '' : 's'} ready
@@ -2368,7 +2475,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                     setUploadedCsvFileName(null);
                     setCsvRawText(e.target.value);
                   }}
-                  placeholder={`unit_number,vin,year,make,model,fleetio_meter_reading\nUNIT-111,3AKJHHDR7KSKB7190,2019,FREIGHTLINER,CASCADIA,418920\nUNIT-112,1FTBW2CM5KKA84112,2019,FORD,TRANSIT 250,142310`}
+                  placeholder={`Paste bare VINs or messy rows with or without headers:\nUNIT-113,3AKJHHDV3PSUH2552,2023,FREIGHTLINER,CASCADIA,185000\n1FTBW2CM5KKA84112`}
                   className="w-full p-3 bg-slate-950 border border-slate-800 rounded-xl text-xs font-mono text-slate-200 placeholder-slate-600 focus:outline-none focus:border-emerald-500 resize-none"
                 />
 
@@ -2387,7 +2494,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                     </button>
                   ) : (
                     <span className="text-[11px] font-mono text-slate-500">
-                      Supports 1 to 10,000+ VINs per roster
+                      Supports commas, tabs, spaces, pipes &amp; 10,000+ VINs
                     </span>
                   )}
 
@@ -2787,7 +2894,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                 </button>
               </div>
 
-              {/* Telemetry & Exposure Snapshot */}
               <div className="grid grid-cols-2 gap-3 font-mono text-xs">
                 <div className="bg-slate-950 border border-slate-800 rounded-lg p-3">
                   <span className="text-[10px] text-slate-500 uppercase block">
@@ -2823,7 +2929,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                 </div>
               </div>
 
-              {/* Timestamped Custody Events */}
               <div>
                 <h4 className="text-xs font-mono uppercase tracking-wider text-slate-400 font-bold mb-3">
                   Verified Audit Trail
@@ -2862,7 +2967,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               </div>
             </div>
 
-            {/* Drawer Footer Actions */}
             <div className="pt-4 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 mt-6">
               {selectedAuditVehicle.work_order_id ? (
                 <a
