@@ -63,7 +63,6 @@ function getActiveCampaignAttribution() {
     params.get('utm_campaign') ||
     params.get('campaign') ||
     sessionStorage.getItem('rl_utm_campaign') ||
-    localStorage.getItem('rl_utm_campaign') ||
     attribution.utm_campaign ||
     ''
   ).trim();
@@ -71,7 +70,6 @@ function getActiveCampaignAttribution() {
   const utmSource = (
     params.get('utm_source') ||
     sessionStorage.getItem('rl_utm_source') ||
-    localStorage.getItem('rl_utm_source') ||
     attribution.utm_source ||
     ''
   ).trim();
@@ -79,7 +77,6 @@ function getActiveCampaignAttribution() {
   const utmMedium = (
     params.get('utm_medium') ||
     sessionStorage.getItem('rl_utm_medium') ||
-    localStorage.getItem('rl_utm_medium') ||
     attribution.utm_medium ||
     ''
   ).trim();
@@ -88,7 +85,6 @@ function getActiveCampaignAttribution() {
     params.get('broker_name') ||
     params.get('broker') ||
     sessionStorage.getItem('rl_referring_broker') ||
-    localStorage.getItem('rl_referring_broker') ||
     ''
   ).trim();
 
@@ -194,6 +190,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const attribution = getActiveCampaignAttribution();
 
   useEffect(() => {
+    // Purge any legacy localStorage campaign keys so promo pricing never persists across sessions
+    try {
+      localStorage.removeItem('rl_utm_campaign');
+      localStorage.removeItem('rl_utm_source');
+      localStorage.removeItem('rl_utm_medium');
+      localStorage.removeItem('rl_referring_broker');
+    } catch {
+      // Ignore storage restrictions
+    }
+
     trackEvent({
       event: 'landing_opened',
       portal: 'landing',
@@ -216,19 +222,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
     if (urlCampaign) {
       sessionStorage.setItem('rl_utm_campaign', urlCampaign);
-      localStorage.setItem('rl_utm_campaign', urlCampaign);
     }
     if (urlSource) {
       sessionStorage.setItem('rl_utm_source', urlSource);
-      localStorage.setItem('rl_utm_source', urlSource);
     }
     if (urlMedium) {
       sessionStorage.setItem('rl_utm_medium', urlMedium);
-      localStorage.setItem('rl_utm_medium', urlMedium);
     }
     if (urlBroker) {
       sessionStorage.setItem('rl_referring_broker', urlBroker);
-      localStorage.setItem('rl_referring_broker', urlBroker);
       sessionStorage.setItem('broker_name', urlBroker);
       setAuditBrokerName(urlBroker);
       setActivePersona('broker');
