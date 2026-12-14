@@ -89,6 +89,7 @@ const API_BASE_URL =
   import.meta.env.VITE_API_URL || "https://ai-safety-recall-system.onrender.com";
 
 const DEMO_BROKER_PROFILE_ID = "a65b6eb7-8cf0-438d-ae82-a791dc455825";
+const FREE_SANDBOX_VIN_CAP = 5;
 
 const SAMPLE_TEASER_PROSPECTS = [
   { name: "Desert Linehaul Carriers LLC", dot: "3190448", units: 48 },
@@ -208,6 +209,40 @@ const SAMPLE_ACCOUNT_VINS: Record<
     },
   ],
 };
+
+function formatExportVin(vin: string, isPaid: boolean): string {
+  const clean = (vin || "").trim().toUpperCase();
+  if (isPaid) return clean;
+  return clean.length >= 11 ? `${clean.slice(0, 11)}******` : "***********";
+}
+
+function getWatermarkHtml(isPaid: boolean): string {
+  if (isPaid) return "";
+  return `
+    <div style="
+      position: fixed;
+      top: 42%;
+      left: 50%;
+      transform: translate(-50%, -50%) rotate(-32deg);
+      font-size: 42px;
+      font-weight: 900;
+      color: rgba(220, 38, 38, 0.14);
+      border: 6px solid rgba(220, 38, 38, 0.18);
+      padding: 16px 32px;
+      border-radius: 12px;
+      white-space: nowrap;
+      pointer-events: none;
+      z-index: 9999;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    ">
+      SAMPLE PREVIEW • ACTIVATE TO BIND
+    </div>
+    <div style="background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;padding:8px 12px;border-radius:6px;font-size:11px;font-weight:700;margin-bottom:14px;text-align:center;">
+      WATERMARKED SANDBOX PREVIEW — Last 6 VIN digits masked. Activate your RecallLogic Brokerage Practice to unlock unmasked VINs and carrier-valid Underwriter Certificates.
+    </div>
+  `;
+}
 
 function getRenewalUrgencyMeta(days?: number) {
   const d = days ?? 60;
@@ -748,7 +783,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       setImportedAccountVins((prev) => ({
         ...prev,
         [result.fleet_id]: result.vehicles.map((ev: any) => ({
-          vin: ev.vin,
+          vin: formatExportVin(ev.vin, isPaidActive),
           unit: `${ev.is_newly_added ? "[+ ADDED] " : ""}${
             ev.unit_number ? `${ev.unit_number} · ` : ""
           }${ev.year || ""} ${ev.make || ""} ${ev.model || ""}`.trim(),
@@ -768,6 +803,12 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
 
     setClientAccounts((prev) => [newAccount, ...prev.filter((a) => a.id !== result.fleet_id)]);
     setInspectedClientId(result.fleet_id);
+
+    if (!isPaidActive) {
+      setTimeout(() => {
+        setIsPricingOpen(true);
+      }, 600);
+    }
   };
 
   const handleSelectWorkflowStep = (stepNumber: number) => {
@@ -899,6 +940,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       safety_score: account.safetyScore,
       open_recalls: account.openRecalls,
       total_vins: account.totalVins,
+      watermarked_preview: !isPaidActive,
     });
 
     const packetWindow = window.open("", "_blank", "width=960,height=1150");
@@ -925,7 +967,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
           <title>Underwriter Submission Packet - ${account.name} (${displayBrokerageName})</title>
           <style>
             @page { size: letter; margin: 0.55in; }
-            body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; margin: 0; padding: 32px; line-height: 1.45; font-size: 13px; }
+            body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; margin: 0; padding: 32px; line-height: 1.45; font-size: 13px; position: relative; }
             .top-banner { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #0f172a; padding-bottom: 16px; margin-bottom: 20px; }
             .pill { display: inline-block; background: #0f172a; color: #38bdf8; font-weight: 700; font-size: 10px; padding: 4px 10px; border-radius: 4px; text-transform: uppercase; letter-spacing: 0.06em; }
             h1 { font-size: 22px; margin: 8px 0 4px; color: #0f172a; }
@@ -949,6 +991,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
           </style>
         </head>
         <body>
+          ${getWatermarkHtml(isPaidActive)}
           <div class="top-banner">
             <div>
               <span class="pill">Commercial Auto Underwriting Submission Packet</span>
@@ -1007,7 +1050,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
                 .map(
                   (v) => `
                 <tr>
-                  <td style="font-family: monospace; font-weight: 700;">${v.vin}</td>
+                  <td style="font-family: monospace; font-weight: 700;">${formatExportVin(v.vin, isPaidActive)}</td>
                   <td>${v.unit}</td>
                   <td>${v.recall}</td>
                   <td><span class="${v.status === "OPEN" ? "tag-open" : "tag-clear"}">${v.status}</span></td>
@@ -1035,7 +1078,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
                       .map(
                         (v) => `
                       <tr>
-                        <td style="font-family: monospace; font-weight: 700;">${v.vin}</td>
+                        <td style="font-family: monospace; font-weight: 700;">${formatExportVin(v.vin, isPaidActive)}</td>
                         <td>${v.recall}</td>
                         <td>Routed to dealer/shop work order; mileage &amp; repair verification tracked in RecallLogic</td>
                         <td>Prior to Binding (${Math.min(14, account.renewalDays ?? 14)} Days)</td>
@@ -1165,6 +1208,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       brokerage_name: displayBrokerageName,
       prospect_company: teaserResult.prospectName,
       usdot_number: teaserResult.dotNumber,
+      watermarked_preview: !isPaidActive,
     });
 
     const reportWindow = window.open("", "_blank", "width=900,height=1100");
@@ -1182,7 +1226,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
         <head>
           <title>Pre-Renewal Recall & Exposure Audit - ${teaserResult.prospectName}</title>
           <style>
-            body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; padding: 40px; line-height: 1.5; }
+            body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; padding: 40px; line-height: 1.5; position: relative; }
             .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #0f172a; padding-bottom: 18px; margin-bottom: 24px; }
             .badge { display: inline-block; background: #eff6ff; color: #1d4ed8; font-weight: 700; font-size: 11px; padding: 4px 10px; border-radius: 4px; text-transform: uppercase; letter-spacing: 0.05em; }
             h1 { font-size: 22px; margin: 8px 0 4px; }
@@ -1199,6 +1243,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
           </style>
         </head>
         <body>
+          ${getWatermarkHtml(isPaidActive)}
           <div class="header">
             <div>
               <span class="badge">Pre-Renewal Risk &amp; BOR Briefing</span>
@@ -1324,17 +1369,21 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
   const handleQuickAccountScrub = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!inspectedAccount) return;
-    const vinsToCheck = parseVinBatch(quickVinInput);
-    if (vinsToCheck.length === 0) {
+    const allVins = parseVinBatch(quickVinInput);
+    if (allVins.length === 0) {
       setQuickScrubNote("Enter at least one valid 17-character VIN to scrub this account.");
       return;
     }
+
+    const vinsToCheck = isPaidActive ? allVins : allVins.slice(0, FREE_SANDBOX_VIN_CAP);
+    const lockedCount = allVins.length - vinsToCheck.length;
 
     setQuickScrubNote("Checking NHTSA recall records for entered VINs...");
     trackAction("broker", "vin_audit_submitted", {
       brokerage_name: displayBrokerageName,
       account_name: inspectedAccount.name,
       vin_count: vinsToCheck.length,
+      gated_vin_count: lockedCount,
       source: "broker_workflow_inspector",
     });
 
@@ -1342,11 +1391,25 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       vins: vinsToCheck,
       accountName: inspectedAccount.name,
       preparedBy: displayBrokerageName,
+      isPaid: isPaidActive,
     });
     const openCount = tasks.filter((t) => t.compliance_status === "OPEN").length;
-    setQuickScrubNote(
-      `Scrubbed ${vinsToCheck.length} VIN(s) for ${inspectedAccount.name}: ${openCount} open recall(s) found. Custody certificate preview exported.`
-    );
+
+    if (lockedCount > 0) {
+      setQuickScrubNote(
+        `Free sandbox previewed ${vinsToCheck.length} of ${allVins.length} VINs (${openCount} open recall(s) found; watermarked PDF exported). Activate Brokerage Practice to scrub all ${allVins.length} VINs.`
+      );
+      setIsPricingOpen(true);
+    } else {
+      setQuickScrubNote(
+        `Scrubbed ${vinsToCheck.length} VIN(s) for ${inspectedAccount.name}: ${openCount} open recall(s) found. ${
+          isPaidActive ? "Underwriter certificate exported." : "Watermarked sample certificate exported."
+        }`
+      );
+      if (!isPaidActive) {
+        setTimeout(() => setIsPricingOpen(true), 500);
+      }
+    }
   };
 
   const handleSubmitBrokerLead = async (e: React.FormEvent) => {
@@ -1385,7 +1448,12 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       source: "lead_modal_portfolio_pdf",
     });
 
-    await exportLossControlPdf("Vanguard Freight Lines", undefined, cleanBrokerage);
+    await exportLossControlPdf(
+      "Vanguard Freight Lines",
+      undefined,
+      cleanBrokerage,
+      isPaidActive
+    );
 
     setLeadSubmitted(true);
     setTimeout(() => {
@@ -1404,20 +1472,27 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       return;
     }
 
+    const vinsToScrub = isPaidActive
+      ? parsedVinList
+      : parsedVinList.slice(0, FREE_SANDBOX_VIN_CAP);
+    const lockedCount = parsedVinList.length - vinsToScrub.length;
+
     setIsScrubbingVins(true);
     const targetAccount = scrubAccountName.trim() || "Prospective Commercial Account";
 
     trackAction("broker", "vin_audit_submitted", {
       brokerage_name: displayBrokerageName,
       account_name: targetAccount,
-      vin_count: parsedVinList.length,
+      vin_count: vinsToScrub.length,
+      gated_vin_count: lockedCount,
     });
 
     try {
       const tasks = await scrubVinsAndExportPdf({
-        vins: parsedVinList,
+        vins: vinsToScrub,
         accountName: targetAccount,
         preparedBy: displayBrokerageName,
+        isPaid: isPaidActive,
       });
 
       const openCount = tasks.filter((t) => t.compliance_status === "OPEN").length;
@@ -1425,13 +1500,19 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       trackAction("broker", "broker_underwriter_packet_exported", {
         brokerage_name: displayBrokerageName,
         account_name: targetAccount,
-        vin_count: parsedVinList.length,
+        vin_count: vinsToScrub.length,
         open_recalls: openCount,
+        watermarked_preview: !isPaidActive,
         source: "25_vin_scrub_modal",
       });
 
       setIsVinScrubModalOpen(false);
       if (!isPaidActive) {
+        if (lockedCount > 0) {
+          setQuickScrubNote(
+            `Free sandbox previewed ${vinsToScrub.length} of ${parsedVinList.length} VINs with a sample watermark. Activate Brokerage Practice to scrub all ${parsedVinList.length} VINs and remove watermarks.`
+          );
+        }
         setTimeout(() => {
           setIsPricingOpen(true);
         }, 500);
@@ -2000,7 +2081,8 @@ ${displayBrokerageName}`
                   <div key={row.vin} className="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div>
                       <p className="text-white font-bold">
-                        {row.vin} <span className="text-slate-400 font-normal">· {row.unit}</span>
+                        {formatExportVin(row.vin, isPaidActive)}{" "}
+                        <span className="text-slate-400 font-normal">· {row.unit}</span>
                       </p>
                       <p className="text-[11px] text-slate-400 mt-0.5">
                         {row.recall}
@@ -2028,7 +2110,11 @@ ${displayBrokerageName}`
                   type="text"
                   value={quickVinInput}
                   onChange={(e) => setQuickVinInput(e.target.value.toUpperCase())}
-                  placeholder="Paste additional VIN(s) to scrub for this account..."
+                  placeholder={
+                    isPaidActive
+                      ? "Paste additional VIN(s) to scrub for this account..."
+                      : "Paste up to 5 VINs for a free preview..."
+                  }
                   className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-slate-500 focus:border-cyan-400 outline-none"
                 />
                 <button
@@ -2083,7 +2169,10 @@ ${displayBrokerageName}`
                   onClick={() => handleExportUnderwriterPacket(inspectedAccount, "underwriter_tab")}
                   className="w-full py-2.5 px-4 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition shadow-lg shadow-emerald-950/40"
                 >
-                  <FolderCheck className="w-4 h-4" /> Export Underwriter Submission Packet ↗
+                  <FolderCheck className="w-4 h-4" />{" "}
+                  {isPaidActive
+                    ? "Export Underwriter Submission Packet ↗"
+                    : "Preview Submission Packet (Watermarked) ↗"}
                 </button>
 
                 <button
@@ -2302,7 +2391,7 @@ ${displayBrokerageName}`
                       type="button"
                       onClick={() => handleExportUnderwriterPacket(account, "account_card")}
                       className="text-xs font-mono font-bold text-emerald-300 hover:text-emerald-200 bg-emerald-950/70 border border-emerald-600/60 px-2.5 py-1 rounded transition flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                      title="Generate 1-click Underwriter Submission Packet PDF"
+                      title="Generate Underwriter Submission Packet PDF"
                     >
                       <FolderCheck className="w-3 h-3 text-emerald-400" /> Submission Packet
                     </button>
@@ -2469,7 +2558,7 @@ ${displayBrokerageName}`
                       className="flex items-center justify-center gap-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 px-4 py-2.5 text-xs font-bold text-slate-950 transition cursor-pointer"
                     >
                       <FileText className="h-4 w-4" />
-                      Export Co-Branded BOR PDF
+                      {isPaidActive ? "Export Co-Branded BOR PDF" : "Preview BOR PDF (Watermarked)"}
                     </button>
 
                     <button
@@ -2523,7 +2612,7 @@ ${displayBrokerageName}`
           <div className="bg-slate-900 border border-emerald-500/50 rounded-xl max-w-lg w-full p-6 shadow-2xl">
             <div className="flex justify-between items-center border-b border-slate-800 pb-3 mb-4">
               <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <Search className="w-4 h-4 text-emerald-400" /> Co-Branded 25-VIN Custody Audit
+                <Search className="w-4 h-4 text-emerald-400" /> Co-Branded VIN Custody Audit
               </h3>
               <button
                 onClick={() => setIsVinScrubModalOpen(false)}
@@ -2535,8 +2624,17 @@ ${displayBrokerageName}`
 
             <form onSubmit={handleRunInstantVinScrub} className="space-y-4 text-xs">
               <p className="text-slate-300 leading-relaxed">
-                Paste up to <strong>25 commercial VINs</strong> (one per line or comma-separated) to check federal NHTSA recall records and generate a co-branded{" "}
-                <strong className="text-emerald-400">{displayBrokerageName}</strong> Custody Certificate PDF.
+                {isPaidActive ? (
+                  <>
+                    Paste up to <strong>25 commercial VINs</strong> (one per line or comma-separated) to check federal NHTSA recall records and generate an unmasked{" "}
+                    <strong className="text-emerald-400">{displayBrokerageName}</strong> Custody Certificate PDF.
+                  </>
+                ) : (
+                  <>
+                    Free sandbox previews up to <strong>{FREE_SANDBOX_VIN_CAP} VINs</strong> with a sample watermark. Activate your{" "}
+                    <strong className="text-emerald-400">Brokerage Practice</strong> to scrub 25+ VINs at once and export unmasked Underwriter PDFs.
+                  </>
+                )}
               </p>
 
               <div>
@@ -2558,7 +2656,13 @@ ${displayBrokerageName}`
                     Vehicle Identification Numbers (17-Char VINs) *
                   </label>
                   <span className="font-mono text-emerald-400 font-bold">
-                    {parsedVinList.length} / 25 valid VINs detected
+                    {isPaidActive
+                      ? `${parsedVinList.length} / 25 valid VINs detected`
+                      : `${Math.min(parsedVinList.length, FREE_SANDBOX_VIN_CAP)} / ${FREE_SANDBOX_VIN_CAP} free preview${
+                          parsedVinList.length > FREE_SANDBOX_VIN_CAP
+                            ? ` (${parsedVinList.length} detected)`
+                            : ""
+                        }`}
                   </span>
                 </div>
                 <textarea
@@ -2566,7 +2670,7 @@ ${displayBrokerageName}`
                   required
                   value={rawVinInput}
                   onChange={(e) => setRawVinInput(e.target.value)}
-                  placeholder="Paste up to 25 17-character VINs here..."
+                  placeholder="Paste 17-character VINs here..."
                   className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white font-mono text-xs focus:border-emerald-400 outline-none"
                 />
               </div>
@@ -2584,7 +2688,12 @@ ${displayBrokerageName}`
                 ) : (
                   <>
                     <FileText className="w-4 h-4" />
-                    Run Live NHTSA Scrub &amp; Export Certificate PDF ({parsedVinList.length} VINs)
+                    {isPaidActive
+                      ? `Run Live NHTSA Scrub & Export Certificate PDF (${parsedVinList.length} VINs)`
+                      : `Run Free Preview Scrub (${Math.min(
+                          parsedVinList.length,
+                          FREE_SANDBOX_VIN_CAP
+                        )} VINs)`}
                   </>
                 )}
               </button>
@@ -2611,12 +2720,12 @@ ${displayBrokerageName}`
 
             {leadSubmitted ? (
               <div className="py-6 text-center text-emerald-400 font-semibold text-sm">
-                Co-branded Brokerage Practice workspace unlocked &amp; PDF exported!
+                Sample Custody PDF exported — opening Brokerage Practice activation...
               </div>
             ) : (
               <form onSubmit={handleSubmitBrokerLead} className="space-y-4 text-xs">
                 <p className="text-slate-300 leading-relaxed">
-                  Enter your brokerage details to generate a co-branded Custody PDF and provision your{" "}
+                  Enter your brokerage details to preview a co-branded Custody PDF and unlock your{" "}
                   <strong className="text-emerald-400">
                     Brokerage Practice ($995/mo — $100/mo credit per active fleet, $0/mo at 10 fleets)
                   </strong>{" "}
@@ -2661,7 +2770,7 @@ ${displayBrokerageName}`
                   disabled={isSubmittingLead}
                   className="w-full bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white font-bold py-2.5 rounded-lg transition cursor-pointer"
                 >
-                  {isSubmittingLead ? "Activating Workspace..." : "Generate PDF & Unlock Brokerage Portal →"}
+                  {isSubmittingLead ? "Generating Preview..." : "Preview Sample PDF & Continue to Activation →"}
                 </button>
               </form>
             )}
