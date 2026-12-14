@@ -88,6 +88,7 @@ interface BrokerPortalProps {
 const API_BASE_URL =
   import.meta.env.VITE_API_URL || "https://ai-safety-recall-system.onrender.com";
 
+const CAMPAIGN_G_ID = "campaign_g_warm_brokers_pilot";
 const DEMO_BROKER_PROFILE_ID = "a65b6eb7-8cf0-438d-ae82-a791dc455825";
 const FREE_SANDBOX_VIN_CAP = 5;
 
@@ -279,11 +280,16 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
 
   const isPilotOffer = React.useMemo(() => {
     const params = new URLSearchParams(window.location.search);
-    return (
-      params.get("pilot") === "true" ||
-      Boolean(params.get("utm_campaign")) ||
-      Boolean(sessionStorage.getItem("rl_utm_campaign"))
-    );
+    const campaign = (
+      params.get("utm_campaign") ||
+      params.get("campaign") ||
+      sessionStorage.getItem("rl_utm_campaign") ||
+      localStorage.getItem("rl_utm_campaign") ||
+      ""
+    )
+      .trim()
+      .toLowerCase();
+    return params.get("pilot") === "true" || campaign === CAMPAIGN_G_ID;
   }, []);
 
   const [clientAccounts, setClientAccounts] = useState<ClientAccount[]>([]);
