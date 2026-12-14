@@ -46,6 +46,7 @@ export interface MonitoredVehicle {
   engine_state?: 'IN-TRANSIT' | 'IDLE' | 'PARKED';
   last_location?: string;
   telematics_provider?: 'Samsara' | 'Geotab' | 'Fleetio';
+  fleetio_vehicle_id?: string;
   work_order_id?: string;
   fleetio_wo_url?: string;
   ecosystem_feeds?: string[];
@@ -569,6 +570,17 @@ const buildVehicleCustodyTimeline = (vehicle: MonitoredVehicle): CustodyAuditEve
     year: 'numeric',
   });
 
+  if (vehicle.fleetio_vehicle_id) {
+    events.push({
+      id: `${vehicle.id}-ev-prov`,
+      timestamp: '2-Way Fleetio Sync',
+      stage: 'NHTSA_DETECTED',
+      title: `Linked to Fleetio Asset #${vehicle.fleetio_vehicle_id}`,
+      detail: 'Duplicate-safe VIN check matched/provisioned asset in Fleetio REST API.',
+      source: 'Fleetio Asset Sync',
+    });
+  }
+
   if (vehicle.campaign_id && vehicle.campaign_id !== 'CLEAN') {
     events.push({
       id: `${vehicle.id}-ev-1`,
@@ -641,7 +653,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   const apiBaseUrl =
     import.meta.env.VITE_API_URL || 'https://ai-safety-recall-system.onrender.com';
 
-  // Authenticated PROD profile binding (maps e.g. Dennis Enterprise Fleet -> 4de9bdf8-e561-416f-b570-0214c0ef49bb)
   const [authProfile, setAuthProfile] = useState<{
     profileId: string;
     organizationId: string;
@@ -790,6 +801,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   const [scanFeedbackBanner, setScanFeedbackBanner] = useState<string | null>(null);
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isDraggingCsv, setIsDraggingCsv] = useState(false);
+  const [uploadedCsvFile, setUploadedCsvFile] = useState<File | null>(null);
   const [uploadedCsvFileName, setUploadedCsvFileName] = useState<string | null>(null);
   const [isBulkScrubbingCsv, setIsBulkScrubbingCsv] = useState(false);
   const [bulkScrubProgress, setBulkScrubProgress] = useState<string>('');
@@ -902,16 +914,17 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                 : 0,
             miles_since_detection: item.miles_since_detection ?? 0,
             days_open: item.days_open ?? 0,
-            odometer_miles: item.odometer_miles ?? undefined,
+            odometer_miles: item.fleetio_meter_reading ?? item.odometer_miles ?? undefined,
             engine_state: item.engine_state || undefined,
             last_location: item.last_location || undefined,
+            fleetio_vehicle_id: item.fleetio_vehicle_id || undefined,
             telematics_provider: item.samsara_vehicle_id
               ? 'Samsara'
               : item.fleetio_vehicle_id
               ? 'Fleetio'
               : undefined,
             ecosystem_feeds: item.fleetio_vehicle_id
-              ? ['FLEETIO LIVE', 'NHTSA']
+              ? ['FLEETIO SYNCED', 'NHTSA']
               : normalizedStatus === 'OPEN'
               ? ['NHTSA', 'CUSTODY LOG']
               : ['NHTSA', 'VERIFIED'],
@@ -1077,7 +1090,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     fetchMonitoredVehicles();
   }, [fetchMonitoredVehicles]);
 
-  // Live Telemetry & Custody Pipeline Metrics (Feeds the 5-Stage Custody Stepper)
+  // Live Telemetry & Custody Pipeline Metrics
   const pipelineTelemetry = useMemo(() => {
     const totalUnits = vehicles.length;
     const inTransitUnits = vehicles.filter((v) => v.engine_state === 'IN-TRANSIT').length;
@@ -1113,9 +1126,9 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     () => [
       {
         step: 1,
-        title: 'VIN Match',
-        metric: `${pipelineTelemetry.totalUnits} Units • ${pipelineTelemetry.inTransitUnits} Active`,
-        hint: 'Ingest VINs via Samsara, Geotab, Fleetio, or CSV',
+        title: 'CSV / VIN Ingest',
+        metric: `${pipelineTelemetry.totalUnits} Units • 2-Way Sync`,
+        hint: 'Drop VIN CSV or sync Fleetio; duplicate-safe lookup provisions missing assets',
       },
       {
         step: 2,
@@ -1128,15 +1141,15 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       },
       {
         step: 3,
-        title: 'Shop Handoff',
+        title: 'Auto-WO Dispatch',
         metric: `${pipelineTelemetry.activeWorkOrders} WO Active`,
-        hint: 'Dispatch & track deduplicated Fleetio shop work orders',
+        hint: 'Auto-creates deduplicated Fleetio Safety Issues & shop Work Orders',
       },
       {
         step: 4,
-        title: 'Closeout',
+        title: 'Webhook Closeout',
         metric: `${pipelineTelemetry.scheduledCount} In Shop • ${pipelineTelemetry.clearedCount} Verified`,
-        hint: 'Verify webhook work-order closeout & clear liability',
+        hint: 'Completing the WO in Fleetio clears exposure to $0 automatically',
       },
       {
         step: 5,
@@ -1617,6 +1630,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
   const handleCsvFileSelected = (file?: File | null) => {
     if (!file) return;
+    setUploadedCsvFile(file);
     setUploadedCsvFileName(file.name);
     const reader = new FileReader();
     reader.onload = (ev) => {
@@ -1633,45 +1647,109 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
     setIsBulkScrubbingCsv(true);
     setActiveWorkflowStep(1);
-    const slug = getActiveFleetioSlug();
-    const batch = parsedRosterRows.slice(0, 25);
-    const importedVehicles: MonitoredVehicle[] = [];
-    let openUnitsCount = 0;
+    setBulkScrubProgress(
+      fleetioStatus.connected
+        ? 'Provisioning in Fleetio & auditing NHTSA...'
+        : 'Auditing VINs against NHTSA...'
+    );
 
-    for (let i = 0; i < batch.length; i++) {
-      setBulkScrubProgress(`Scrubbing NHTSA ${i + 1} / ${batch.length}...`);
-      const { vehicle } = await scrubSingleVinWithNhtsa(batch[i], i, slug);
-      if (vehicle.compliance_status === 'OPEN') {
-        openUnitsCount += 1;
+    const orgId = fleetioStatus.organization_id || resolveFleetioOrgId();
+
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      // Build a clean CSV file from either the uploaded .csv or pasted rows
+      let fileToSend = uploadedCsvFile;
+      if (!fileToSend) {
+        const lines = csvRawText
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean);
+        const hasHeader = lines[0]?.toLowerCase().includes('vin');
+        const normalizedCsv = hasHeader
+          ? lines.join('\n')
+          : ['unit_number,vin', ...parsedRosterRows.map((r, i) => `${r.unit || `UNIT-${101 + i}`},${r.vin}`)].join('\n');
+        fileToSend = new File([normalizedCsv], 'fleet-roster-upload.csv', {
+          type: 'text/csv',
+        });
       }
-      importedVehicles.push(vehicle);
-    }
 
-    if (importedVehicles.length > 0) {
-      setVehicles((prev) => [...importedVehicles, ...prev]);
-      const totalBatchExposure = openUnitsCount * 250000;
+      const formData = new FormData();
+      formData.append('file', fileToSend);
+      if (orgId) formData.append('organization_id', orgId);
+      const profId = authProfile?.profileId || user?.id;
+      if (profId) formData.append('profile_id', profId);
 
-      trackAction('fleet', 'fleet_csv_batch_scrubbed', {
+      const res = await fetch(`${apiBaseUrl}/api/v1/integrations/fleetio/import-csv`, {
+        method: 'POST',
+        body: formData,
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.detail || `HTTP ${res.status}`);
+      }
+
+      const result = await res.json();
+      const queuedCount = result.queued_count || parsedRosterRows.length;
+
+      trackAction('fleet', 'fleet_csv_batch_provisioned', {
         persona: activePersona,
         workflow_step: 1,
+        organization_id: orgId,
         file_name: uploadedCsvFileName || 'pasted_roster',
-        vin_count: importedVehicles.length,
-        open_recall_count: openUnitsCount,
-        liability_exposure_usd: totalBatchExposure,
+        vin_count: queuedCount,
+        fleetio_connected: fleetioStatus.connected,
       });
 
       setScanFeedbackBanner(
-        openUnitsCount > 0
-          ? `Roster Scrub Complete (${importedVehicles.length} VINs): ${openUnitsCount} unit(s) flagged with open federal NHTSA recalls ($${totalBatchExposure.toLocaleString()} exposure).`
-          : `Roster Scrub Complete (${importedVehicles.length} VINs): 0 open federal NHTSA recalls detected across uploaded units.`
+        fleetioStatus.connected
+          ? `2-Way Fleetio Sync Queued (${queuedCount} VINs): Duplicate-checking Fleetio assets, creating missing vehicles, auditing live NHTSA recalls, and dispatching shop Work Orders...`
+          : `NHTSA Custody Scrub Queued (${queuedCount} VINs): Auditing federal safety recalls and calculating punitive exposure. Connect Fleetio anytime to auto-dispatch Work Orders.`
       );
-    }
 
-    setIsBulkScrubbingCsv(false);
-    setBulkScrubProgress('');
-    setUploadedCsvFileName(null);
-    setCsvRawText('');
-    setIsImportOpen(false);
+      // Refresh Supabase table once background worker completes provisioning & NHTSA checks
+      setTimeout(() => {
+        fetchMonitoredVehicles();
+      }, 3500);
+      setTimeout(() => {
+        fetchMonitoredVehicles();
+      }, 8000);
+    } catch (err: any) {
+      console.warn('Backend /import-csv fallback to client NHTSA scrub:', err);
+      const slug = getActiveFleetioSlug();
+      const batch = parsedRosterRows.slice(0, 25);
+      const importedVehicles: MonitoredVehicle[] = [];
+      let openUnitsCount = 0;
+
+      for (let i = 0; i < batch.length; i++) {
+        setBulkScrubProgress(`Scrubbing NHTSA ${i + 1} / ${batch.length}...`);
+        const { vehicle } = await scrubSingleVinWithNhtsa(batch[i], i, slug);
+        if (vehicle.compliance_status === 'OPEN') {
+          openUnitsCount += 1;
+        }
+        importedVehicles.push(vehicle);
+      }
+
+      if (importedVehicles.length > 0) {
+        setVehicles((prev) => [...importedVehicles, ...prev]);
+        const totalBatchExposure = openUnitsCount * 250000;
+        setScanFeedbackBanner(
+          openUnitsCount > 0
+            ? `Roster Scrub Complete (${importedVehicles.length} VINs): ${openUnitsCount} unit(s) flagged with open federal NHTSA recalls ($${totalBatchExposure.toLocaleString()} exposure).`
+            : `Roster Scrub Complete (${importedVehicles.length} VINs): 0 open federal NHTSA recalls detected across uploaded units.`
+        );
+      }
+    } finally {
+      setIsBulkScrubbingCsv(false);
+      setBulkScrubProgress('');
+      setUploadedCsvFile(null);
+      setUploadedCsvFileName(null);
+      setCsvRawText('');
+      setIsImportOpen(false);
+    }
   };
 
   const handleCopyUnderwriterLink = () => {
@@ -1831,9 +1909,12 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               NHTSA Custody Active
             </span>
             {fleetioStatus.connected && (
-              <span className="inline-flex items-center gap-1.5 text-sky-300 text-[11px] font-mono bg-sky-950/60 border border-sky-700/70 px-2.5 py-0.5 rounded-full">
+              <span
+                className="inline-flex items-center gap-1.5 text-sky-300 text-[11px] font-mono bg-sky-950/60 border border-sky-700/70 px-2.5 py-0.5 rounded-full"
+                title="CSV uploads auto-provision missing Fleetio vehicles, dispatch Work Orders, and close exposure via webhook"
+              >
                 <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
-                Fleetio Connected
+                Fleetio 2-Way Sync Active
               </span>
             )}
             {resolvedFleetInfo.referringBroker && (
@@ -1847,7 +1928,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             {resolvedFleetInfo.companyName}
           </h1>
           <p className="text-slate-400 text-xs sm:text-sm mt-1">
-            Live NHTSA VIN recall tracking, shop work-order closeout, and underwriter-ready custody proof.
+            Live NHTSA VIN recall tracking, zero-entry Fleetio asset provisioning, shop work-order closeout, and underwriter-ready custody proof.
           </p>
         </div>
 
@@ -1885,7 +1966,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       <div className="rounded-xl bg-slate-900/85 border border-slate-800 p-3 font-mono text-xs">
         <div className="flex items-center justify-between mb-2.5 px-1">
           <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-            Telemetry-to-Wrench Custody Pipeline (Click Stage to Filter)
+            Zero-Entry Custody Pipeline: CSV / Fleetio Ingest → Auto-Provision → NHTSA Audit → Webhook Closeout
           </span>
           {statusFilter !== 'ALL' && (
             <button
@@ -1958,13 +2039,23 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         <div className="p-3.5 rounded-xl bg-cyan-950/60 border border-cyan-500/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs font-mono text-cyan-200">
           <span>{scanFeedbackBanner}</span>
           <div className="flex items-center gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={() => handleOpenPricing('post_vin_scan_banner')}
-              className="px-3 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold cursor-pointer"
-            >
-              Start Continuous Custody →
-            </button>
+            {!fleetioStatus.connected ? (
+              <button
+                type="button"
+                onClick={handleConnectFleetio}
+                className="px-3 py-1 rounded bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold cursor-pointer"
+              >
+                Connect Fleetio to Dispatch WO →
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => handleOpenPricing('post_vin_scan_banner')}
+                className="px-3 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold cursor-pointer"
+              >
+                Start Continuous Custody →
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setScanFeedbackBanner(null)}
@@ -2130,9 +2221,15 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                     });
                     setIsImportOpen(true);
                   }}
-                  className="px-2.5 py-1 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-xs font-bold font-mono rounded border border-emerald-500/50 transition cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-xs font-bold font-mono rounded border border-emerald-500/50 transition cursor-pointer"
+                  title="Upload CSV roster to auto-provision vehicles in Fleetio, audit NHTSA recalls, and dispatch Work Orders"
                 >
-                  + Drop Roster (.CSV)
+                  <span>+ Drop Roster (.CSV)</span>
+                  {fleetioStatus.connected && (
+                    <span className="px-1 py-0.2 bg-emerald-400/20 text-emerald-200 rounded text-[9px] uppercase">
+                      2-Way
+                    </span>
+                  )}
                 </button>
               </div>
             </div>
@@ -2155,7 +2252,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
           </div>
 
           <div className="mt-4 pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400 font-mono">
-            <span>VINs + Telemetry + Shop Closeout</span>
+            <span>Zero-Entry CSV → Fleetio Assets + NHTSA + WO Closeout</span>
             <button
               type="button"
               onClick={() => handleOpenPricing('capacity_card_upgrade')}
@@ -2438,12 +2535,13 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                                 })
                               }
                               className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-cyan-300 rounded text-[11px] font-mono border border-slate-700 transition"
-                              title="Open Shop Work Order in Fleetio"
+                              title="Open Shop Work Order in Fleetio — marking Completed clears exposure automatically"
                             >
                               {vehicle.work_order_id} ↗
                             </a>
                           ) : (
-                            vehicle.compliance_status === 'OPEN' && (
+                            vehicle.compliance_status === 'OPEN' &&
+                            (fleetioStatus.connected ? (
                               <button
                                 type="button"
                                 disabled={isDispatching}
@@ -2454,7 +2552,17 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                                 <Wrench className="w-3 h-3" />
                                 <span>{isDispatching ? 'Dispatching...' : 'Dispatch WO →'}</span>
                               </button>
-                            )
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={handleConnectFleetio}
+                                className="px-2.5 py-1 bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 font-bold rounded text-[11px] font-mono border border-sky-500/50 transition cursor-pointer flex items-center gap-1"
+                                title="Connect Fleetio OAuth to auto-dispatch shop Work Orders"
+                              >
+                                <Wrench className="w-3 h-3" />
+                                <span>Connect Fleetio →</span>
+                              </button>
+                            ))
                           )}
 
                           <button
@@ -2699,20 +2807,27 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         </div>
       )}
 
-      {/* Modal 2: Drag-and-Drop Fleet Roster Uploader with Live NHTSA Batch Scrub */}
+      {/* Modal 2: Two-Way Fleetio Provisioning & NHTSA Roster Uploader */}
       {isImportOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-          <div className="bg-slate-900 border border-emerald-500/40 rounded-xl max-w-xl w-full p-6 shadow-2xl space-y-4">
+          <div className="bg-slate-900 border border-emerald-500/40 rounded-xl max-w-2xl w-full p-6 shadow-2xl space-y-4">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <span className="text-[10px] font-mono uppercase tracking-wider text-emerald-400 font-bold">
-                  Instant Federal NHTSA Batch Scrub
-                </span>
-                <h3 className="text-lg font-bold text-white">
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-emerald-400 font-bold">
+                    Zero-Entry Two-Way Onboarding Engine
+                  </span>
+                  {fleetioStatus.connected && (
+                    <span className="px-2 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-700/70 text-[10px] font-mono font-bold">
+                      Fleetio REST API Linked
+                    </span>
+                  )}
+                </div>
+                <h3 className="text-lg font-bold text-white mt-0.5">
                   Upload or Paste Fleet VIN Roster (.CSV)
                 </h3>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Auto-detects VIN, Unit #, Terminal, and Division columns from Fleetio, Samsara, Geotab, or DOT spreadsheets and checks live federal NHTSA recalls.
+                  Drop a single roster CSV to automatically create missing vehicles in Fleetio, audit live NHTSA federal recalls, and dispatch shop Work Orders.
                 </p>
               </div>
               <button
@@ -2723,6 +2838,34 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               >
                 ✕
               </button>
+            </div>
+
+            {/* 4-Step Automation Story Grid */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10px] font-mono">
+              <div className="bg-slate-950/90 border border-slate-800 rounded-lg p-2.5">
+                <div className="text-cyan-400 font-bold">01 // VIN MATCH</div>
+                <div className="text-slate-400 font-sans mt-0.5">
+                  Duplicate-safe lookup prevents duplicate Fleetio assets.
+                </div>
+              </div>
+              <div className="bg-slate-950/90 border border-slate-800 rounded-lg p-2.5">
+                <div className="text-sky-400 font-bold">02 // PROVISION</div>
+                <div className="text-slate-400 font-sans mt-0.5">
+                  Missing vehicles auto-created in Fleetio with specs &amp; miles.
+                </div>
+              </div>
+              <div className="bg-slate-950/90 border border-slate-800 rounded-lg p-2.5">
+                <div className="text-amber-400 font-bold">03 // AUTO-WO</div>
+                <div className="text-slate-400 font-sans mt-0.5">
+                  Live NHTSA hits inject Safety Issues &amp; Work Orders.
+                </div>
+              </div>
+              <div className="bg-slate-950/90 border border-slate-800 rounded-lg p-2.5">
+                <div className="text-emerald-400 font-bold">04 // CLOSEOUT</div>
+                <div className="text-slate-400 font-sans mt-0.5">
+                  Mechanic WO completion clears exposure to $0 via webhook.
+                </div>
+              </div>
             </div>
 
             <div
@@ -2757,7 +2900,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                   : 'Drag & drop your fleet .CSV file here, or click to browse'}
               </p>
               <p className="text-[11px] text-slate-500 mt-1">
-                Scrubs up to 25 VINs per batch directly against live NHTSA vPIC &amp; Safety Recall APIs
+                Accepts unit_number, vin, year, make, model, fleetio_meter_reading
               </p>
             </div>
 
@@ -2766,14 +2909,17 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                 <span className="text-slate-400">Or paste CSV / spreadsheet rows:</span>
                 <span className="text-emerald-400 font-bold">
                   {parsedRosterRows.length} unique VIN{parsedRosterRows.length === 1 ? '' : 's'} detected
-                  {parsedRosterRows.length > 25 ? ' (scrubbing first 25)' : ''}
                 </span>
               </div>
               <textarea
                 rows={5}
                 value={csvRawText}
-                onChange={(e) => setCsvRawText(e.target.value)}
-                placeholder={`VIN, Unit#, Terminal, Division\n3AKJHHDR5KSKB7190, UNIT-501, Dallas Hub (TX), Southwest Division\n1FTBW2CM5KKA84112, UNIT-502, Chicago Terminal (IL), Midwest Division`}
+                onChange={(e) => {
+                  setUploadedCsvFile(null);
+                  setUploadedCsvFileName(null);
+                  setCsvRawText(e.target.value);
+                }}
+                placeholder={`unit_number,vin,year,make,model,fleetio_meter_reading\nUNIT-111,3AKJHHDR7KSKB7190,2019,FREIGHTLINER,CASCADIA,418920\nUNIT-112,1FTBW2CM5KKA84112,2019,FORD,TRANSIT 250,142310`}
                 className="w-full p-3 bg-slate-950 border border-slate-800 rounded-lg text-xs font-mono text-slate-200 placeholder-slate-600 focus:outline-none focus:border-emerald-500"
               />
             </div>
@@ -2800,11 +2946,13 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                   {isBulkScrubbingCsv ? (
                     <>
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>{bulkScrubProgress || 'Scrubbing NHTSA...'}</span>
+                      <span>{bulkScrubProgress || 'Provisioning & Auditing...'}</span>
                     </>
                   ) : (
                     <span>
-                      Run Live NHTSA Scrub ({Math.min(25, parsedRosterRows.length)} VINs)
+                      {fleetioStatus.connected
+                        ? `Provision in Fleetio & Audit (${parsedRosterRows.length} VINs)`
+                        : `Run Live NHTSA Audit (${parsedRosterRows.length} VINs)`}
                     </span>
                   )}
                 </button>
