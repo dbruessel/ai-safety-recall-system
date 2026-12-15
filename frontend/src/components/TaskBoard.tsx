@@ -23,6 +23,7 @@ import { trackEvent, trackAction, captureOutboundLead, getSessionAttribution, in
 import { exportLossControlPdf, PdfVehicleTask } from '../utils/exportLossControlPdf';
 import { PricingUpgradeModal } from './PricingUpgradeModal';
 import { StickyActivateBanner } from './StickyActivateBanner';
+import { PortalConciergeChat } from './PortalConciergeChat';
 
 export interface CustodyAuditEvent {
   id: string;
@@ -3556,6 +3557,28 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         isOpen={isPricingOpen}
         onClose={() => setIsPricingOpen(false)}
         portal="fleet"
+      />
+
+      <PortalConciergeChat
+        portal="fleet"
+        companyName={resolvedFleetInfo.companyName}
+        isPaid={isPaidFleet}
+        isPilotOffer={isPilotOffer}
+        openRecallCount={pipelineTelemetry.openCount}
+        exposureUsd={filteredExposure}
+        onOpenPricing={(source, startCheckout) =>
+          openFleetPricingModal(source, Boolean(startCheckout))
+        }
+        onTriggerAction={(actionKey) => {
+          if (actionKey === 'dispatch_wo') {
+            handleRemediateInFleetio();
+          } else if (actionKey === 'scrub_vins') {
+            setIsIngestionExpanded(true);
+            ingestionHubRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          } else if (actionKey === 'export_packet') {
+            void handleExportLossControlPDF();
+          }
+        }}
       />
     </div>
   );
