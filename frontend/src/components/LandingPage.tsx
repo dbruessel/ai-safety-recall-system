@@ -4,6 +4,7 @@ import {
   captureOutboundLead,
   getSessionAttribution,
   trackEvent,
+  trackAction,
   initEngagementFlushListeners,
 } from '../utils/telemetry';
 import {
@@ -312,6 +313,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       observer.observe(pricingEl);
       return () => observer.disconnect();
     }
+
+    if (fallbackParams.get('checkout') === 'success') {
+      const successTier = fallbackParams.get('tier') || 'unknown';
+      void trackAction('landing', 'checkout_completed', {
+        is_high_intent: true,
+        plan_id: successTier,
+        persona: activePersona,
+        checkout_status: 'success',
+      });
+    }
   }, []);
 
   useEffect(() => {
@@ -582,18 +593,45 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         : '';
     const targetAccount = rawAccount || fallbackCompany || 'Prospective Commercial Fleet';
 
+    const vinPortalContext =
+      effectiveAuditPersona === 'broker'
+        ? 'broker'
+        : effectiveAuditPersona === 'fleet'
+        ? 'fleet'
+        : 'landing';
+
+    const vinMetadata = {
+      is_high_intent: true,
+      vin_count: vinsToAudit.length,
+      total_detected_vins: uniqueVins.length,
+      gated_vin_count: truncated,
+      persona: effectiveAuditPersona,
+      account_name: targetAccount,
+      brokerage_name: targetBroker || 'direct',
+      export_pdf: exportPdfImmediately,
+      vin_last4_list: vinsToAudit.map((v) => v.slice(-4)),
+    };
+
     trackEvent({
       event: 'vin_audit_submitted',
       portal: 'landing',
-      metadata: {
-        is_high_intent: true,
-        vin_count: vinsToAudit.length,
-        total_detected_vins: uniqueVins.length,
-        gated_vin_count: truncated,
-        account_name: targetAccount,
-        brokerage_name: targetBroker || 'direct',
-        export_pdf: exportPdfImmediately,
-      },
+      metadata: vinMetadata,
+    });
+
+    // Emit dedicated VIN check / scan signals so landing, fleet, and broker journeys all record intent
+    void trackAction('landing', 'vin_audit_submitted', {
+      ...vinMetadata,
+      route_context: '/home',
+    });
+    void trackAction('fleet', 'fleet_single_vin_checked', {
+      ...vinMetadata,
+      route_context: '/home_to_fleet',
+      active_portal_context: vinPortalContext,
+    });
+    void trackAction('broker', 'live_vin_scanned', {
+      ...vinMetadata,
+      route_context: '/home_to_broker',
+      active_portal_context: vinPortalContext,
     });
 
     try {
@@ -662,6 +700,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     try {
       const text = await file.text();
       const extracted = extractSmartVinsFromText(text);
+      void trackAction('fleet', 'fleet_csv_batch_scrubbed', {
+        is_high_intent: true,
+        file_name: file.name,
+        file_size_bytes: file.size,
+        detected_vin_count: extracted.length,
+        persona: effectiveAuditPersona,
+      });
       if (extracted.length > 0) {
         setPastedText(extracted.join('\n'));
       } else {
@@ -784,6 +829,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   };
 
   const handleTierCheckout = async (tier: PricingTier) => {
+    const activeAttr = getActiveCampaignAttribution();
+    const effectivePrice =
+      tier.id === 'growth' && activeAttr.isCampaignG ? '$99' : tier.price;
+
+    void trackAction('landing', 'plan_tier_selected', {
+      is_high_intent: true,
+      plan_id: tier.backendTierId || tier.id,
+      ui_plan_id: tier.id,
+      plan_name: tier.name,
+      price: effectivePrice,
+      persona: activePersona,
+      utm_campaign: activeAttr.utm_campaign || undefined,
+    });
+
     if (tier.id === 'custom_enterprise') {
       handleOpenBooking('custom_enterprise_card');
       return;
@@ -805,6 +864,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       '';
 
     if (!resolvedEmail || !resolvedEmail.includes('@')) {
+      void trackAction('landing', 'pricing_modal_opened', {
+        is_high_intent: true,
+        plan_id: tier.backendTierId || tier.id,
+        ui_plan_id: tier.id,
+        plan_name: tier.name,
+        price: tier.price,
+        persona: activePersona,
+        source: 'missing_identity_checkout_modal',
+      });
       setPendingCheckoutTier(tier);
       return;
     }
