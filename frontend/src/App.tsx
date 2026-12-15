@@ -19,7 +19,11 @@ import { SamsaraDocs } from './components/SamsaraDocs';
 import { PrivacyPolicy } from './components/PrivacyPolicy';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { exportLossControlPdf } from './utils/exportLossControlPdf';
-import { trackEvent } from './utils/telemetry';
+import {
+  trackEvent,
+  initEngagementFlushListeners,
+  type TelemetryPortal,
+} from './utils/telemetry';
 import { createClient } from '@supabase/supabase-js';
 
 // Safe inline Supabase client initialization
@@ -152,6 +156,17 @@ const MainApp: React.FC = () => {
     () => clientFleetParam || null
   );
 
+  // Allow invite-flow guests into their isolated fleet workspace
+  const isAuthenticated =
+    Boolean(user?.email) || demoAuthenticated || isDemoPath || isClientInvitePath;
+
+  const resolveActivePortal = (): TelemetryPortal => {
+    if (isEvidenceLockerPath || isUnderwriterPortalPath) return 'evidence_locker';
+    if (!isAuthenticated) return 'landing';
+    if (activeView === 'broker_portal' && !auditingFleetId) return 'broker';
+    return 'fleet';
+  };
+
   // Modal display states for header controls
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [isFleetioModalOpen, setIsFleetioModalOpen] = useState(false);
@@ -219,6 +234,27 @@ const MainApp: React.FC = () => {
     }
     return 'Vanguard Freight Lines';
   };
+
+  // Initialize active dwell & exit/visibility flush listeners and keep current portal synced
+  useEffect(() => {
+    const currentPortal = resolveActivePortal();
+    initEngagementFlushListeners(currentPortal);
+    void trackEvent({
+      event: 'portal_view_active',
+      portal: currentPortal,
+      metadata: {
+        pathname: window.location.pathname,
+        auditing_fleet_id: auditingFleetId || null,
+        is_authenticated: isAuthenticated,
+      },
+    });
+  }, [
+    isAuthenticated,
+    activeView,
+    auditingFleetId,
+    isEvidenceLockerPath,
+    isUnderwriterPortalPath,
+  ]);
 
   // Keep optional integration states synchronized whenever auditing fleet changes
   useEffect(() => {
@@ -514,10 +550,6 @@ const MainApp: React.FC = () => {
   if (isAcceptInvitePath) {
     return <AcceptInvite />;
   }
-
-  // Allow invite-flow guests into their isolated fleet workspace
-  const isAuthenticated =
-    Boolean(user?.email) || demoAuthenticated || isDemoPath || isClientInvitePath;
 
   const effectiveTier =
     isDemoPath || isClientInvitePath

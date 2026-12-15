@@ -1,6 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../supabaseClient';
-import { captureOutboundLead, getSessionAttribution, trackEvent } from '../utils/telemetry';
+import {
+  captureOutboundLead,
+  getSessionAttribution,
+  trackEvent,
+  initEngagementFlushListeners,
+} from '../utils/telemetry';
 import {
   exportLossControlPdf,
   parseVinBatch,
@@ -199,6 +204,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     } catch {
       // Ignore storage restrictions
     }
+
+    initEngagementFlushListeners('landing');
 
     trackEvent({
       event: 'landing_opened',

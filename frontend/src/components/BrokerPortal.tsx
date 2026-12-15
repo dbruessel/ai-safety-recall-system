@@ -33,7 +33,7 @@ import { PricingUpgradeModal } from "./PricingUpgradeModal";
 import { BrokerScheduleImportModal } from "./BrokerScheduleImportModal";
 import { StickyActivateBanner } from "./StickyActivateBanner";
 import { useAuth } from "../context/AuthContext";
-import { trackEvent, trackAction } from "../utils/telemetry";
+import { trackEvent, trackAction, initEngagementFlushListeners } from "../utils/telemetry";
 import { supabase } from "../supabaseClient";
 import {
   exportLossControlPdf,
@@ -419,6 +419,8 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     } catch {
       // Ignore storage restrictions
     }
+
+    initEngagementFlushListeners("broker");
 
     trackEvent({
       event: "sandbox_opened",

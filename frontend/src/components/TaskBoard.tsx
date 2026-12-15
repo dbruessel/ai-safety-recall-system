@@ -19,7 +19,7 @@ import {
   CheckCircle2,
   Circle,
 } from 'lucide-react';
-import { trackEvent, trackAction, captureOutboundLead, getSessionAttribution } from '../utils/telemetry';
+import { trackEvent, trackAction, captureOutboundLead, getSessionAttribution, initEngagementFlushListeners } from '../utils/telemetry';
 import { exportLossControlPdf, PdfVehicleTask } from '../utils/exportLossControlPdf';
 import { PricingUpgradeModal } from './PricingUpgradeModal';
 import { StickyActivateBanner } from './StickyActivateBanner';
@@ -1178,6 +1178,8 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     ) {
       sessionStorage.setItem('rl_prospect_company', resolvedFleetInfo.companyName);
     }
+
+    initEngagementFlushListeners('fleet');
 
     captureOutboundLead('fleet', 'Fleet Workspace Click').then(({ email }) => {
       if (email) {
