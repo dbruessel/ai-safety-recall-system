@@ -733,7 +733,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     customerCompany: string
   ) => {
     const activeAttr = getActiveCampaignAttribution();
-    const campaignActive = activeAttr.isCampaignG;
     const isBrokerOffer = tier.id === 'broker' || tier.backendTierId === 'broker';
     const backendTier = (tier.backendTierId || tier.id) as 'growth' | 'enterprise' | 'broker';
 
@@ -749,9 +748,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         {
           email: cleanEmail,
           brokerage_name: cleanCompany,
-          portfolio_size: `Landing Checkout: ${tier.name} (${
-            campaignActive ? '$99 intro' : tier.price
-          })${activeAttr.referringBroker ? ` [via ${activeAttr.referringBroker}]` : ''}`,
+          portfolio_size: `Landing Checkout: ${tier.name} (${tier.price})${activeAttr.referringBroker ? ` [via ${activeAttr.referringBroker}]` : ''}`,
         },
         { onConflict: 'email' }
       );
@@ -764,7 +761,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             plan_id: backendTier,
             ui_plan_id: tier.id,
             plan_name: tier.name,
-            price: campaignActive ? '$99' : tier.price,
+            price: tier.price,
             prospect_email: cleanEmail,
             prospect_company: cleanCompany,
             customer_email: cleanEmail,
@@ -794,12 +791,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           tier: backendTier,
           ui_plan: tier.id,
           company_name: cleanCompany,
-          utm_campaign: activeAttr.utm_campaign || (campaignActive ? CAMPAIGN_G_ID : undefined),
-          campaign: activeAttr.utm_campaign || (campaignActive ? CAMPAIGN_G_ID : undefined),
+          utm_campaign: activeAttr.utm_campaign || undefined,
+          campaign: activeAttr.utm_campaign || undefined,
           utm_source: activeAttr.utm_source || undefined,
           utm_medium: activeAttr.utm_medium || undefined,
           referring_broker: activeAttr.referringBroker || undefined,
-          offer_type: campaignActive ? 'fleet_intro_99' : undefined,
+          offer_type: undefined,
           success_url: successUrl,
           cancel_url: `${window.location.origin}?checkout=cancel`,
         }),
@@ -831,8 +828,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
   const handleTierCheckout = async (tier: PricingTier) => {
     const activeAttr = getActiveCampaignAttribution();
-    const effectivePrice =
-      tier.id === 'growth' && activeAttr.isCampaignG ? '$99' : tier.price;
+    const effectivePrice = tier.price;
 
     void trackAction('landing', 'plan_tier_selected', {
       is_high_intent: true,
@@ -888,17 +884,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       stripePriceId: import.meta.env.VITE_STRIPE_PRICE_STANDARD || '',
       name: 'Growth Fleet',
       subtitle: 'Core Custody & Recall Tracking',
-      price: attribution.isCampaignG ? '$99' : '$495',
-      billing: attribution.isCampaignG ? '/ 30-day pilot' : '/ mo',
-      badge: attribution.isCampaignG ? 'PILOT OFFER' : 'CHAIN OF CUSTODY',
-      badgeStyle: attribution.isCampaignG ? 'bg-emerald-400 text-slate-950' : undefined,
+      price: '$495',
+      billing: '/ mo',
+      badge: 'CHAIN OF CUSTODY',
       color: 'border-slate-800 bg-slate-900/50',
-      buttonText: attribution.isCampaignG
-        ? 'Activate $99 30-Day Pilot →'
-        : 'Start Custody Tracking ($495/mo)',
-      buttonStyle: attribution.isCampaignG
-        ? 'bg-emerald-400 text-slate-950 hover:bg-emerald-300 font-bold'
-        : 'bg-slate-800 text-slate-200 hover:bg-slate-700 font-bold',
+      buttonText: 'Start Custody Tracking ($495/mo)',
+      buttonStyle: 'bg-slate-800 text-slate-200 hover:bg-slate-700 font-bold',
       features: [
         'Up to 100 Monitored Power Units',
         'Continuous NHTSA Recall Detection & Timestamps',
@@ -984,13 +975,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             '$100/mo credit per active fleet ($0/mo at 10 fleets) — built for renewals, BOR pitches & underwriting proof.',
           targetTier: pricingTiers[2],
         }
-      : attribution.isCampaignG
-      ? {
-          tierName: '30-Day Full Custody Pilot ($99 flat)',
-          detail:
-            'Immediate 24/7 NHTSA monitoring for up to 100 power units + unwatermarked Underwriter Custody PDFs.',
-          targetTier: pricingTiers[0],
-        }
+
       : {
           tierName: 'Enterprise Fleet ($1,450/mo) / Growth Fleet ($495/mo)',
           detail:
@@ -1208,9 +1193,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               onClick={() => scrollToPricing(activePersona, 'hero_compare_tiers')}
               className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-300 border border-amber-500/40 font-bold transition cursor-pointer"
             >
-              {attribution.isCampaignG
-                ? 'Activate $99 Pilot or Compare Plans ↓'
-                : 'Compare Plans ($495–$1,450) ↓'}
+              Compare Plans ($495–$1,450) ↓
             </button>
           </div>
         </div>

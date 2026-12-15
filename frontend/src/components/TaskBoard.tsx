@@ -1001,9 +1001,9 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
   const openFleetPricingModal = useCallback(
     (source: string, startCheckoutSession = false) => {
-      const targetPlanId = isPilotOffer ? 'growth' : 'enterprise';
-      const targetPlanName = isPilotOffer ? 'Growth Fleet (Pilot)' : 'Enterprise Fleet';
-      const targetPrice = isPilotOffer ? '$99' : '$1,450';
+      const targetPlanId = 'enterprise';
+      const targetPlanName = 'Enterprise Fleet';
+      const targetPrice = '$1,450';
 
       void trackAction('fleet', 'pricing_modal_opened', {
         is_high_intent: true,
@@ -2456,7 +2456,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               onClick={() => openFleetPricingModal('exposure_banner_cta', true)}
               className="whitespace-nowrap px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-emerald-300 border border-emerald-600/60 rounded-lg text-xs font-bold transition cursor-pointer font-mono"
             >
-              {isPilotOffer ? 'Activate $99 Pilot →' : 'See Custody Plans →'}
+              See Custody Plans →
             </button>
           </div>
         </div>
@@ -2573,7 +2573,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               onClick={() => openFleetPricingModal('capacity_card_upgrade', false)}
               className="text-emerald-400 hover:text-emerald-300 font-semibold cursor-pointer bg-transparent border-0 p-0 text-xs"
             >
-              {isPilotOffer ? 'Activate $99 Pilot ↗' : 'Compare Plans ($495+) ↗'}
+              Compare Plans ($495+) ↗
             </button>
           </div>
         </div>
@@ -2726,7 +2726,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                         onClick={() => openFleetPricingModal('post_sync_tracker_cta', true)}
                         className="px-3 py-1 rounded bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-bold text-[11px] whitespace-nowrap cursor-pointer"
                       >
-                        {isPilotOffer ? 'Activate $99 Monitoring →' : 'Lock In 24/7 Monitoring →'}
+                        Lock In 24/7 Monitoring →
                       </button>
                     )}
                   </div>
