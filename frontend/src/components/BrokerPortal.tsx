@@ -32,6 +32,7 @@ import { FleetioIntegrationModal } from "./FleetioIntegrationModal";
 import { PricingUpgradeModal } from "./PricingUpgradeModal";
 import { BrokerScheduleImportModal } from "./BrokerScheduleImportModal";
 import { StickyActivateBanner } from "./StickyActivateBanner";
+import { PortalConciergeChat } from "./PortalConciergeChat";
 import { useAuth } from "../context/AuthContext";
 import { trackEvent, trackAction, initEngagementFlushListeners } from "../utils/telemetry";
 import { supabase } from "../supabaseClient";
@@ -2903,6 +2904,28 @@ ${displayBrokerageName}`
         isOpen={isPricingOpen}
         onClose={() => setIsPricingOpen(false)}
         portal="broker"
+      />
+
+      <PortalConciergeChat
+        portal="broker"
+        companyName={displayBrokerageName}
+        isPaid={isPaidActive}
+        isPilotOffer={isPilotOffer}
+        openRecallCount={inspectedAccount?.openRecalls || 0}
+        exposureUsd={inspectedAccount?.financialExposureUsd || totalFinancialExposure}
+        selectedAccountName={inspectedAccount?.name}
+        onOpenPricing={(source, startCheckout) =>
+          openPricingWithTelemetry(source, { startCheckoutSession: Boolean(startCheckout) })
+        }
+        onTriggerAction={(actionKey) => {
+          if (actionKey === "export_packet" && inspectedAccount) {
+            handleExportUnderwriterPacket(inspectedAccount, "underwriter_tab");
+          } else if (actionKey === "import_schedule") {
+            setIsScheduleImportOpen(true);
+          } else if (actionKey === "scrub_vins") {
+            setIsVinScrubModalOpen(true);
+          }
+        }}
       />
     </div>
   );
