@@ -1,6 +1,8 @@
 import base64
 import csv
 from datetime import datetime, timezone, timedelta
+import hashlib
+import hmac
 import io
 import json
 import logging
@@ -37,6 +39,24 @@ def _valid_uuid_or_none(val: Optional[str]) -> Optional[str]:
         return None
     cleaned = str(val).strip()
     return cleaned if UUID_REGEX.match(cleaned) else None
+
+
+def _get_fleetio_webhook_secret() -> str:
+    return os.getenv("FLEETIO_WEBHOOK_SECRET", "").strip()
+
+
+def _verify_fleetio_signature(raw_body: bytes, signature_header: Optional[str], secret: str) -> bool:
+    if not secret or not signature_header:
+        return False
+    expected_hex = hmac.new(
+        secret.encode("utf-8"),
+        raw_body,
+        hashlib.sha256,
+    ).hexdigest()
+    provided = signature_header.strip()
+    if provided.lower().startswith("sha256="):
+        provided = provided.split("=", 1)[1].strip()
+    return hmac.compare_digest(expected_hex, provided.lower())
 
 
 # =====================================================================
@@ -836,8 +856,14 @@ async def fleetio_webhook_listener(
     request: Request,
     background_tasks: BackgroundTasks
 ):
+    raw_body = await request.body()
+    sig_header = request.headers.get("X-Fleetio-Webhook-Signature")
+    if not _verify_fleetio_signature(raw_body, sig_header, _get_fleetio_webhook_secret()):
+        logger.warning("Rejected Fleetio webhook: invalid or missing X-Fleetio-Webhook-Signature.")
+        raise HTTPException(status_code=401, detail="Invalid webhook signature")
+
     try:
-        payload = await request.json()
+        payload = json.loads(raw_body.decode("utf-8"))
         event_type = str(payload.get("event") or "").lower()
         data = payload.get("payload") or payload.get("data") or payload
         supabase = get_supabase_client()
@@ -903,11 +929,19 @@ async def fleetio_webhook_listener(
             wo_identifier = str(data.get("number") or data.get("id", ""))
 
             if is_completed and wo_identifier:
-                supabase.table("monitored_vehicles").update({
-                    "compliance_status": "CLEARED",
-                    "punitive_exposure": 0,
-                    "remedy_logistics": f"Closed in Fleetio (WO #{wo_identifier})",
-                }).ilike("work_order_id", f"%{wo_identifier}%").execute()
+                update_query = (
+                    supabase.table("monitored_vehicles")
+                    .update({
+                        "compliance_status": "CLEARED",
+                        "punitive_exposure": 0,
+                        "remedy_logistics": f"Closed in Fleetio (WO #{wo_identifier})",
+                    })
+                    .ilike("work_order_id", f"%{wo_identifier}%")
+                )
+                valid_org_uuid = _valid_uuid_or_none(resolved_org_id)
+                if valid_org_uuid:
+                    update_query = update_query.eq("organization_id", valid_org_uuid)
+                update_query.execute()
 
                 logger.info(f"Fleetio Webhook: Work Order #{wo_identifier} marked {status_name}. Cleared punitive exposure.")
                 return {"received": True, "action": "liability_cleared"}
@@ -944,6 +978,8 @@ async def fleetio_webhook_listener(
                 return {"received": True, "action": "work_order_reopened"}
 
         return {"received": True, "action": "ignored"}
+    except HTTPException:
+        raise
     except Exception as err:
         logger.error(f"Error handling Fleetio webhook: {err}", exc_info=True)
         return {"received": True}
