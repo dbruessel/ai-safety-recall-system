@@ -1,9 +1,11 @@
 // src/utils/telemetry.ts
 import { supabase } from '../supabaseClient';
 
+export type TelemetryPortal = 'broker' | 'fleet' | 'evidence_locker' | 'landing';
+
 export interface TelemetryPayload {
   event: string;
-  portal: 'broker' | 'fleet' | 'evidence_locker' | 'landing';
+  portal: TelemetryPortal;
   metadata?: Record<string, any>;
 }
 
@@ -12,6 +14,11 @@ const ATTRIBUTION_STORAGE_KEY = 'rl_utm_attribution';
 const LOCAL_EVENT_LOG_KEY = 'rl_telemetry_events';
 const DEBUG_FLAG_KEY = 'rl_debug_tracking';
 const SESSION_START_KEY = 'rl_session_start_ms';
+const ACTIVE_DWELL_KEY = 'rl_active_dwell_ms';
+const LAST_ACTIVE_TICK_KEY = 'rl_last_active_tick_ms';
+const PORTAL_DWELL_KEY = 'rl_portal_dwell_ms';
+const LAST_EXIT_SENT_KEY = 'rl_last_exit_sent_ms';
+const CURRENT_PORTAL_KEY = 'rl_current_portal';
 
 const HIGH_INTENT_EVENTS = new Set([
   // Existing core events
@@ -82,18 +89,106 @@ function isDebugEnabled(): boolean {
   }
 }
 
-function getSessionDwellMs(): number {
+function getCurrentPortal(fallback?: TelemetryPortal): TelemetryPortal {
+  if (fallback) {
+    try {
+      sessionStorage.setItem(CURRENT_PORTAL_KEY, fallback);
+    } catch {
+      // Ignore storage errors
+    }
+    return fallback;
+  }
+
+  try {
+    const stored = sessionStorage.getItem(CURRENT_PORTAL_KEY) as TelemetryPortal | null;
+    if (stored) return stored;
+  } catch {
+    // Ignore storage errors
+  }
+
+  if (typeof window !== 'undefined') {
+    const path = window.location.pathname.toLowerCase();
+    if (path.includes('broker')) return 'broker';
+    if (path.includes('fleet')) return 'fleet';
+    if (path.includes('evidence') || path.includes('locker')) return 'evidence_locker';
+  }
+  return 'landing';
+}
+
+function readPortalDwellMap(): Record<string, number> {
+  try {
+    const raw = sessionStorage.getItem(PORTAL_DWELL_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function syncActiveDwell(currentPortal?: TelemetryPortal): {
+  activeDwellMs: number;
+  totalDwellMs: number;
+  portalDwellMs: number;
+  portalDwellBreakdown: Record<string, number>;
+} {
   try {
     const now = Date.now();
-    const raw = sessionStorage.getItem(SESSION_START_KEY);
-    if (!raw) {
+    const activePortal = getCurrentPortal(currentPortal);
+
+    const sessionStartRaw = sessionStorage.getItem(SESSION_START_KEY);
+    const sessionStart = sessionStartRaw ? Number(sessionStartRaw) : now;
+    if (!sessionStartRaw) {
       sessionStorage.setItem(SESSION_START_KEY, String(now));
-      return 0;
     }
-    return Math.max(0, now - Number(raw));
+
+    let activeDwell = Number(sessionStorage.getItem(ACTIVE_DWELL_KEY) || '0');
+    const lastTickRaw = sessionStorage.getItem(LAST_ACTIVE_TICK_KEY);
+    const portalMap = readPortalDwellMap();
+
+    const isVisible = typeof document !== 'undefined' && document.visibilityState === 'visible';
+    const hasFocus =
+      typeof document !== 'undefined' && typeof document.hasFocus === 'function'
+        ? document.hasFocus()
+        : true;
+
+    if (lastTickRaw && isVisible && hasFocus) {
+      const lastTick = Number(lastTickRaw);
+      // Cap a single elapsed interval at 5 minutes to prevent huge jumps after sleep/hibernate
+      const delta = Math.max(0, Math.min(now - lastTick, 5 * 60 * 1000));
+      activeDwell += delta;
+      portalMap[activePortal] = (portalMap[activePortal] || 0) + delta;
+    }
+
+    sessionStorage.setItem(ACTIVE_DWELL_KEY, String(activeDwell));
+    sessionStorage.setItem(LAST_ACTIVE_TICK_KEY, String(now));
+    sessionStorage.setItem(PORTAL_DWELL_KEY, JSON.stringify(portalMap));
+
+    const roundedActive = Math.max(0, Math.round(activeDwell));
+    const totalDwellMs = Math.max(0, now - sessionStart);
+    const portalDwellMs = Math.max(0, Math.round(portalMap[activePortal] || 0));
+
+    const roundedBreakdown: Record<string, number> = {};
+    for (const [key, val] of Object.entries(portalMap)) {
+      roundedBreakdown[key] = Math.max(0, Math.round(Number(val) || 0));
+    }
+
+    return {
+      activeDwellMs: roundedActive,
+      totalDwellMs,
+      portalDwellMs,
+      portalDwellBreakdown: roundedBreakdown,
+    };
   } catch {
-    return 0;
+    return {
+      activeDwellMs: 0,
+      totalDwellMs: 0,
+      portalDwellMs: 0,
+      portalDwellBreakdown: {},
+    };
   }
+}
+
+function getSessionDwellMs(currentPortal?: TelemetryPortal): number {
+  return syncActiveDwell(currentPortal).activeDwellMs;
 }
 
 function detectBotSignal(attribution: Record<string, string>): {
@@ -224,7 +319,7 @@ export function getSessionAttribution(): Record<string, string> {
  * and upserts into Supabase `broker_leads` across any portal page.
  */
 export async function captureOutboundLead(
-  portal: 'broker' | 'fleet' | 'evidence_locker' | 'landing',
+  portal: TelemetryPortal,
   defaultSourceLabel = 'Outbound Click'
 ): Promise<{ email?: string; company?: string }> {
   const attribution = getSessionAttribution();
@@ -271,7 +366,7 @@ export async function captureOutboundLead(
  * Prevents duplicate rows if a user double-clicks within 1,500ms.
  */
 export async function trackAction(
-  portal: 'broker' | 'fleet' | 'evidence_locker' | 'landing',
+  portal: TelemetryPortal,
   event: string,
   metadata: Record<string, any> = {}
 ): Promise<void> {
@@ -292,7 +387,8 @@ export async function trackEvent({
   const debug = isDebugEnabled();
   const visitorId = getOrCreateVisitorId();
   const attribution = getSessionAttribution();
-  const dwellMs = getSessionDwellMs();
+  const { activeDwellMs, totalDwellMs, portalDwellMs, portalDwellBreakdown } =
+    syncActiveDwell(portal);
   const { botFiltered, botReason } = detectBotSignal(attribution);
   const isHighIntent = HIGH_INTENT_EVENTS.has(event) && !botFiltered;
   const timestamp = new Date().toISOString();
@@ -308,7 +404,11 @@ export async function trackEvent({
     metadata: {
       ...attribution,
       ...metadata,
-      dwell_ms: dwellMs,
+      dwell_ms: activeDwellMs,
+      active_dwell_ms: activeDwellMs,
+      total_dwell_ms: totalDwellMs,
+      portal_dwell_ms: portalDwellMs,
+      portal_dwell_breakdown: portalDwellBreakdown,
       bot_filtered: botFiltered,
       bot_reason: botReason,
       is_high_intent: isHighIntent,
@@ -354,10 +454,84 @@ export async function trackEvent({
           portal,
           metadata: {
             initial_event: event,
-            verified_dwell_ms: getSessionDwellMs(),
+            verified_dwell_ms: getSessionDwellMs(portal),
           },
         });
       }
     }, 2200);
   }
+}
+
+/**
+ * Registers visibilitychange, focus/blur, and pagehide listeners to accumulate
+ * active visible time and record a `session_engagement_recorded` event when a
+ * visitor leaves or backgrounds the tab.
+ */
+export function initEngagementFlushListeners(
+  defaultPortal: TelemetryPortal = 'landing'
+): void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  getCurrentPortal(defaultPortal);
+  syncActiveDwell(defaultPortal);
+
+  if ((window as any).__rlEngagementFlushBound) return;
+  (window as any).__rlEngagementFlushBound = true;
+
+  const flushEngagement = (reason: 'visibility_hidden' | 'pagehide') => {
+    const attribution = getSessionAttribution();
+    const { botFiltered } = detectBotSignal(attribution);
+    if (botFiltered) return;
+
+    const portal = getCurrentPortal(defaultPortal);
+    const { activeDwellMs, totalDwellMs, portalDwellMs, portalDwellBreakdown } =
+      syncActiveDwell(portal);
+
+    // Avoid noise on sub-second accidental hits
+    if (activeDwellMs < 1000) return;
+
+    const now = Date.now();
+    const lastSentRaw = sessionStorage.getItem(LAST_EXIT_SENT_KEY);
+    if (lastSentRaw) {
+      const [lastSentAtStr, lastSentDwellStr] = lastSentRaw.split(':');
+      const lastSentAt = Number(lastSentAtStr || '0');
+      const lastSentDwell = Number(lastSentDwellStr || '0');
+      if (now - lastSentAt < 1500 && Math.abs(activeDwellMs - lastSentDwell) < 1500) {
+        return;
+      }
+    }
+    sessionStorage.setItem(LAST_EXIT_SENT_KEY, `${now}:${activeDwellMs}`);
+
+    void trackEvent({
+      event: 'session_engagement_recorded',
+      portal,
+      metadata: {
+        flush_reason: reason,
+        active_dwell_ms: activeDwellMs,
+        total_dwell_ms: totalDwellMs,
+        portal_dwell_ms: portalDwellMs,
+        portal_dwell_breakdown: portalDwellBreakdown,
+      },
+    });
+  };
+
+  document.addEventListener('visibilitychange', () => {
+    const portal = getCurrentPortal(defaultPortal);
+    if (document.visibilityState === 'hidden') {
+      flushEngagement('visibility_hidden');
+    } else if (document.visibilityState === 'visible') {
+      syncActiveDwell(portal);
+    }
+  });
+
+  window.addEventListener('focus', () => {
+    syncActiveDwell(getCurrentPortal(defaultPortal));
+  });
+
+  window.addEventListener('blur', () => {
+    syncActiveDwell(getCurrentPortal(defaultPortal));
+  });
+
+  window.addEventListener('pagehide', () => {
+    flushEngagement('pagehide');
+  });
 }
