@@ -14,6 +14,7 @@ import {
   scrubVinsAndExportPdf,
 } from '../utils/exportLossControlPdf';
 import { StickyActivateBanner } from './StickyActivateBanner';
+import { PortalConciergeChat } from './PortalConciergeChat';
 
 const CAMPAIGN_G_ID = 'campaign_g_warm_brokers_pilot';
 const BOOKING_URL =
@@ -2135,6 +2136,31 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </div>
       )}
+      <PortalConciergeChat
+        portal={activePersona === 'fleet' ? 'fleet' : 'broker'}
+        companyName={
+          companyName.trim() ||
+          brokerageName.trim() ||
+          auditAccountName.trim() ||
+          'RecallLogic'
+        }
+        isPaid={false}
+        isPilotOffer={attribution.isCampaignG}
+        openRecallCount={auditSummary?.openUnits || 0}
+        exposureUsd={auditSummary?.totalExposure || 0}
+        selectedAccountName={auditAccountName.trim() || brokerageName.trim() || undefined}
+        onOpenPricing={(source) => scrollToPricing(activePersona, source)}
+        onTriggerAction={(actionKey) => {
+          if (actionKey === 'scrub_vins' || actionKey === 'import_schedule') {
+            jumpToPersonaAndAudit(activePersona);
+          } else if (actionKey === 'export_packet') {
+            scrollToPricing(activePersona, 'concierge_export_packet');
+          } else if (actionKey === 'dispatch_wo') {
+            jumpToPersonaAndAudit('fleet');
+          }
+        }}
+      />
+
     </div>
   );
 };
