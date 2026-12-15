@@ -356,6 +356,46 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
   const [teaserResult, setTeaserResult] = useState<TeaserAuditResult | null>(null);
   const [copiedTeaserLink, setCopiedTeaserLink] = useState<boolean>(false);
 
+  const openPricingWithTelemetry = useCallback(
+    (
+      source: string,
+      opts?: {
+        planId?: string;
+        planName?: string;
+        price?: string;
+        startCheckoutSession?: boolean;
+      }
+    ) => {
+      const resolvedPlanId = opts?.planId || "broker";
+      const resolvedPlanName = opts?.planName || "Brokerage Practice";
+      const resolvedPrice = opts?.price || "$995";
+
+      void trackAction("broker", "pricing_modal_opened", {
+        is_high_intent: true,
+        source,
+        plan_id: resolvedPlanId,
+        plan_name: resolvedPlanName,
+        price: resolvedPrice,
+      });
+
+      if (opts?.startCheckoutSession) {
+        void trackAction("broker", "checkout_session_started", {
+          is_high_intent: true,
+          source,
+          plan_id: resolvedPlanId,
+          ui_plan_id: resolvedPlanId,
+          plan_name: resolvedPlanName,
+          price: resolvedPrice,
+          prospect_email: leadEmail || user?.email || null,
+          prospect_company: leadBrokerage || null,
+        });
+      }
+
+      setIsPricingOpen(true);
+    },
+    [leadEmail, leadBrokerage, user?.email]
+  );
+
   const loadImportedSupabaseFleets = useCallback(async (): Promise<ClientAccount[]> => {
     try {
       const { data, error } = await supabase
@@ -822,7 +862,9 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
 
     if (!isPaidActive) {
       setTimeout(() => {
-        setIsPricingOpen(true);
+        openPricingWithTelemetry("acord_import_upgrade_prompt", {
+          startCheckoutSession: true,
+        });
       }, 600);
     }
   };
@@ -1395,13 +1437,18 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     const lockedCount = allVins.length - vinsToCheck.length;
 
     setQuickScrubNote("Checking NHTSA recall records for entered VINs...");
-    trackAction("broker", "vin_audit_submitted", {
+    const quickVinMeta = {
+      is_high_intent: true,
       brokerage_name: displayBrokerageName,
       account_name: inspectedAccount.name,
       vin_count: vinsToCheck.length,
       gated_vin_count: lockedCount,
+      vin_last4_list: vinsToCheck.map((v) => v.slice(-4)),
       source: "broker_workflow_inspector",
-    });
+    };
+
+    trackAction("broker", "vin_audit_submitted", quickVinMeta);
+    void trackAction("broker", "live_vin_scanned", quickVinMeta);
 
     const tasks = await scrubVinsAndExportPdf({
       vins: vinsToCheck,
@@ -1415,7 +1462,9 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       setQuickScrubNote(
         `Free sandbox previewed ${vinsToCheck.length} of ${allVins.length} VINs (${openCount} open recall(s) found; watermarked PDF exported). Activate Brokerage Practice to scrub all ${allVins.length} VINs.`
       );
-      setIsPricingOpen(true);
+      openPricingWithTelemetry("quick_vin_scrub_cap_gate", {
+        startCheckoutSession: true,
+      });
     } else {
       setQuickScrubNote(
         `Scrubbed ${vinsToCheck.length} VIN(s) for ${inspectedAccount.name}: ${openCount} open recall(s) found. ${
@@ -1423,7 +1472,9 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
         }`
       );
       if (!isPaidActive) {
-        setTimeout(() => setIsPricingOpen(true), 500);
+        setTimeout(() => {
+          openPricingWithTelemetry("quick_vin_scrub_preview");
+        }, 500);
       }
     }
   };
@@ -1453,6 +1504,17 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       return;
     }
 
+    void trackAction("broker", "plan_tier_selected", {
+      is_high_intent: true,
+      plan_id: "broker",
+      ui_plan_id: "broker",
+      plan_name: "Brokerage Practice",
+      price: "$995",
+      brokerage_name: cleanBrokerage,
+      portfolio_size: leadPortfolioSize,
+      source: "broker_lead_activation_form",
+    });
+
     trackAction("broker", "broker_lead_captured", {
       email: cleanEmail,
       brokerage_name: cleanBrokerage,
@@ -1476,7 +1538,12 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       setIsLeadModalOpen(false);
       setLeadSubmitted(false);
       if (!isPaidActive) {
-        setIsPricingOpen(true);
+        openPricingWithTelemetry("broker_lead_submitted_upgrade", {
+          planId: "broker",
+          planName: "Brokerage Practice",
+          price: "$995",
+          startCheckoutSession: true,
+        });
       }
     }, 1400);
   };
@@ -1496,12 +1563,18 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     setIsScrubbingVins(true);
     const targetAccount = scrubAccountName.trim() || "Prospective Commercial Account";
 
-    trackAction("broker", "vin_audit_submitted", {
+    const batchVinMeta = {
+      is_high_intent: true,
       brokerage_name: displayBrokerageName,
       account_name: targetAccount,
       vin_count: vinsToScrub.length,
       gated_vin_count: lockedCount,
-    });
+      vin_last4_list: vinsToScrub.map((v) => v.slice(-4)),
+      source: "25_vin_scrub_modal",
+    };
+
+    trackAction("broker", "vin_audit_submitted", batchVinMeta);
+    void trackAction("broker", "live_vin_scanned", batchVinMeta);
 
     try {
       const tasks = await scrubVinsAndExportPdf({
@@ -1530,7 +1603,9 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
           );
         }
         setTimeout(() => {
-          setIsPricingOpen(true);
+          openPricingWithTelemetry("25_vin_scrub_modal_preview", {
+            startCheckoutSession: lockedCount > 0,
+          });
         }, 500);
       }
     } finally {
@@ -1571,7 +1646,11 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
         isPaidActive={isPaidActive}
         isPilotOffer={isPilotOffer}
         exposedCount={actionNeededCount}
-        onActivateClick={() => setIsPricingOpen(true)}
+        onActivateClick={() =>
+          openPricingWithTelemetry("sticky_activate_banner", {
+            startCheckoutSession: true,
+          })
+        }
         className="-mx-6 md:-mx-8 mb-5"
       />
 
@@ -1720,6 +1799,11 @@ ${displayBrokerageName}`
               trackEvent({
                 event: "portfolio_pdf_exported",
                 portal: "broker",
+              });
+              void trackAction("broker", "pricing_modal_opened", {
+                is_high_intent: true,
+                source: "export_portfolio_pdf_cta",
+                brokerage_name: displayBrokerageName,
               });
               setIsLeadModalOpen(true);
             }}

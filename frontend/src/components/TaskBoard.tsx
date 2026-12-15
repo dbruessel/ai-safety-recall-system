@@ -998,6 +998,40 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     [vehicles, selectedAuditVehicleId]
   );
 
+  const openFleetPricingModal = useCallback(
+    (source: string, startCheckoutSession = false) => {
+      const targetPlanId = isPilotOffer ? 'growth' : 'enterprise';
+      const targetPlanName = isPilotOffer ? 'Growth Fleet (Pilot)' : 'Enterprise Fleet';
+      const targetPrice = isPilotOffer ? '$99' : '$1,450';
+
+      void trackAction('fleet', 'pricing_modal_opened', {
+        is_high_intent: true,
+        persona: activePersona,
+        source,
+        fleet_name: resolvedFleetInfo.companyName,
+        plan_id: targetPlanId,
+        plan_name: targetPlanName,
+        price: targetPrice,
+      });
+
+      if (startCheckoutSession) {
+        void trackAction('fleet', 'checkout_session_started', {
+          is_high_intent: true,
+          persona: activePersona,
+          source,
+          fleet_name: resolvedFleetInfo.companyName,
+          plan_id: targetPlanId,
+          ui_plan_id: targetPlanId,
+          plan_name: targetPlanName,
+          price: targetPrice,
+        });
+      }
+
+      setIsPricingOpen(true);
+    },
+    [activePersona, isPilotOffer, resolvedFleetInfo.companyName]
+  );
+
   const resolveFleetioOrgId = useCallback(() => {
     const params = new URLSearchParams(window.location.search);
     const urlOrg = params.get('org');
@@ -1717,6 +1751,15 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         previous_status: targetVeh?.compliance_status,
       },
     });
+    void trackAction('fleet', 'fleet_single_vin_checked', {
+      is_high_intent: true,
+      persona: activePersona,
+      workflow_step: 4,
+      vin_last4: vin.slice(-4),
+      unit_number: targetVeh?.unit_number,
+      previous_status: targetVeh?.compliance_status,
+      source: 'custody_table_advance',
+    });
 
     setSyncingVin(vin);
     setTimeout(() => {
@@ -1971,14 +2014,23 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       const result = await res.json();
       const queuedCount = result.queued_count || submittedRows.length;
 
-      trackAction('fleet', 'fleet_csv_batch_provisioned', {
+      const batchVinMeta = {
+        is_high_intent: true,
         persona: activePersona,
         workflow_step: 1,
         organization_id: orgId,
         file_name: uploadedCsvFileName || 'pasted_roster',
         vin_count: queuedCount,
         gated_vin_count: truncatedCount,
+        vin_last4_list: submittedVins.map((v) => v.slice(-4)),
         fleetio_connected: fleetioStatus.connected,
+      };
+
+      trackAction('fleet', 'fleet_csv_batch_provisioned', batchVinMeta);
+      void trackAction('fleet', 'fleet_csv_batch_scrubbed', batchVinMeta);
+      void trackAction('fleet', 'fleet_single_vin_checked', {
+        ...batchVinMeta,
+        source: 'fleet_roster_batch_audit',
       });
     } catch (err: any) {
       console.warn('Backend /import-csv fallback to client NHTSA scrub:', err);
@@ -2053,15 +2105,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     } else {
       setIsInternalShareOpen(true);
     }
-  };
-
-  const handleOpenPricing = (source: string) => {
-    trackAction('fleet', 'pricing_modal_opened', {
-      persona: activePersona,
-      source,
-      fleet_name: resolvedFleetInfo.companyName,
-    });
-    setIsPricingOpen(true);
   };
 
   const handleExportLossControlPDF = async () => {
@@ -2143,7 +2186,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         );
         setShowFleetioDeepLinkInBanner(false);
         setTimeout(() => {
-          setIsPricingOpen(true);
+          openFleetPricingModal('watermarked_pdf_preview_gate', false);
         }, 500);
       }
     }
@@ -2195,7 +2238,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         isPaidActive={isPaidFleet}
         isPilotOffer={isPilotOffer}
         exposedCount={filteredCriticalCount}
-        onActivateClick={() => setIsPricingOpen(true)}
+        onActivateClick={() => openFleetPricingModal('sticky_activate_banner', true)}
         className="rounded-xl border border-cyan-500/40"
       />
 
@@ -2409,7 +2452,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => handleOpenPricing('exposure_banner_cta')}
+              onClick={() => openFleetPricingModal('exposure_banner_cta', true)}
               className="whitespace-nowrap px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-emerald-300 border border-emerald-600/60 rounded-lg text-xs font-bold transition cursor-pointer font-mono"
             >
               {isPilotOffer ? 'Activate $99 Pilot →' : 'See Custody Plans →'}
@@ -2526,7 +2569,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             <span>{availableSlots.toLocaleString()} available custody slots</span>
             <button
               type="button"
-              onClick={() => handleOpenPricing('capacity_card_upgrade')}
+              onClick={() => openFleetPricingModal('capacity_card_upgrade', false)}
               className="text-emerald-400 hover:text-emerald-300 font-semibold cursor-pointer bg-transparent border-0 p-0 text-xs"
             >
               {isPilotOffer ? 'Activate $99 Pilot ↗' : 'Compare Plans ($495+) ↗'}
@@ -2679,7 +2722,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                     {!isPaidFleet && (
                       <button
                         type="button"
-                        onClick={() => handleOpenPricing('post_sync_tracker_cta')}
+                        onClick={() => openFleetPricingModal('post_sync_tracker_cta', true)}
                         className="px-3 py-1 rounded bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-bold text-[11px] whitespace-nowrap cursor-pointer"
                       >
                         {isPilotOffer ? 'Activate $99 Monitoring →' : 'Lock In 24/7 Monitoring →'}
