@@ -298,16 +298,49 @@ def fetch_fmcsa_segment(
         f"AND power_units::number >= {min_units} AND power_units::number <= {effective_max} "
         f"AND email_address IS NOT NULL"
     )
-    for _ in range(max_pages):
+    consecutive_503_pages = 0
+    current_page_size = page_size
+    for page_num in range(max_pages):
         if len(collected) >= target_candidates:
             break
-        rows = soda_get("az4n-8mr2", {
-            "$select": "dot_number,legal_name,dba_name,power_units,email_address,phy_city,phy_state,phone",
-            "$where": where_clause,
-            "$order": "power_units::number DESC",
-            "$limit": page_size,
-            "$offset": offset,
-        })
+
+        rows = None
+        last_err = None
+        for attempt in range(1, 5):
+            try:
+                rows = soda_get("az4n-8mr2", {
+                    "$select": "dot_number,legal_name,dba_name,power_units,email_address,phy_city,phy_state,phone",
+                    "$where": where_clause,
+                    "$order": "power_units::number DESC",
+                    "$limit": current_page_size,
+                    "$offset": offset,
+                })
+                last_err = None
+                break
+            except Exception as exc:
+                last_err = exc
+                err_str = str(exc)
+                is_transient = any(code in err_str for code in ("503", "502", "504", "429", "Service unavailable", "service-unavailable", "timed out", "Connection"))
+                if not is_transient or attempt == 4:
+                    break
+                sleep_sec = min(20.0, (2 ** attempt) + (0.25 * attempt))
+                print(f"   [SODA RETRY {attempt}/4] offset={offset} power_units={min_units}..{effective_max} ({err_str[:120]}) -> sleeping {sleep_sec:.1f}s")
+                time.sleep(sleep_sec)
+
+        if last_err is not None:
+            print(f"   [SODA WARN] Giving up on page at offset={offset} ({min_units}..{effective_max} units) after retries: {last_err}")
+            consecutive_503_pages += 1
+            # If SODA is throttling large slices, shrink page_size once and try advancing offset rather than aborting the whole bracket
+            if current_page_size > 50:
+                current_page_size = 50
+                continue
+            if consecutive_503_pages >= 3:
+                print(f"   [SODA CIRCUIT] Skipping remaining pages in {min_units}..{effective_max} after {consecutive_503_pages} failed slices; keeping {len(collected)} candidate(s) collected so far.")
+                break
+            offset += current_page_size
+            continue
+
+        consecutive_503_pages = 0
         if not rows:
             break
 
@@ -688,18 +721,26 @@ def run_all_campaigns(
     print(f"Loaded {len(existing_emails)} existing emails and {len(existing_dots)} DOTs from Supabase.\n")
 
     # Campaign A: US Enterprise Fleets (25-500 power units)
-    fleets_a = fetch_fmcsa_segment(
-        min_units=25, max_units=500, target_candidates=cap_a * 3,
-        existing_emails=existing_emails, existing_dots=existing_dots,
-    )
-    pushed_a = enrich_and_push_fleet_track("A", CAMPAIGN_IDS["A"], fleets_a, daily_cap=cap_a, dry_run=dry_run)
+    try:
+        fleets_a = fetch_fmcsa_segment(
+            min_units=25, max_units=500, target_candidates=cap_a * 3,
+            existing_emails=existing_emails, existing_dots=existing_dots,
+        )
+        pushed_a = enrich_and_push_fleet_track("A", CAMPAIGN_IDS["A"], fleets_a, daily_cap=cap_a, dry_run=dry_run)
+    except Exception as exc:
+        print(f"[Campaign A] Sync warning (continuing remaining campaigns): {exc}")
+        pushed_a = 0
 
     # Campaign D: US Regional Fleets (5-24 power units)
-    fleets_d = fetch_fmcsa_segment(
-        min_units=5, max_units=24, target_candidates=cap_d * 3,
-        existing_emails=existing_emails, existing_dots=existing_dots,
-    )
-    pushed_d = enrich_and_push_fleet_track("D", CAMPAIGN_IDS["D"], fleets_d, daily_cap=cap_d, dry_run=dry_run)
+    try:
+        fleets_d = fetch_fmcsa_segment(
+            min_units=5, max_units=24, target_candidates=cap_d * 3,
+            existing_emails=existing_emails, existing_dots=existing_dots,
+        )
+        pushed_d = enrich_and_push_fleet_track("D", CAMPAIGN_IDS["D"], fleets_d, daily_cap=cap_d, dry_run=dry_run)
+    except Exception as exc:
+        print(f"[Campaign D] Sync warning (continuing remaining campaigns): {exc}")
+        pushed_d = 0
 
     # Build recall-enriched fleet pools for Broker (B) & MGA/Program Admin (C) hooks
     fleet_pools = build_recall_fleet_pools()

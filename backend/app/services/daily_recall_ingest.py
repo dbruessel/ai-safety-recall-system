@@ -122,10 +122,19 @@ def run_daily_ingestion():
     # 5. Run unified 4-campaign outbound sync (Campaigns A, B, C, D) after NHTSA sync completes
     print("\nStarting 4-campaign daily outbound lead sync...")
     try:
-        scripts_dir = Path(__file__).resolve().parents[2] / "scripts"
-        if str(scripts_dir) not in sys.path:
-            sys.path.insert(0, str(scripts_dir))
-        from run_all_campaigns_cron import run_all_campaigns
+        # Resolve scripts directory across repo layouts (e.g. backend/app/services/ -> scripts/)
+        candidate_dirs = [
+            Path(__file__).resolve().parents[2] / "scripts",
+            Path(__file__).resolve().parents[1] / "scripts",
+            Path(__file__).resolve().parent / "scripts",
+        ]
+        for candidate in candidate_dirs:
+            if candidate.exists() and str(candidate) not in sys.path:
+                sys.path.insert(0, str(candidate))
+        import importlib
+
+        run_all_campaigns_mod = importlib.import_module("run_all_campaigns_cron")
+        run_all_campaigns = run_all_campaigns_mod.run_all_campaigns
 
         run_all_campaigns(cap_a=15, cap_b=15, cap_c=15, cap_d=20)
     except Exception as e:
