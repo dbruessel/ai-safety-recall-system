@@ -14,7 +14,6 @@ import {
   scrubVinsAndExportPdf,
 } from '../utils/exportLossControlPdf';
 import { StickyActivateBanner } from './StickyActivateBanner';
-import { PortalConciergeChat } from './PortalConciergeChat';
 
 const CAMPAIGN_G_ID = 'campaign_g_warm_brokers_pilot';
 const BOOKING_URL =
@@ -213,6 +212,21 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       event: 'landing_opened',
       portal: 'landing',
     });
+
+    // Auto-populate a live 3-VIN sample preview on first load without opening a pop-up PDF until clicked
+    void (async () => {
+      try {
+        const sampleTasks = await scrubVinsAndExportPdf({
+          vins: parseVinBatch(SAMPLE_COMMERCIAL_VINS),
+          accountName: 'Sample Commercial Fleet (25+ Units)',
+          preparedBy: 'RecallLogic Custody Preview',
+          isPaid: false,
+        });
+        setAuditedTasks((prev) => prev || sampleTasks);
+      } catch {
+        // Ignore background preview errors
+      }
+    })();
 
     const rawSearch = window.location.search.replace(/&;/g, '&').replace(/\]\(https?:.*$/i, '');
     const fallbackParams = new URLSearchParams(rawSearch);
@@ -1132,7 +1146,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </h1>
 
           <p className="text-sm sm:text-base text-slate-300 max-w-3xl mx-auto leading-relaxed">
-            RecallLogic connects federal NHTSA recall detection, active vehicle exposure, shop closeout tracking, and underwriting proof into one unbroken chain—supporting renewals, BOR pitches, and fleet safety without waiting on external integrations.
+            RecallLogic connects federal NHTSA recall detection, active vehicle exposure, shop closeout tracking, and underwriting proof into one unbroken chain—supporting renewals, BOR pitches, and fleet safety without waiting on external integrations. Start with a free 5-VIN snapshot or sample PDF preview, then unlock full-fleet monitoring, unmasked certificates, and shop dispatch on our monthly plans.
           </p>
 
           {/* TWO-PATH CUE: /BROKER VS /FLEET */}
@@ -1147,7 +1161,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <span>Inspect Custody →</span>
               </div>
               <p className="text-xs text-slate-300 leading-snug">
-                Scrub renewal and submission VIN schedules, compare open vs. verified closeout custody, and back up agency recommendations—starting at $995/mo with $100/mo fleet credits.
+                Catch open recalls before renewal or BOR pitches, prove repair closeout to underwriters, and offset Brokerage Practice ($995/mo) with $100/mo active fleet credits ($0/mo net at 10 fleets).
               </p>
               <div className="pt-1.5 border-t border-slate-800/80 flex items-center gap-1.5 text-[11px] text-sky-300">
                 <span className="px-1.5 py-0.5 rounded bg-sky-950 border border-sky-500/50 text-[9px] font-extrabold text-sky-300 uppercase shrink-0">
@@ -1169,7 +1183,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <span>Trace Custody →</span>
               </div>
               <p className="text-xs text-slate-300 leading-snug">
-                Match active VINs to NHTSA recalls, route shop work orders, and log verified repair proof right away—with optional Fleetio or telematics syncs when ready.
+                Eliminate blind spots between recall detection and shop repair closeout from day one using VINs/CSVs—with optional Fleetio syncs and Growth ($495/mo) or Enterprise ($1,450/mo) custody plans.
               </p>
             </button>
           </div>
@@ -1296,17 +1310,34 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               />
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
                 <span className="text-[11px] text-slate-400 font-mono">
-                  Checks live federal <strong className="text-cyan-300">NHTSA vPIC &amp; ODI</strong> recall data and generates a watermarked sample preview PDF.
+                  Checks live federal <strong className="text-cyan-300">NHTSA vPIC &amp; ODI</strong> recall data and generates a watermarked sample preview PDF. <em>Step 1 (Preview):</em> Spot open recalls and see how the custody certificate is structured before committing.
                 </span>
-                <button
-                  type="submit"
-                  disabled={isAuditing || parsedVins.length === 0}
-                  className="px-6 py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-600 text-slate-950 font-bold text-xs font-mono rounded-xl transition cursor-pointer whitespace-nowrap self-end sm:self-auto shadow-lg shadow-emerald-950"
-                >
-                  {isAuditing
-                    ? 'QUERYING NHTSA & BUILDING PREVIEW...'
-                    : `RUN LIVE NHTSA SCRUB (${previewCount} VIN${previewCount === 1 ? '' : 'S'}) →`}
-                </button>
+                <div className="flex flex-wrap items-center gap-2 self-end sm:self-auto">
+                  <button
+                    type="button"
+                    disabled={isAuditing || !auditedTasks}
+                    onClick={() =>
+                      exportLossControlPdf(
+                        auditAccountName.trim() || 'Sample Commercial Fleet (25+ Units)',
+                        auditedTasks || undefined,
+                        auditBrokerName.trim() || undefined,
+                        false
+                      )
+                    }
+                    className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-cyan-300 border border-cyan-500/50 font-bold text-xs font-mono rounded-xl transition cursor-pointer whitespace-nowrap"
+                  >
+                    Preview Sample PDF ↗
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isAuditing || parsedVins.length === 0}
+                    className="px-6 py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-600 text-slate-950 font-bold text-xs font-mono rounded-xl transition cursor-pointer whitespace-nowrap shadow-lg shadow-emerald-950"
+                  >
+                    {isAuditing
+                      ? 'QUERYING NHTSA & BUILDING PREVIEW...'
+                      : `RUN LIVE NHTSA SCRUB (${previewCount} VIN${previewCount === 1 ? '' : 'S'}) →`}
+                  </button>
+                </div>
               </div>
             </form>
           ) : (
@@ -1401,8 +1432,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3 bg-slate-950/90 p-4 rounded-xl border border-emerald-500/40">
                 <div>
                   <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
-                    STEP 2: REMOVE WATERMARK &amp; UNLOCK FULL FLEET UNDERWRITER CERTIFICATES
+                    STEP 2: CLOSEOUT PROOF &amp; PLAN UPGRADE (WHY UPGRADE)
                   </span>
+                  <p className="text-[11px] text-slate-300 mt-0.5">
+                    Moving from spot checks to verified repair closeout gives underwriters and safety audits a clean chain of custody—unlocking full rosters, unwatermarked PDFs, and live Fleetio dispatch.
+                  </p>
                   <p className="text-sm font-bold text-white mt-0.5">
                     {activeTierRecommendation.tierName}
                   </p>
@@ -1725,7 +1759,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               Choose Your Chain of Custody Plan
             </p>
             <p className="text-xs text-slate-400 font-mono">
-              Built for rapid broker renewals &amp; BOR pitches ($995/mo with $100/mo fleet credits) and fleet custody teams ($495–$1,450/mo).
+              Step 3 (Activate): Pick the tier that matches your workflow—Brokerage Practice ($995/mo, $100/mo credit per active fleet, $0/mo net at 10 fleets) for renewals/BORs, or Growth ($495/mo) / Enterprise ($1,450/mo) for full fleet custody and shop closeout.
             </p>
           </div>
 
@@ -2119,31 +2153,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </div>
       )}
-      <PortalConciergeChat
-        portal={activePersona === 'fleet' ? 'fleet' : 'broker'}
-        companyName={
-          companyName.trim() ||
-          brokerageName.trim() ||
-          auditAccountName.trim() ||
-          'RecallLogic'
-        }
-        isPaid={false}
-        isPilotOffer={attribution.isCampaignG}
-        openRecallCount={auditSummary?.openUnits || 0}
-        exposureUsd={auditSummary?.totalExposure || 0}
-        selectedAccountName={auditAccountName.trim() || brokerageName.trim() || undefined}
-        onOpenPricing={(source) => scrollToPricing(activePersona, source)}
-        onTriggerAction={(actionKey) => {
-          if (actionKey === 'scrub_vins' || actionKey === 'import_schedule') {
-            jumpToPersonaAndAudit(activePersona);
-          } else if (actionKey === 'export_packet') {
-            scrollToPricing(activePersona, 'concierge_export_packet');
-          } else if (actionKey === 'dispatch_wo') {
-            jumpToPersonaAndAudit('fleet');
-          }
-        }}
-      />
-
     </div>
   );
 };

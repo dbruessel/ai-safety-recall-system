@@ -32,7 +32,6 @@ import { FleetioIntegrationModal } from "./FleetioIntegrationModal";
 import { PricingUpgradeModal } from "./PricingUpgradeModal";
 import { BrokerScheduleImportModal } from "./BrokerScheduleImportModal";
 import { StickyActivateBanner } from "./StickyActivateBanner";
-import { PortalConciergeChat } from "./PortalConciergeChat";
 import { useAuth } from "../context/AuthContext";
 import { trackEvent, trackAction, initEngagementFlushListeners } from "../utils/telemetry";
 import { supabase } from "../supabaseClient";
@@ -1867,7 +1866,7 @@ ${displayBrokerageName}`
                 </span>
               </div>
               <p className="text-xs text-slate-300 mt-1">
-                One-click dispatch launches a pre-filled escalation email with the insured&apos;s live `/fleet` closeout link and copies the notice to your clipboard immediately.
+                Step 1 (Triage &amp; Escalate): Catch open recalls and stale defects ahead of renewal or BOR reviews so fleets close exposure early—supporting Brokerage Practice ($995/mo with $100/mo active fleet credits, reaching $0/mo net at 10 fleets). One-click dispatch launches a pre-filled email with the live `/fleet` closeout link and copies the notice immediately.
               </p>
             </div>
           </div>
@@ -2205,6 +2204,9 @@ ${displayBrokerageName}`
                 ))}
               </div>
 
+              <p className="text-[11px] text-slate-400 font-mono">
+                Step 2 (Scrub VIN Custody): Scrub renewal, submission, or ACORD 127 VINs to separate open recalls from verified closeouts (up to 5 VINs in free preview; full roster &amp; diff sync on paid plans).
+              </p>
               <form onSubmit={handleQuickAccountScrub} className="flex flex-col sm:flex-row gap-2 pt-1">
                 <input
                   ref={quickVinInputRef}
@@ -2243,9 +2245,9 @@ ${displayBrokerageName}`
                 </div>
 
                 <p className="text-xs text-slate-300 leading-relaxed">
-                  Generates a carrier-ready PDF bundling Executive Risk Summary,{" "}
+                  Step 3 (Underwriter Packet): Package open vs. verified closeout status and shop remediation milestones for underwriting and loss-control credit reviews—bundling Executive Risk Summary,{" "}
                   <strong className="text-white">{inspectedAccount.clearedRecalls} cleared</strong> vs.{" "}
-                  <strong className="text-red-300">{inspectedAccount.openRecalls} open</strong> recall VINs, and shop closeout milestones.
+                  <strong className="text-red-300">{inspectedAccount.openRecalls} open</strong> recall VINs, and closeout proof (watermarked in preview; unmasked on Brokerage Practice at $995/mo with $100/mo fleet credits).
                 </p>
 
                 <div className="p-3 rounded-lg bg-slate-900 border border-slate-800 space-y-1.5 text-[11px]">
@@ -2906,27 +2908,6 @@ ${displayBrokerageName}`
         portal="broker"
       />
 
-      <PortalConciergeChat
-        portal="broker"
-        companyName={displayBrokerageName}
-        isPaid={isPaidActive}
-        isPilotOffer={isPilotOffer}
-        openRecallCount={inspectedAccount?.openRecalls || 0}
-        exposureUsd={inspectedAccount?.financialExposureUsd || totalFinancialExposure}
-        selectedAccountName={inspectedAccount?.name}
-        onOpenPricing={(source, startCheckout) =>
-          openPricingWithTelemetry(source, { startCheckoutSession: Boolean(startCheckout) })
-        }
-        onTriggerAction={(actionKey) => {
-          if (actionKey === "export_packet" && inspectedAccount) {
-            handleExportUnderwriterPacket(inspectedAccount, "underwriter_tab");
-          } else if (actionKey === "import_schedule") {
-            setIsScheduleImportOpen(true);
-          } else if (actionKey === "scrub_vins") {
-            setIsVinScrubModalOpen(true);
-          }
-        }}
-      />
     </div>
   );
 };

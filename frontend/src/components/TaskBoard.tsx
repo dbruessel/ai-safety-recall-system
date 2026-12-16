@@ -23,7 +23,6 @@ import { trackEvent, trackAction, captureOutboundLead, getSessionAttribution, in
 import { exportLossControlPdf, PdfVehicleTask } from '../utils/exportLossControlPdf';
 import { PricingUpgradeModal } from './PricingUpgradeModal';
 import { StickyActivateBanner } from './StickyActivateBanner';
-import { PortalConciergeChat } from './PortalConciergeChat';
 
 export interface CustodyAuditEvent {
   id: string;
@@ -976,7 +975,9 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   const [isInternalShareOpen, setIsInternalShareOpen] = useState(false);
   const [isPricingOpen, setIsPricingOpen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
-  const [csvRawText, setCsvRawText] = useState('');
+  const [csvRawText, setCsvRawText] = useState(() =>
+    resolvedFleetInfo.isDemoMode ? SAMPLE_ROSTER_CSV : ''
+  );
 
   const [isExportingPDF, setIsExportingPDF] = useState(false);
 
@@ -2283,7 +2284,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             {resolvedFleetInfo.companyName}
           </h1>
           <p className="text-slate-400 text-xs sm:text-sm mt-1">
-            Drop any messy VIN list or connect Fleetio—we clean your data, create missing vehicles automatically, audit NHTSA recalls, and dispatch shop Work Orders.
+            Close blind spots between NHTSA recall detection, shop work-order routing, and verified repair closeout—start from VINs/CSVs right away or activate Growth ($495/mo) / Enterprise ($1,450/mo) for full-roster custody, unwatermarked PDFs, and live Fleetio dispatch.
           </p>
         </div>
 
@@ -2321,7 +2322,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       <div className="rounded-xl bg-slate-900/85 border border-slate-800 p-3 font-mono text-xs">
         <div className="flex items-center justify-between mb-2.5 px-1">
           <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-            Zero-Entry Custody Pipeline: CSV / Fleetio Ingest → Auto-Provision → NHTSA Audit → Webhook Closeout
+            Custody Steps (1–2 Free Preview • 3–5 Full Custody &amp; Closeout Proof): Ingest VINs/CSVs → Flag Exposure → Dispatch WO → Closeout → Audit Cert
           </span>
           {statusFilter !== 'ALL' && (
             <button
@@ -2601,7 +2602,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               )}
             </div>
             <h2 className="text-base sm:text-lg font-extrabold text-white mt-1">
-              Drop or Paste Messy Fleet VIN Data — We Clean, Provision Fleetio &amp; Dispatch Work Orders
+              Step 1–2: Start From VINs or CSVs Immediately — Step 3–5: Upgrade for Full Custody &amp; Closeout Proof
             </h2>
           </div>
 
@@ -3559,27 +3560,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         portal="fleet"
       />
 
-      <PortalConciergeChat
-        portal="fleet"
-        companyName={resolvedFleetInfo.companyName}
-        isPaid={isPaidFleet}
-        isPilotOffer={isPilotOffer}
-        openRecallCount={pipelineTelemetry.openCount}
-        exposureUsd={filteredExposure}
-        onOpenPricing={(source, startCheckout) =>
-          openFleetPricingModal(source, Boolean(startCheckout))
-        }
-        onTriggerAction={(actionKey) => {
-          if (actionKey === 'dispatch_wo') {
-            handleRemediateInFleetio();
-          } else if (actionKey === 'scrub_vins') {
-            setIsIngestionExpanded(true);
-            ingestionHubRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          } else if (actionKey === 'export_packet') {
-            void handleExportLossControlPDF();
-          }
-        }}
-      />
     </div>
   );
 };
