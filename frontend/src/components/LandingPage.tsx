@@ -108,41 +108,6 @@ function getActiveCampaignAttribution() {
   };
 }
 
-const CUSTODY_STAGES = [
-  {
-    step: '01',
-    stage: 'CUSTODY CREATED',
-    title: 'Recall & VIN Match',
-    system: 'NHTSA Recalls + RecallLogic',
-    detail:
-      'Matches active VINs against federal NHTSA recall campaigns and timestamps initial discovery for pre-bind, renewal, and fleet custody records.',
-  },
-  {
-    step: '02',
-    stage: 'LIVE EXPOSURE TRACKED',
-    title: 'Exposure & Mileage Context',
-    system: 'VIN Roster + Optional Telemetry',
-    detail:
-      'Tracks active unit operation, mileage context, and open recall duration so exposure is clear—working right away from VINs or optional telematics feeds.',
-  },
-  {
-    step: '03',
-    stage: 'HANDOFF TO REMEDIATION',
-    title: 'Shop & Work-Order Routing',
-    system: 'Custody Log + Optional Shop Sync',
-    detail:
-      'Routes open recall items into shop work orders and remediation tracking (including optional Fleetio workflows) so repair progress is logged.',
-  },
-  {
-    step: '04',
-    stage: 'CUSTODY VERIFIED',
-    title: 'Closeout & Underwriting Proof',
-    system: 'RecallLogic Audit Certificates',
-    detail:
-      'Packages verified closeout timestamps and open vs. cleared status into audit-ready records for renewals, BOR reviews, and underwriting.',
-  },
-];
-
 export const LandingPage: React.FC<LandingPageProps> = ({
   onSignIn,
   onSelectTier,
@@ -1164,69 +1129,167 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             RecallLogic connects federal NHTSA recall detection, active vehicle exposure, shop closeout tracking, and underwriting proof into one unbroken chain—supporting renewals, BOR pitches, and fleet safety without waiting on external integrations. Start with a free 5-VIN snapshot or sample PDF preview, then unlock full-fleet monitoring, unmasked certificates, and shop dispatch on our monthly plans.
           </p>
 
-          {/* TWO-PATH CUE: /BROKER VS /FLEET */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-left font-mono pt-1">
-            <button
-              type="button"
-              onClick={() => jumpToPersonaAndAudit('broker')}
-              className="p-3.5 rounded-xl bg-slate-900/70 hover:bg-slate-900 border border-slate-800 hover:border-cyan-500/60 transition text-left cursor-pointer space-y-2"
-            >
-              <div className="flex items-center justify-between text-[11px] font-bold text-cyan-400 uppercase">
-                <span>/broker — Renewals, BOR Pitches &amp; Underwriting Proof</span>
-                <span>Inspect Custody →</span>
-              </div>
-              <p className="text-xs text-slate-300 leading-snug">
-                Catch open recalls before renewal or BOR pitches, prove repair closeout to underwriters, and offset Brokerage Practice ($995/mo) with $100/mo active fleet credits ($0/mo net at 10 fleets).
-              </p>
-              <div className="pt-1.5 border-t border-slate-800/80 flex items-center gap-1.5 text-[11px] text-sky-300">
-                <span className="px-1.5 py-0.5 rounded bg-sky-950 border border-sky-500/50 text-[9px] font-extrabold text-sky-300 uppercase shrink-0">
-                  NEW
-                </span>
-                <span>
-                  Drag-and-Drop ACORD 127 PDF &amp; AMS Schedule Importer with 49 CFR 565 VIN Hygiene Audit.
-                </span>
-              </div>
-            </button>
+          {/* TWO DISTINCT LANES: /BROKERS VS /FLEETS */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 text-left font-mono pt-2">
+            {/* LANE 1: /BROKERS */}
+            <div className="rounded-2xl bg-slate-900/80 border border-cyan-500/40 p-6 flex flex-col justify-between space-y-5 shadow-xl">
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-widest text-cyan-400">
+                      LANE 01 • /BROKER
+                    </span>
+                    <h2 className="text-xl font-extrabold text-white mt-0.5">
+                      For Commercial Auto Brokers &amp; Agencies
+                    </h2>
+                  </div>
+                  <a
+                    href="/broker"
+                    className="px-3.5 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs transition whitespace-nowrap"
+                  >
+                    Open /broker →
+                  </a>
+                </div>
 
-            <button
-              type="button"
-              onClick={() => jumpToPersonaAndAudit('fleet')}
-              className="p-3.5 rounded-xl bg-slate-900/70 hover:bg-slate-900 border border-slate-800 hover:border-emerald-500/60 transition text-left cursor-pointer space-y-1"
-            >
-              <div className="flex items-center justify-between text-[11px] font-bold text-emerald-400 uppercase">
-                <span>/fleet — VIN Recall Tracking &amp; Shop Closeout</span>
-                <span>Trace Custody →</span>
-              </div>
-              <p className="text-xs text-slate-300 leading-snug">
-                Eliminate blind spots between recall detection and shop repair closeout from day one using VINs/CSVs—with optional Fleetio syncs and Growth ($495/mo) or Enterprise ($1,450/mo) custody plans.
-              </p>
-            </button>
-          </div>
+                <dl className="space-y-3 text-xs leading-relaxed">
+                  <div>
+                    <dt className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">
+                      Who We Support
+                    </dt>
+                    <dd className="text-slate-200 mt-0.5">
+                      Commercial transportation producers, account teams, and agencies managing fleet renewals, BOR pitches, and underwriting submissions.
+                    </dd>
+                  </div>
 
-          {/* STREAMLINED PRIMARY FUNNEL CTAS */}
-          <div className="flex flex-wrap items-center justify-center gap-3 pt-2 font-mono text-xs">
-            <a
-              href="/broker"
-              className="px-5 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold transition shadow-lg shadow-cyan-950"
-            >
-              Launch /broker Sandbox →
-            </a>
-            <a
-              href="/fleet"
-              className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold transition shadow-lg shadow-emerald-950"
-            >
-              Launch /fleet Sandbox →
-            </a>
-            <button
-              type="button"
-              onClick={() => scrollToPricing(activePersona, 'hero_compare_tiers')}
-              className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-amber-300 border border-amber-500/40 font-bold transition cursor-pointer"
-            >
-              Compare Plans ($495–$1,450) ↓
-            </button>
+                  <div>
+                    <dt className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">
+                      What We Support
+                    </dt>
+                    <dd className="text-slate-300 mt-0.5">
+                      VIN and ACORD 127 schedule scrubbing, open vs. cleared recall visibility, shop closeout tracking, and carrier-ready submission packets—supported by Brokerage Practice ($995/mo with $100/mo credit per active fleet, $0/mo net at 10 fleets).
+                    </dd>
+                  </div>
+
+                  <div>
+                    <dt className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                      Why We Support It
+                    </dt>
+                    <dd className="text-slate-300 mt-0.5">
+                      Unaddressed safety recalls and unclear repair closeouts surface late in renewals and BOR reviews, creating underwriting friction and risking loss-control credits.
+                    </dd>
+                  </div>
+
+                  <div>
+                    <dt className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                      How We Support It
+                    </dt>
+                    <dd className="text-slate-300 mt-0.5">
+                      Run a free 5-VIN / watermarked sample check below, test the /broker workspace, or activate Brokerage Practice for full schedules, unmasked packets, and multi-fleet credits.
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+
+              <div className="pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => jumpToPersonaAndAudit('broker')}
+                  className="text-cyan-400 hover:text-cyan-300 font-bold underline cursor-pointer"
+                >
+                  Test Broker VINs Below ↓
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleTierCheckout(pricingTiers[2])}
+                  className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold transition cursor-pointer"
+                >
+                  Brokerage Practice ($995/mo) →
+                </button>
+              </div>
+            </div>
+
+            {/* LANE 2: /FLEETS */}
+            <div className="rounded-2xl bg-slate-900/80 border border-emerald-500/40 p-6 flex flex-col justify-between space-y-5 shadow-xl">
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">
+                      LANE 02 • /FLEET
+                    </span>
+                    <h2 className="text-xl font-extrabold text-white mt-0.5">
+                      For Commercial Fleets &amp; Safety Teams
+                    </h2>
+                  </div>
+                  <a
+                    href="/fleet"
+                    className="px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition whitespace-nowrap"
+                  >
+                    Open /fleet →
+                  </a>
+                </div>
+
+                <dl className="space-y-3 text-xs leading-relaxed">
+                  <div>
+                    <dt className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                      Who We Support
+                    </dt>
+                    <dd className="text-slate-200 mt-0.5">
+                      Safety directors, maintenance managers, and fleet operators running active commercial power units who need clear recall-to-closeout proof.
+                    </dd>
+                  </div>
+
+                  <div>
+                    <dt className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                      What We Support
+                    </dt>
+                    <dd className="text-slate-300 mt-0.5">
+                      Federal NHTSA recall matching, open exposure tracking, shop work-order routing and closeout logging, and custody certificates—with Growth ($495/mo) and Enterprise ($1,450/mo) plans.
+                    </dd>
+                  </div>
+
+                  <div>
+                    <dt className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                      Why We Support It
+                    </dt>
+                    <dd className="text-slate-300 mt-0.5">
+                      Open recalls and blind spots between recall detection and shop repair closeout expose fleets during audits, inspections, and renewals.
+                    </dd>
+                  </div>
+
+                  <div>
+                    <dt className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                      How We Support It
+                    </dt>
+                    <dd className="text-slate-300 mt-0.5">
+                      Start immediately from VINs or a CSV roster—no telematics or integration bottleneck required—with optional Fleetio syncs and paid tiers for full rosters, unwatermarked PDFs, and live dispatch.
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+
+              <div className="pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => jumpToPersonaAndAudit('fleet')}
+                  className="text-emerald-400 hover:text-emerald-300 font-bold underline cursor-pointer"
+                >
+                  Test Fleet VINs Below ↓
+                </button>
+                <button
+                  type="button"
+                  onClick={() => scrollToPricing('fleet', 'fleet_lane_compare_plans')}
+                  className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold transition cursor-pointer"
+                >
+                  Fleet Plans ($495–$1,450) ↓
+                </button>
+              </div>
+            </div>
           </div>
         </div>
 
+      </section>
+
+      <section className="py-10 px-4 max-w-6xl mx-auto">
         {/* LIVE 5-VIN PREVIEW SCRUB & WATERMARKED PDF GENERATOR CARD */}
         <div
           id="live-vin-audit"
@@ -1480,291 +1543,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           )}
         </div>
 
-        {/* 4-STAGE SINGLE CHAIN OF CUSTODY STRIP */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 font-mono">
-          {CUSTODY_STAGES.map((item) => (
-            <div
-              key={item.step}
-              className="p-4 rounded-xl bg-slate-900/70 border border-slate-800/90 flex flex-col justify-between space-y-2"
-            >
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-[10px] font-bold uppercase">
-                  <span className="text-cyan-400">{item.stage}</span>
-                  <span className="text-slate-500">STEP {item.step}</span>
-                </div>
-                <h2 className="text-sm font-bold text-white">{item.title}</h2>
-                <p className="text-xs text-slate-400 leading-relaxed">{item.detail}</p>
-              </div>
-              <div className="pt-2 border-t border-slate-800/70 text-[10px] text-emerald-400">
-                {item.system}
-              </div>
-            </div>
-          ))}
-        </div>
       </section>
 
-      {/* SECTION 2: HOW THE CUSTODY CHAIN CONNECTS */}
-      <section className="py-14 bg-slate-950/80 border-y border-slate-800/80">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6">
-          <div className="text-center max-w-3xl mx-auto mb-10 space-y-2">
-            <span className="text-xs font-mono font-bold tracking-widest text-cyan-400 uppercase">
-              HOW THE CUSTODY CHAIN CONNECTS
-            </span>
-            <h2 className="text-2xl sm:text-3xl font-bold text-white font-mono">
-              One Unbroken Recall-to-Closeout Custody Chain
-            </h2>
-            <p className="text-slate-400 text-xs sm:text-sm leading-relaxed">
-              RecallLogic matches active VINs against NHTSA recalls, links exposure and repair closeout across fleet and shop workflows, and packages verified custody proof—whether external telematics and shop tools are connected or not.
-            </p>
-          </div>
-
-          <div className="grid md:grid-cols-3 gap-5 items-stretch font-mono">
-            <div className="p-6 rounded-2xl bg-slate-900/50 border border-slate-800 space-y-3 flex flex-col justify-between">
-              <div className="space-y-3">
-                <div className="flex items-center justify-between border-b border-slate-800 pb-2.5 gap-2">
-                  <span className="text-[11px] font-bold text-slate-300 uppercase">
-                    1. VIN &amp; EXPOSURE TRACKING
-                  </span>
-                  <span className="text-[10px] bg-slate-800 text-slate-300 px-2 py-0.5 rounded whitespace-nowrap">
-                    VINs + Optional Telemetry
-                  </span>
-                </div>
-                <h3 className="text-base font-bold text-white">Active VINs &amp; Exposure Signal</h3>
-                <p className="text-xs text-slate-400 leading-relaxed">
-                  Starts from any VIN roster or NHTSA check and adds mileage or operating context—working immediately without waiting on optional telematics syncs.
-                </p>
-              </div>
-              <div className="pt-2 text-[11px] text-cyan-400">
-                ✓ Works standalone from VINs or CSV
-              </div>
-            </div>
-
-            <div className="p-6 rounded-2xl bg-slate-900/50 border border-slate-800 space-y-3 flex flex-col justify-between">
-              <div className="space-y-3">
-                <div className="flex items-center justify-between border-b border-slate-800 pb-2.5 gap-2">
-                  <span className="text-[11px] font-bold text-slate-300 uppercase">
-                    2. REMEDIATION &amp; CLOSEOUT
-                  </span>
-                  <span className="text-[10px] bg-slate-800 text-slate-300 px-2 py-0.5 rounded whitespace-nowrap">
-                    Shop Log · Optional Fleetio
-                  </span>
-                </div>
-                <h3 className="text-base font-bold text-white">Work Orders &amp; Repair Proof</h3>
-                <p className="text-xs text-slate-400 leading-relaxed">
-                  Routes open recall items into shop remediation and tracks repair completion timestamps—with optional Fleetio workflow sync when desired.
-                </p>
-              </div>
-              <div className="pt-2 text-[11px] text-cyan-400">
-                ✓ Tracks open vs. completed repairs
-              </div>
-            </div>
-
-            <div className="p-6 rounded-2xl bg-gradient-to-b from-cyan-950/50 to-slate-900/90 border border-cyan-500/60 space-y-3 shadow-xl shadow-cyan-950/40 flex flex-col justify-between">
-              <div className="space-y-3">
-                <div className="flex items-center justify-between border-b border-cyan-800/60 pb-2.5 gap-2">
-                  <span className="text-[11px] font-bold text-cyan-400 uppercase">
-                    3. CUSTODY &amp; RENEWAL PROOF
-                  </span>
-                  <span className="text-[10px] bg-cyan-500 text-slate-950 px-2 py-0.5 rounded font-extrabold whitespace-nowrap">
-                    RECALLLOGIC
-                  </span>
-                </div>
-                <h3 className="text-base font-bold text-white">Unbroken Audit &amp; Risk Record</h3>
-                <p className="text-xs text-slate-200 leading-relaxed">
-                  Unifies recall detection, exposure status, repair closeout, and compliance certificates into one verifiable chain for renewals, BORs, and underwriting.
-                </p>
-              </div>
-              <div className="pt-2">
-                <button
-                  type="button"
-                  onClick={() => scrollToPricing('broker', 'custody_chain_card_3')}
-                  className="text-[11px] font-bold text-emerald-400 hover:text-emerald-300 underline cursor-pointer"
-                >
-                  See Plans &amp; Agency Fleet Credits ↓
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* SECTION 3: INTERACTIVE PERSONA TOGGLE TABS (/BROKER VS /FLEET) */}
-      <section className="py-14 bg-[#0B0F17]">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-8">
-          <div className="text-center space-y-3">
-            <span className="text-xs font-mono font-bold text-cyan-400 uppercase tracking-widest">
-              CUSTODY &amp; TIER FIT BY ROLE
-            </span>
-            <h2 className="text-2xl sm:text-3xl font-bold text-white font-mono">
-              Built for Brokers, Underwriters &amp; Fleet Safety Teams
-            </h2>
-
-            <div className="inline-flex p-1 rounded-xl bg-slate-900 border border-slate-800 font-mono text-xs mt-2">
-              <button
-                type="button"
-                onClick={() => setActivePersona('broker')}
-                className={`px-5 py-2 rounded-lg font-bold transition-all cursor-pointer ${
-                  activePersona === 'broker'
-                    ? 'bg-[#06B6D4] text-slate-950 shadow-md'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                /broker — Brokers &amp; Renewals
-              </button>
-              <button
-                type="button"
-                onClick={() => setActivePersona('fleet')}
-                className={`px-5 py-2 rounded-lg font-bold transition-all cursor-pointer ${
-                  activePersona === 'fleet'
-                    ? 'bg-[#06B6D4] text-slate-950 shadow-md'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                /fleet — Fleet &amp; Safety Operations
-              </button>
-            </div>
-          </div>
-
-          {activePersona === 'broker' ? (
-            <div className="p-8 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-6">
-              <div className="rounded-xl bg-sky-950/60 border border-sky-400/50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 font-mono">
-                <div className="flex items-start sm:items-center gap-3">
-                  <span className="px-2 py-0.5 rounded bg-sky-400 text-slate-950 font-black text-[10px] uppercase tracking-wider shrink-0 mt-0.5 sm:mt-0">
-                    NEW FEATURE
-                  </span>
-                  <p className="text-xs text-sky-100 leading-snug">
-                    <strong>Drag-and-Drop ACORD 127 PDF &amp; AMS Schedule Importer</strong> with instant{' '}
-                    <span className="text-sky-300 font-bold">49 CFR 565 VIN Hygiene Audit</span> — supports Applied Epic, AMS360, HawkSoft &amp; NowCerts exports.
-                  </p>
-                </div>
-                <a
-                  href="/broker"
-                  className="px-3.5 py-2 rounded-lg bg-sky-400 hover:bg-sky-300 text-slate-950 font-bold text-xs whitespace-nowrap shrink-0 text-center transition"
-                >
-                  Try Schedule Importer →
-                </a>
-              </div>
-
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div className="max-w-2xl space-y-2">
-                  <h3 className="text-xl font-bold text-white font-mono">
-                    Renewal Defense, BOR Pitches &amp; Underwriting Proof
-                  </h3>
-                  <p className="text-xs text-slate-400 leading-relaxed font-mono">
-                    Show underwriters and commercial accounts which VINs have open recalls versus verified closeout custody across pre-bind reviews, renewals, and BOR pitches—with Brokerage Practice at $995/mo ($100/mo credit per active fleet, $0/mo at 10 fleets).
-                  </p>
-                </div>
-                <div className="flex flex-wrap gap-2 shrink-0">
-                  <a
-                    href="/broker"
-                    className="px-4 py-2.5 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs font-mono rounded-xl text-center"
-                  >
-                    Open /broker Workspace →
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => handleTierCheckout(pricingTiers[2])}
-                    className="px-4 py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs font-mono rounded-xl text-center cursor-pointer"
-                  >
-                    Brokerage Plan ($995/mo) →
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid md:grid-cols-3 gap-4 font-mono text-xs">
-                <div className="p-4 rounded-xl bg-slate-950 border border-slate-800/80 space-y-2">
-                  <div className="text-xs font-bold text-amber-400 uppercase">
-                    01 • ACORD 127 &amp; AMS Schedule Import
-                  </div>
-                  <h4 className="font-bold text-white">Zero Re-Keying + 49 CFR 565 VIN Audit</h4>
-                  <p className="text-slate-400 text-[11px] leading-relaxed">
-                    Drop raw ACORD 127/129 PDFs or Excel/CSV rosters to catch check-digit typos and scrub open NHTSA recalls before carrier submission.
-                  </p>
-                </div>
-                <div className="p-4 rounded-xl bg-slate-950 border border-slate-800/80 space-y-2">
-                  <div className="text-xs font-bold text-emerald-400 uppercase">
-                    02 • Underwriting &amp; Rate-Credit Proof
-                  </div>
-                  <h4 className="font-bold text-white">Documented Closeout for Carriers</h4>
-                  <p className="text-slate-400 text-[11px] leading-relaxed">
-                    Share co-branded custody certificates and remediation records that support underwriting submissions and rate-credit reviews.
-                  </p>
-                </div>
-                <div className="p-4 rounded-xl bg-slate-950 border border-slate-800/80 space-y-2">
-                  <div className="text-xs font-bold text-cyan-400 uppercase">
-                    03 • $995/mo + $100 Fleet Credits
-                  </div>
-                  <h4 className="font-bold text-white">$0/mo Net at 10 Active Fleets</h4>
-                  <p className="text-slate-400 text-[11px] leading-relaxed">
-                    Brokerage Practice starts at $995/mo with a $100/mo credit per active client fleet—reaching $0/mo net at 10 fleets.
-                  </p>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="p-8 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-6">
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div className="max-w-2xl space-y-2">
-                  <h3 className="text-xl font-bold text-white font-mono">
-                    Track Every VIN From Recall Match to Verified Shop Closeout
-                  </h3>
-                  <p className="text-xs text-slate-400 leading-relaxed font-mono">
-                    Keep an unbroken record when a recall is detected, routed to repair, and verified closed—starting immediately from VIN rosters or CSVs without waiting on integrations.
-                  </p>
-                </div>
-                <div className="flex flex-wrap gap-2 shrink-0">
-                  <a
-                    href="/fleet"
-                    className="px-4 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs font-mono rounded-xl text-center"
-                  >
-                    Open /fleet Workspace →
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => scrollToPricing('fleet', 'fleet_tab_view_plans')}
-                    className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-cyan-300 font-bold text-xs font-mono rounded-xl text-center cursor-pointer"
-                  >
-                    See Fleet Plans ↓
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid md:grid-cols-3 gap-4 font-mono text-xs">
-                <div className="p-4 rounded-xl bg-slate-950 border border-slate-800/80 space-y-2">
-                  <div className="text-xs font-bold text-cyan-400 uppercase">
-                    01 • Instant VIN &amp; CSV Onboarding
-                  </div>
-                  <h4 className="font-bold text-white">Start Without Integration Delays</h4>
-                  <p className="text-slate-400 text-[11px] leading-relaxed">
-                    Paste or upload VIN rosters right away to check federal NHTSA recalls and build a custody baseline immediately.
-                  </p>
-                </div>
-                <div className="p-4 rounded-xl bg-slate-950 border border-slate-800/80 space-y-2">
-                  <div className="text-xs font-bold text-amber-400 uppercase">
-                    02 • Severity &amp; Exposure Triage
-                  </div>
-                  <h4 className="font-bold text-white">Prioritize Open Liability First</h4>
-                  <p className="text-slate-400 text-[11px] leading-relaxed">
-                    Surface open safety recalls, days/miles exposed, and shop handoff status so high-priority repairs get closed out fast.
-                  </p>
-                </div>
-                <div className="p-4 rounded-xl bg-slate-950 border border-slate-800/80 space-y-2">
-                  <div className="text-xs font-bold text-emerald-400 uppercase">
-                    03 • Auditable Closeout History
-                  </div>
-                  <h4 className="font-bold text-white">Proof Ready for Audits &amp; Renewals</h4>
-                  <p className="text-slate-400 text-[11px] leading-relaxed">
-                    Maintain clear timestamps from recall match to verified completion for safety audits, brokers, and underwriters.
-                  </p>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* STEP 3: SELF-SERVE PRICING GRID */}
-      <section id="pricing" className="relative z-10 py-14 bg-slate-950 border-t border-slate-800/80 scroll-mt-24">
+<section id="pricing" className="relative z-10 py-14 bg-slate-950 border-t border-slate-800/80 scroll-mt-24">
         <div className="max-w-7xl mx-auto px-4 sm:px-6">
           <div className="text-center max-w-2xl mx-auto mb-10 space-y-1.5">
             <h2 className="text-[10px] font-bold text-[#06B6D4] uppercase tracking-widest font-mono">
