@@ -930,7 +930,13 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     };
   }, [userCompany, userTier, onNavigatePortfolio, authProfile]);
 
-  const isPaidFleet = !resolvedFleetInfo.isDemoMode && userTier !== 'demo';
+  const isPaidFleet =
+    !resolvedFleetInfo.isDemoMode &&
+    userTier !== 'demo' &&
+    Boolean(authProfile?.organizationId) &&
+    ['growth', 'enterprise', 'professional', 'broker'].includes(
+      String(authProfile?.tier || userTier || '').toLowerCase()
+    );
 
   const isPilotOffer = useMemo(() => {
     const params = new URLSearchParams(window.location.search);
@@ -1441,6 +1447,18 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   };
 
   const handleConnectFleetio = () => {
+    if (!isPaidFleet) {
+      void trackAction('fleet', 'gated_feature_clicked', {
+        feature: 'fleetio_connect_oauth',
+        persona: activePersona,
+      });
+      setScanFeedbackBanner(
+        'Fleetio integration requires an active custody plan — activate Growth ($495/mo) or Enterprise ($1,450/mo) to connect Fleetio.'
+      );
+      setShowFleetioDeepLinkInBanner(false);
+      openFleetPricingModal('fleetio_connect_gate', true);
+      return;
+    }
     const orgId = resolveFleetioOrgId();
     if (isValidUuid(orgId)) {
       localStorage.setItem('fleetio_org_id', orgId);
@@ -1460,6 +1478,18 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   };
 
   const handleTriggerFleetioSync = async () => {
+    if (!isPaidFleet) {
+      void trackAction('fleet', 'gated_feature_clicked', {
+        feature: 'fleetio_sync',
+        persona: activePersona,
+      });
+      setScanFeedbackBanner(
+        'Live Fleetio sync requires an active custody plan — activate Growth ($495/mo) or Enterprise ($1,450/mo) to sync Fleetio.'
+      );
+      setShowFleetioDeepLinkInBanner(false);
+      openFleetPricingModal('fleetio_sync_gate', true);
+      return;
+    }
     setIsSyncingFleetio(true);
     const orgId = resolveFleetioOrgId();
     trackAction('fleet', 'fleetio_manual_sync_triggered', {
@@ -2179,7 +2209,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         compliance_status: v.compliance_status,
         fleetio_work_order: v.work_order_id,
       }));
-      await exportLossControlPdf(targetFleet, fallbackTasks, broker, isPaidFleet);
+      await exportLossControlPdf(targetFleet, fallbackTasks, broker, Boolean(isPaidFleet));
     } finally {
       setIsExportingPDF(false);
       if (!isPaidFleet) {
@@ -2264,7 +2294,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
               NHTSA Custody Active
             </span>
-            {fleetioStatus.connected && (
+            {(fleetioStatus.connected && isPaidFleet) && (
               <span
                 className="inline-flex items-center gap-1.5 text-sky-300 text-[11px] font-mono bg-sky-950/60 border border-sky-700/70 px-2.5 py-0.5 rounded-full"
                 title="CSV uploads auto-provision missing Fleetio vehicles, dispatch Work Orders, and close exposure via webhook"
@@ -2556,7 +2586,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                 <span>MONITORED VIN CUSTODY POOL</span>
               </div>
               <div className="flex items-center gap-2">
-                {fleetioStatus.connected ? (
+                {(fleetioStatus.connected && isPaidFleet) ? (
                   <button
                     type="button"
                     disabled={isSyncingFleetio}
@@ -2620,9 +2650,12 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               <span className="text-[10px] font-mono uppercase tracking-wider text-emerald-400 font-bold">
                 Zero-Entry Two-Way Onboarding Engine
               </span>
-              {fleetioStatus.connected ? (
-                <span className="px-2 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-700/70 text-[10px] font-mono font-bold">
-                  Fleetio REST API Linked
+              {(fleetioStatus.connected && isPaidFleet) ? (
+                <span
+                  className="px-2 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-700/70 text-[10px] font-mono font-bold"
+                  title="Syncs fleet VINs and pushes recall repair work orders directly into Fleetio"
+                >
+                  Fleetio Work Orders &amp; VINs Connected
                 </span>
               ) : (
                 <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 text-[10px] font-mono">
