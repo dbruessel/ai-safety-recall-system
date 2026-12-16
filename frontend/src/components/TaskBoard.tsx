@@ -2112,6 +2112,19 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   };
 
   const handleCopyUnderwriterLink = () => {
+    if (!isPaidFleet) {
+      void trackAction('fleet', 'gated_feature_clicked', {
+        feature: 'evidence_locker_share_link',
+        persona: activePersona,
+        fleet_name: resolvedFleetInfo.companyName,
+      });
+      setScanFeedbackBanner(
+        'Full Underwriter Evidence Locker sharing & live carrier links require an active custody plan — activate Growth ($495/mo) or Enterprise ($1,450/mo) below.'
+      );
+      setShowFleetioDeepLinkInBanner(false);
+      openFleetPricingModal('evidence_locker_copy_gate', true);
+      return;
+    }
     const bearerUrl = `${window.location.origin}${buildCustodyLockerUrl(
       resolvedFleetInfo.companyName
     )}`;
@@ -3582,9 +3595,20 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               </div>
             </div>
 
+            <div className="p-3 rounded-lg bg-slate-950 border border-slate-800 text-[11px] font-mono space-y-1">
+              <div className="text-emerald-400 font-bold">
+                Included in Preview: Carrier co-brand selection &amp; summary custody overview
+              </div>
+              <div className="text-amber-300">
+                {isPaidFleet
+                  ? 'Full Evidence Locker Unlocked: Live carrier verification link, full VIN log & unwatermarked export enabled'
+                  : 'Gated on Paid Plan (Growth $495/mo · Enterprise $1,450/mo): Shareable live carrier locker URL, full VIN audit trail & unwatermarked dispatch'}
+              </div>
+            </div>
+
             <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
               <span className="text-emerald-400 text-xs font-mono">
-                Custody audit trail &amp; co-branding active
+                {isPaidFleet ? 'Custody audit trail & co-branding active' : 'Preview mode • Upgrade to unlock full locker'}
               </span>
 
               <div className="flex items-center gap-2 w-full sm:w-auto">
@@ -3593,11 +3617,20 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                   onClick={handleCopyUnderwriterLink}
                   className="flex-1 sm:flex-initial px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded text-xs font-mono transition cursor-pointer"
                 >
-                  {copiedLink ? 'Copied!' : 'Copy Link'}
+                  {copiedLink ? 'Copied!' : isPaidFleet ? 'Copy Link' : 'Unlock Share Link'}
                 </button>
                 <button
                   type="button"
                   onClick={() => {
+                    if (!isPaidFleet) {
+                      void trackAction('fleet', 'gated_feature_clicked', {
+                        feature: 'evidence_locker_portal_open',
+                        persona: activePersona,
+                        fleet_name: resolvedFleetInfo.companyName,
+                      });
+                      openFleetPricingModal('evidence_locker_portal_gate', true);
+                      return;
+                    }
                     trackEvent({
                       event: 'live_evidence_portal_opened',
                       portal: 'fleet',
@@ -3607,7 +3640,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                   }}
                   className="flex-1 sm:flex-initial px-4 py-2 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold rounded text-xs font-mono transition cursor-pointer"
                 >
-                  Open Custody Portal ↗
+                  {isPaidFleet ? 'Open Custody Portal ↗' : 'Activate Plan for Full Locker →'}
                 </button>
               </div>
             </div>
