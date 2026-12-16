@@ -2241,7 +2241,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         isPilotOffer={isPilotOffer}
         exposedCount={filteredCriticalCount}
         onActivateClick={() => openFleetPricingModal('sticky_activate_banner', true)}
-        className="rounded-xl border border-cyan-500/40"
+        className="rounded-xl border border-cyan-500/40 top-14 z-30"
       />
 
       {/* STREAMLINED HEADER & BREADCRUMBS */}

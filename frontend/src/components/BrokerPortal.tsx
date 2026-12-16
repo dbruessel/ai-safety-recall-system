@@ -1651,7 +1651,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
             startCheckoutSession: true,
           })
         }
-        className="-mx-6 md:-mx-8 mb-5"
+        className="-mx-6 md:-mx-8 mb-5 top-14 z-30"
       />
 
       {/* STREAMLINED HEADER COMMAND BAR */}
