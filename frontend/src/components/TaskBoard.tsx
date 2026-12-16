@@ -2406,6 +2406,50 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         </div>
       </div>
 
+      {/* TOP-PLACED CONTAINED FLEET CURRENT FRICTION + WITHOUT VS. WITH RECALLLOGIC */}
+      <div className="rounded-xl border border-slate-800/90 bg-slate-900/75 p-4 font-mono text-xs space-y-3">
+        <div>
+          <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">
+            /fleet Current Friction • Safety, Shop Closeout &amp; Audit Proof
+          </span>
+          <p className="text-slate-300 mt-1 leading-relaxed">
+            Open recalls and gaps between notice detection, shop work orders, and verified closeout expose fleets to post-notice liability and audit friction.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="rounded-lg border border-rose-500/25 bg-rose-950/15 p-3 space-y-1">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-rose-300">
+              Without RecallLogic
+            </div>
+            <p className="text-slate-300 text-[11px] leading-snug">
+              • Bulletins &amp; VIN checks scattered across systems
+            </p>
+            <p className="text-slate-300 text-[11px] leading-snug">
+              • Units roll miles with open items untracked
+            </p>
+            <p className="text-slate-300 text-[11px] leading-snug">
+              • Slow closeout history reconstruction at audit time
+            </p>
+          </div>
+
+          <div className="rounded-lg border border-emerald-400/30 bg-emerald-950/15 p-3 space-y-1">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+              With RecallLogic
+            </div>
+            <p className="text-slate-100 text-[11px] leading-snug">
+              • Fast NHTSA recall matching across active VINs
+            </p>
+            <p className="text-slate-100 text-[11px] leading-snug">
+              • High-risk units flagged early for fast action
+            </p>
+            <p className="text-slate-100 text-[11px] leading-snug">
+              • Work orders tied to verified closeout proof
+            </p>
+          </div>
+        </div>
+      </div>
+
       {/* LIVE TELEMETRY-TO-WRENCH 5-STAGE CUSTODY PIPELINE */}
       <div className="rounded-xl bg-slate-900/85 border border-slate-800 p-3 font-mono text-xs">
         <div className="flex items-center justify-between mb-2.5 px-1">
