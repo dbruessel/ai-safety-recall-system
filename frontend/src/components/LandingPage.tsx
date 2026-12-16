@@ -1184,7 +1184,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             RecallLogic connects federal NHTSA recall detection, active vehicle exposure, shop closeout tracking, and underwriting proof into one unbroken chain—supporting renewals, BOR pitches, and fleet safety without waiting on external integrations. Start with a free 5-VIN snapshot or sample PDF preview, then unlock full-fleet monitoring, unmasked certificates, and shop dispatch on our monthly plans.
           </p>
 
-          {/* TWO DISTINCT LANES: /BROKERS VS /FLEETS (WITH CONTAINED CURRENT STATE & WITHOUT/WITH RECALLLOGIC) */}
+          {/* TWO DISTINCT LANES: /BROKERS VS /FLEETS (WITH/WITHOUT BLOCK PLACED HIGH NEAR TOP OF EACH CARD) */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 text-left font-mono pt-2">
             {/* LANE 1: /BROKERS */}
             <div className="rounded-2xl bg-slate-900/80 border border-cyan-500/40 p-6 flex flex-col justify-between space-y-5 shadow-xl">
@@ -1211,6 +1211,48 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   >
                     Open /broker →
                   </a>
+                </div>
+
+                {/* Top-Placed Contained Broker Without vs. With RecallLogic */}
+                <div className="rounded-xl border border-slate-800/90 bg-slate-950/75 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">
+                      /broker Shift: Without vs. With RecallLogic
+                    </span>
+                    <span className="text-[10px] text-amber-300">
+                      Renewals &amp; BORs
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px]">
+                    <div className="rounded-lg border border-rose-500/25 bg-rose-950/15 p-2.5 space-y-1">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-rose-300">
+                        Without RecallLogic
+                      </div>
+                      <p className="text-slate-300 leading-snug">
+                        • Blind spots until renewal or BOR pushback
+                      </p>
+                      <p className="text-slate-300 leading-snug">
+                        • Manual VIN &amp; schedule sorting
+                      </p>
+                      <p className="text-slate-300 leading-snug">
+                        • Scrambling for closeout proof later
+                      </p>
+                    </div>
+                    <div className="rounded-lg border border-emerald-400/30 bg-emerald-950/15 p-2.5 space-y-1">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                        With RecallLogic
+                      </div>
+                      <p className="text-slate-100 leading-snug">
+                        • Early visibility into open recall risk
+                      </p>
+                      <p className="text-slate-100 leading-snug">
+                        • Prioritized view of exposed fleet units
+                      </p>
+                      <p className="text-slate-100 leading-snug">
+                        • Clear recall-to-closeout proof for underwriters
+                      </p>
+                    </div>
+                  </div>
                 </div>
 
                 <dl className="space-y-3 text-xs leading-relaxed">
@@ -1250,43 +1292,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     </dd>
                   </div>
                 </dl>
-
-                {/* Contained Broker Without vs. With RecallLogic */}
-                <div className="rounded-xl border border-slate-800/90 bg-slate-950/75 p-3.5 space-y-2.5">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">
-                    /broker Shift: Without vs. With RecallLogic
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px]">
-                    <div className="rounded-lg border border-rose-500/25 bg-rose-950/15 p-2.5 space-y-1">
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-rose-300">
-                        Without RecallLogic
-                      </div>
-                      <p className="text-slate-300 leading-snug">
-                        • Blind spots until renewal or BOR pushback
-                      </p>
-                      <p className="text-slate-300 leading-snug">
-                        • Manual VIN &amp; schedule sorting
-                      </p>
-                      <p className="text-slate-300 leading-snug">
-                        • Scrambling for closeout proof later
-                      </p>
-                    </div>
-                    <div className="rounded-lg border border-emerald-400/30 bg-emerald-950/15 p-2.5 space-y-1">
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
-                        With RecallLogic
-                      </div>
-                      <p className="text-slate-100 leading-snug">
-                        • Early visibility into open recall risk
-                      </p>
-                      <p className="text-slate-100 leading-snug">
-                        • Prioritized view of exposed fleet units
-                      </p>
-                      <p className="text-slate-100 leading-snug">
-                        • Clear recall-to-closeout proof for underwriters
-                      </p>
-                    </div>
-                  </div>
-                </div>
               </div>
 
               <div className="pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -1343,6 +1348,48 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </a>
                 </div>
 
+                {/* Top-Placed Contained Fleet Without vs. With RecallLogic */}
+                <div className="rounded-xl border border-slate-800/90 bg-slate-950/75 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                      /fleet Shift: Without vs. With RecallLogic
+                    </span>
+                    <span className="text-[10px] text-amber-300">
+                      Safety &amp; Closeout
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px]">
+                    <div className="rounded-lg border border-rose-500/25 bg-rose-950/15 p-2.5 space-y-1">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-rose-300">
+                        Without RecallLogic
+                      </div>
+                      <p className="text-slate-300 leading-snug">
+                        • Notices sit across inboxes &amp; portals
+                      </p>
+                      <p className="text-slate-300 leading-snug">
+                        • Units roll miles with open items untracked
+                      </p>
+                      <p className="text-slate-300 leading-snug">
+                        • Slow closeout history reconstruction
+                      </p>
+                    </div>
+                    <div className="rounded-lg border border-emerald-400/30 bg-emerald-950/15 p-2.5 space-y-1">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                        With RecallLogic
+                      </div>
+                      <p className="text-slate-100 leading-snug">
+                        • Continuous NHTSA recall matching
+                      </p>
+                      <p className="text-slate-100 leading-snug">
+                        • High-risk units flagged early for action
+                      </p>
+                      <p className="text-slate-100 leading-snug">
+                        • Work orders tied to verified closeout proof
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
                 <dl className="space-y-3 text-xs leading-relaxed">
                   <div>
                     <dt className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
@@ -1380,43 +1427,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     </dd>
                   </div>
                 </dl>
-
-                {/* Contained Fleet Without vs. With RecallLogic */}
-                <div className="rounded-xl border border-slate-800/90 bg-slate-950/75 p-3.5 space-y-2.5">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
-                    /fleet Shift: Without vs. With RecallLogic
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px]">
-                    <div className="rounded-lg border border-rose-500/25 bg-rose-950/15 p-2.5 space-y-1">
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-rose-300">
-                        Without RecallLogic
-                      </div>
-                      <p className="text-slate-300 leading-snug">
-                        • Notices sit across inboxes &amp; portals
-                      </p>
-                      <p className="text-slate-300 leading-snug">
-                        • Units roll miles with open items untracked
-                      </p>
-                      <p className="text-slate-300 leading-snug">
-                        • Slow closeout history reconstruction
-                      </p>
-                    </div>
-                    <div className="rounded-lg border border-emerald-400/30 bg-emerald-950/15 p-2.5 space-y-1">
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
-                        With RecallLogic
-                      </div>
-                      <p className="text-slate-100 leading-snug">
-                        • Continuous NHTSA recall matching
-                      </p>
-                      <p className="text-slate-100 leading-snug">
-                        • High-risk units flagged early for action
-                      </p>
-                      <p className="text-slate-100 leading-snug">
-                        • Work orders tied to verified closeout proof
-                      </p>
-                    </div>
-                  </div>
-                </div>
               </div>
 
               <div className="pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs">
