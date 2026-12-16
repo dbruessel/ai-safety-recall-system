@@ -213,20 +213,35 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       portal: 'landing',
     });
 
-    // Auto-populate a live 3-VIN sample preview on first load without opening a pop-up PDF until clicked
-    void (async () => {
-      try {
-        const sampleTasks = await scrubVinsAndExportPdf({
-          vins: parseVinBatch(SAMPLE_COMMERCIAL_VINS),
-          accountName: 'Sample Commercial Fleet (25+ Units)',
-          preparedBy: 'RecallLogic Custody Preview',
-          isPaid: false,
-        });
-        setAuditedTasks((prev) => prev || sampleTasks);
-      } catch {
-        // Ignore background preview errors
-      }
-    })();
+    // Populate static sample preview rows on load without invoking PDF export or NHTSA requests until user clicks
+    setAuditedTasks((prev) =>
+      prev || [
+        {
+          unit_number: 'UNIT-101',
+          vin: '3AKJHHDR5KSKB7190',
+          make_model: 'FREIGHTLINER CASCADIA 2019',
+          campaign_number: '23V-891 — STEERING AXLE DRAG LINK',
+          severity: 'NUCLEAR',
+          compliance_status: 'OPEN',
+        },
+        {
+          unit_number: 'UNIT-204',
+          vin: '1FTBW2CM5KKA84112',
+          make_model: 'FORD TRANSIT 250 2019',
+          campaign_number: '24V-012 — REAR DRIVESHAFT FLEX COUPLING',
+          severity: 'HIGH',
+          compliance_status: 'OPEN',
+        },
+        {
+          unit_number: 'UNIT-309',
+          vin: '4V4NC9EHXKN904821',
+          make_model: 'VOLVO VNL 860 2019',
+          campaign_number: 'NHTSA MONITORED • ZERO OPEN RECALLS',
+          severity: 'LOW',
+          compliance_status: 'CLEARED',
+        },
+      ]
+    );
 
     const rawSearch = window.location.search.replace(/&;/g, '&').replace(/\]\(https?:.*$/i, '');
     const fallbackParams = new URLSearchParams(rawSearch);
@@ -1315,7 +1330,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <div className="flex flex-wrap items-center gap-2 self-end sm:self-auto">
                   <button
                     type="button"
-                    disabled={isAuditing || !auditedTasks}
+                    disabled={isAuditing || (!auditedTasks && parsedVins.length === 0)}
                     onClick={() =>
                       exportLossControlPdf(
                         auditAccountName.trim() || 'Sample Commercial Fleet (25+ Units)',
