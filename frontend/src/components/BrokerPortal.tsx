@@ -1858,6 +1858,52 @@ ${displayBrokerageName}`
             <FileText className="w-3.5 h-3.5 text-cyan-400 shrink-0" /> Export Portfolio PDF
           </button>
         </div>
+
+        {/* CONTAINED BROKER CURRENT FRICTION + WITHOUT VS. WITH RECALLLOGIC */}
+        <div className="rounded-xl border border-slate-800/90 bg-slate-900/70 p-4 font-mono text-xs space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <span className="text-[10px] font-bold uppercase tracking-widest text-amber-300">
+                /broker Current Friction • Renewals, BORs &amp; Underwriting
+              </span>
+              <p className="text-slate-300 mt-1 leading-relaxed">
+                Unchecked recall exposure and missing repair closeout proof surface late during renewals and BOR reviews—creating underwriting friction and risking loss-control credits.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+            <div className="rounded-lg border border-rose-500/25 bg-rose-950/15 p-3 space-y-1">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-rose-300">
+                Without RecallLogic
+              </div>
+              <p className="text-slate-300 text-[11px] leading-snug">
+                • Blind spots until renewal or BOR pushback
+              </p>
+              <p className="text-slate-300 text-[11px] leading-snug">
+                • Manual VIN &amp; ACORD 127 schedule sorting
+              </p>
+              <p className="text-slate-300 text-[11px] leading-snug">
+                • Scrambling for closeout dates under pressure
+              </p>
+            </div>
+
+            <div className="rounded-lg border border-emerald-400/30 bg-emerald-950/15 p-3 space-y-1">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                With RecallLogic
+              </div>
+              <p className="text-slate-100 text-[11px] leading-snug">
+                • Early visibility into open recall risk before renewal
+              </p>
+              <p className="text-slate-100 text-[11px] leading-snug">
+                • Prioritized view of exposed fleets &amp; stale defects
+              </p>
+              <p className="text-slate-100 text-[11px] leading-snug">
+                • Structured recall-to-closeout proof for underwriters
+              </p>
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* PRONOUNCED 3-STEP BROKER WORKFLOW BAR */}
