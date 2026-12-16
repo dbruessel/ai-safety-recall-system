@@ -2388,6 +2388,35 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             );
           })}
         </div>
+        <div className="mt-2.5 px-2 py-1.5 rounded bg-slate-950/70 border border-slate-800/80 text-[11px] text-slate-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <span>
+            <strong className="text-cyan-300">Stage {activeWorkflowStep} Guide:</strong>{" "}
+            {activeWorkflowStep === 1 &&
+              "Ingest VINs or CSVs immediately without waiting on telematics—up to 5 VINs in free preview, full rosters on Growth ($495/mo) or Enterprise ($1,450/mo)."}
+            {activeWorkflowStep === 2 &&
+              "Spot open NHTSA recalls and post-notice exposure; click any row or Audit to open its immutable Chain-of-Custody timeline."}
+            {activeWorkflowStep === 3 &&
+              "Route open recalls into shop work orders—live Fleetio work-order dispatch unlocks on paid custody plans."}
+            {activeWorkflowStep === 4 &&
+              "Track repair progress from shop dispatch to verified closeout so exposure drops cleanly to $0."}
+            {activeWorkflowStep === 5 &&
+              "Export custody certificates and share underwriter proof (watermarked sample in free preview; unmasked on paid tiers)."}
+          </span>
+          <div className="flex items-center gap-3 shrink-0">
+            <span className="text-[10px] text-slate-400">
+              Tip: Click any vehicle row to open its Audit drawer
+            </span>
+            {!isPaidFleet && (
+              <button
+                type="button"
+                onClick={() => openFleetPricingModal("stage_guide_bar_checkout", true)}
+                className="px-2.5 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-[10px] cursor-pointer transition"
+              >
+                Unlock Full Custody →
+              </button>
+            )}
+          </div>
+        </div>
       </div>
 
       {/* Live OAuth / Manual Sync Banner */}

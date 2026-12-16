@@ -2147,6 +2147,12 @@ ${displayBrokerageName}`
                     : ""}
                 </span>
               </h2>
+              <p className="text-xs font-mono text-amber-300/90 mt-1">
+                Why This Account Matters at Renewal:{" "}
+                {inspectedAccount.openRecalls > 0
+                  ? `${inspectedAccount.openRecalls} open recall(s) and $${(inspectedAccount.financialExposureUsd || 0).toLocaleString()} exposure need closeout proof before renewal/BOR carrier review.`
+                  : "Verified clean custody posture—ready to package for underwriting and loss-control credit defense."}
+              </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -2251,7 +2257,13 @@ ${displayBrokerageName}`
                 </p>
 
                 <div className="p-3 rounded-lg bg-slate-900 border border-slate-800 space-y-1.5 text-[11px]">
-                  <div className="flex justify-between">
+                  <div className="text-[10px] uppercase text-slate-400 font-bold">
+                    Included in Submission Packet:
+                  </div>
+                  <div className="text-slate-300">• Open vs. cleared VIN custody table</div>
+                  <div className="text-slate-300">• Shop work-order &amp; remediation timeline</div>
+                  <div className="text-slate-300">• Co-branded agency &amp; credit posture</div>
+                  <div className="flex justify-between pt-1.5 border-t border-slate-800">
                     <span className="text-slate-400">Rate-Credit Posture:</span>
                     <span className="text-cyan-300 font-bold">
                       {inspectedAccount.underwriterDiscount || "Standard Review"}
@@ -2277,6 +2289,22 @@ ${displayBrokerageName}`
                     ? "Export Underwriter Submission Packet ↗"
                     : "Preview Submission Packet (Watermarked) ↗"}
                 </button>
+                {!isPaidActive && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openPricingWithTelemetry("broker_packet_card_checkout", {
+                        planId: "broker",
+                        planName: "Brokerage Practice",
+                        price: "$995",
+                        startCheckoutSession: true,
+                      })
+                    }
+                    className="w-full py-2 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition"
+                  >
+                    Activate Brokerage Practice ($995/mo) →
+                  </button>
+                )}
 
                 <button
                   type="button"

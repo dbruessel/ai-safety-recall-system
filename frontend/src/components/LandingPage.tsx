@@ -1191,19 +1191,28 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
 
               <div className="pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <button
-                  type="button"
-                  onClick={() => jumpToPersonaAndAudit('broker')}
-                  className="text-cyan-400 hover:text-cyan-300 font-bold underline cursor-pointer"
-                >
-                  Test Broker VINs Below ↓
-                </button>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => jumpToPersonaAndAudit('broker')}
+                    className="text-cyan-400 hover:text-cyan-300 font-bold underline cursor-pointer"
+                  >
+                    Test Broker VINs Below ↓
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => scrollToPricing('broker', 'broker_lane_see_plans')}
+                    className="text-slate-300 hover:text-white underline cursor-pointer"
+                  >
+                    See All Plans ↓
+                  </button>
+                </div>
                 <button
                   type="button"
                   onClick={() => handleTierCheckout(pricingTiers[2])}
                   className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold transition cursor-pointer"
                 >
-                  Brokerage Practice ($995/mo) →
+                  Buy Brokerage Practice ($995/mo) →
                 </button>
               </div>
             </div>
@@ -1268,19 +1277,28 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
 
               <div className="pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => jumpToPersonaAndAudit('fleet')}
+                    className="text-emerald-400 hover:text-emerald-300 font-bold underline cursor-pointer"
+                  >
+                    Test Fleet VINs Below ↓
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => scrollToPricing('fleet', 'fleet_lane_compare_plans')}
+                    className="text-slate-300 hover:text-white underline cursor-pointer"
+                  >
+                    Compare Plans ↓
+                  </button>
+                </div>
                 <button
                   type="button"
-                  onClick={() => jumpToPersonaAndAudit('fleet')}
-                  className="text-emerald-400 hover:text-emerald-300 font-bold underline cursor-pointer"
-                >
-                  Test Fleet VINs Below ↓
-                </button>
-                <button
-                  type="button"
-                  onClick={() => scrollToPricing('fleet', 'fleet_lane_compare_plans')}
+                  onClick={() => handleTierCheckout(pricingTiers[1])}
                   className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold transition cursor-pointer"
                 >
-                  Fleet Plans ($495–$1,450) ↓
+                  Buy Enterprise Fleet ($1,450/mo) →
                 </button>
               </div>
             </div>
