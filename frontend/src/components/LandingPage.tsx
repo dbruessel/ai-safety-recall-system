@@ -438,8 +438,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     brokerEmail,
   ]);
 
-  const jumpToPersonaAndAudit = (persona: 'broker' | 'fleet') => {
+  const jumpToPersonaAndAudit = (persona: 'broker' | 'fleet', source = 'lane_audit_jump') => {
     setActivePersona(persona);
+    void trackAction('landing', 'landing_lane_selected', {
+      lane: persona,
+      target_portal: persona === 'broker' ? '/broker' : '/fleet',
+      source,
+    });
     document.getElementById('live-vin-audit')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
@@ -1145,6 +1150,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </div>
                   <a
                     href="/broker"
+                    onClick={() =>
+                      void trackAction('landing', 'landing_lane_selected', {
+                        lane: 'broker',
+                        target_portal: '/broker',
+                        source: 'broker_lane_header_cta',
+                      })
+                    }
                     className="px-3.5 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs transition whitespace-nowrap"
                   >
                     Open /broker →
@@ -1194,7 +1206,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <div className="flex items-center gap-3">
                   <button
                     type="button"
-                    onClick={() => jumpToPersonaAndAudit('broker')}
+                    onClick={() => jumpToPersonaAndAudit('broker', 'broker_lane_test_vins')}
                     className="text-cyan-400 hover:text-cyan-300 font-bold underline cursor-pointer"
                   >
                     Test Broker VINs Below ↓
@@ -1231,6 +1243,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </div>
                   <a
                     href="/fleet"
+                    onClick={() =>
+                      void trackAction('landing', 'landing_lane_selected', {
+                        lane: 'fleet',
+                        target_portal: '/fleet',
+                        source: 'fleet_lane_header_cta',
+                      })
+                    }
                     className="px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition whitespace-nowrap"
                   >
                     Open /fleet →
@@ -1280,7 +1299,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <div className="flex items-center gap-3">
                   <button
                     type="button"
-                    onClick={() => jumpToPersonaAndAudit('fleet')}
+                    onClick={() => jumpToPersonaAndAudit('fleet', 'fleet_lane_test_vins')}
                     className="text-emerald-400 hover:text-emerald-300 font-bold underline cursor-pointer"
                   >
                     Test Fleet VINs Below ↓
