@@ -112,6 +112,61 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 const isValidUuid = (value?: string | null): boolean =>
   Boolean(value && UUID_REGEX.test(value.trim()));
 
+const sanitizeInboundQueryValue = (raw?: string | null): string => {
+  if (!raw) return '';
+  let decoded = raw;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    decoded = raw;
+  }
+  return decoded
+    .replace(/\]\(https?:.*$/i, '')
+    .replace(/[\]\)]+$/g, '')
+    .trim();
+};
+
+const isValidResolvedEmail = (val?: string | null): boolean => {
+  const clean = (val || '').trim().toLowerCase();
+  if (!clean || !clean.includes('@')) return false;
+  if (clean.includes('{{') || clean.includes('}}') || clean.includes('{') || clean.includes('}')) {
+    return false;
+  }
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean);
+};
+
+const isValidResolvedCompany = (val?: string | null): boolean => {
+  const clean = (val || '').trim();
+  if (!clean) return false;
+  if (clean.includes('{{') || clean.includes('}}') || clean.includes('{') || clean.includes('}')) {
+    return false;
+  }
+  const lower = clean.toLowerCase();
+  if (lower === 'undefined' || lower === 'null' || lower === 'company' || lower === 'email') {
+    return false;
+  }
+  return true;
+};
+
+const parseCleanSearchParams = (): URLSearchParams => {
+  const normalized = (window.location.search || '')
+    .replace(/&;+/g, '&')
+    .replace(/^\?&;+/, '?')
+    .replace(/\]\(https?:.*$/i, '');
+  const params = new URLSearchParams(normalized);
+  // Also normalize keys with leading semicolon such as ";email" or ";company"
+  const entries = Array.from(params.entries());
+  for (const [k, v] of entries) {
+    if (k.startsWith(';')) {
+      const cleanKey = k.replace(/^;+/, '');
+      if (cleanKey && !params.get(cleanKey)) {
+        params.set(cleanKey, v);
+      }
+    }
+  }
+  return params;
+};
+
 const formatDomainToFleetName = (emailStr: string): string => {
   const domain = emailStr.split('@')[1]?.toLowerCase() || '';
   const freeDomains = new Set([
@@ -850,8 +905,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   }, []);
 
   const resolvedFleetInfo = useMemo(() => {
-    const rawSearch = window.location.search.replace(/&;/g, '&').replace(/\]\(https?:.*$/i, '');
-    const params = new URLSearchParams(rawSearch);
+    const params = parseCleanSearchParams();
     const isFromBroker = params.get('from') === 'broker';
 
     const rawUrlFleet =
@@ -859,35 +913,23 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       params.get('org') ||
       (!isFromBroker ? params.get('company') : null) ||
       '';
-    const cleanUrlFleet = decodeURIComponent(rawUrlFleet)
-      .replace(/\]\(https?:.*$/i, '')
-      .replace(/[\]\)]+$/g, '')
-      .trim();
-    const hasValidUrlFleet =
-      Boolean(cleanUrlFleet) &&
-      !cleanUrlFleet.includes('{{') &&
-      !cleanUrlFleet.includes('}}');
+    const cleanUrlFleet = sanitizeInboundQueryValue(rawUrlFleet);
+    const hasValidUrlFleet = isValidResolvedCompany(cleanUrlFleet);
 
-    const rawEmail = (params.get('email') || params.get(';email') || '')
-      .replace(/[\]\)]+$/g, '')
-      .trim()
-      .toLowerCase();
+    const rawEmail = sanitizeInboundQueryValue(params.get('email') || '').toLowerCase();
     const derivedFromEmail =
-      !isFromBroker && rawEmail.includes('@') && !rawEmail.includes('{{')
+      !isFromBroker && isValidResolvedEmail(rawEmail)
         ? formatDomainToFleetName(rawEmail)
         : '';
 
     const sessionFleet = !isFromBroker
-      ? (sessionStorage.getItem('rl_prospect_company') || '').trim()
+      ? sanitizeInboundQueryValue(sessionStorage.getItem('rl_prospect_company') || '')
       : '';
-    const hasValidSessionFleet =
-      Boolean(sessionFleet) &&
-      !sessionFleet.includes('{{') &&
-      !sessionFleet.includes('}}');
+    const hasValidSessionFleet = isValidResolvedCompany(sessionFleet);
 
     const targetName =
       (hasValidUrlFleet ? cleanUrlFleet : '') ||
-      (!isFromBroker && authProfile?.companyName ? authProfile.companyName : '') ||
+      (!isFromBroker && isValidResolvedCompany(authProfile?.companyName) ? authProfile!.companyName : '') ||
       derivedFromEmail ||
       (hasValidSessionFleet ? sessionFleet : '') ||
       userCompany;
@@ -898,14 +940,8 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       (isFromBroker ? params.get('company') : null) ||
       sessionStorage.getItem('rl_referring_broker') ||
       '';
-    const cleanBroker = decodeURIComponent(rawBroker)
-      .replace(/\]\(https?:.*$/i, '')
-      .replace(/[\]\)]+$/g, '')
-      .trim();
-    const hasValidBroker =
-      Boolean(cleanBroker) &&
-      !cleanBroker.includes('{{') &&
-      !cleanBroker.includes('}}');
+    const cleanBroker = sanitizeInboundQueryValue(rawBroker);
+    const hasValidBroker = isValidResolvedCompany(cleanBroker);
 
     const rawDot = (params.get('dot') || sessionStorage.getItem('rl_referring_dot') || '')
       .replace(/[^0-9]/g, '')
@@ -1180,18 +1216,14 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       // Ignore storage restrictions
     }
 
-    const rawSearch = window.location.search.replace(/&;/g, '&').replace(/\]\(https?:.*$/i, '');
-    const params = new URLSearchParams(rawSearch);
+    const params = parseCleanSearchParams();
     const isFromBroker = params.get('from') === 'broker';
-    const urlCampaign = (params.get('utm_campaign') || params.get('campaign') || '').trim();
-    const urlSource = (params.get('utm_source') || '').trim();
-    const urlMedium = (params.get('utm_medium') || '').trim();
+    const urlCampaign = sanitizeInboundQueryValue(params.get('utm_campaign') || params.get('campaign') || '');
+    const urlSource = sanitizeInboundQueryValue(params.get('utm_source') || '');
+    const urlMedium = sanitizeInboundQueryValue(params.get('utm_medium') || '');
     const urlBroker = resolvedFleetInfo.referringBroker;
     const urlDot = resolvedFleetInfo.usdotNumber;
-    const urlEmail = (params.get('email') || params.get(';email') || '')
-      .replace(/[\]\)]+$/g, '')
-      .trim()
-      .toLowerCase();
+    const urlEmail = sanitizeInboundQueryValue(params.get('email') || '').toLowerCase();
 
     if (urlCampaign) {
       sessionStorage.setItem('rl_utm_campaign', urlCampaign);
@@ -1209,7 +1241,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     if (urlDot) {
       sessionStorage.setItem('rl_referring_dot', urlDot);
     }
-    if (urlEmail && urlEmail.includes('@') && !urlEmail.includes('{{')) {
+    if (isValidResolvedEmail(urlEmail)) {
       sessionStorage.setItem('rl_prospect_email', urlEmail);
       setRiskOfficerEmail(urlEmail);
     }

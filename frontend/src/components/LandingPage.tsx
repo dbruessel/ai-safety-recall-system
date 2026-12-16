@@ -61,6 +61,61 @@ export interface PricingTier {
   features: string[];
 }
 
+const sanitizeInboundQueryValue = (raw?: string | null): string => {
+  if (!raw) return '';
+  let decoded = raw;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    decoded = raw;
+  }
+  return decoded
+    .replace(/\]\(https?:.*$/i, '')
+    .replace(/[\]\)]+$/g, '')
+    .trim();
+};
+
+const isValidResolvedEmail = (val?: string | null): boolean => {
+  const clean = (val || '').trim().toLowerCase();
+  if (!clean || !clean.includes('@')) return false;
+  if (clean.includes('{{') || clean.includes('}}') || clean.includes('{') || clean.includes('}')) {
+    return false;
+  }
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean);
+};
+
+const isValidResolvedCompany = (val?: string | null): boolean => {
+  const clean = (val || '').trim();
+  if (!clean) return false;
+  if (clean.includes('{{') || clean.includes('}}') || clean.includes('{') || clean.includes('}')) {
+    return false;
+  }
+  const lower = clean.toLowerCase();
+  if (lower === 'undefined' || lower === 'null' || lower === 'company' || lower === 'email') {
+    return false;
+  }
+  return true;
+};
+
+const parseCleanSearchParams = (): URLSearchParams => {
+  const normalized = (window.location.search || '')
+    .replace(/&;+/g, '&')
+    .replace(/^\?&;+/, '?')
+    .replace(/\]\(https?:.*$/i, '');
+  const params = new URLSearchParams(normalized);
+  // Also normalize keys with leading semicolon such as ";email" or ";company"
+  const entries = Array.from(params.entries());
+  for (const [k, v] of entries) {
+    if (k.startsWith(';')) {
+      const cleanKey = k.replace(/^;+/, '');
+      if (cleanKey && !params.get(cleanKey)) {
+        params.set(cleanKey, v);
+      }
+    }
+  }
+  return params;
+};
+
 function getActiveCampaignAttribution() {
   const attribution = getSessionAttribution();
   const params = new URLSearchParams(window.location.search);
@@ -208,82 +263,78 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       ]
     );
 
-    const rawSearch = window.location.search.replace(/&;/g, '&').replace(/\]\(https?:.*$/i, '');
-    const fallbackParams = new URLSearchParams(rawSearch);
+    const fallbackParams = parseCleanSearchParams();
 
-    const urlCampaign = (
+    const urlCampaign = sanitizeInboundQueryValue(
       fallbackParams.get('utm_campaign') || fallbackParams.get('campaign') || ''
-    ).trim();
-    const urlSource = (fallbackParams.get('utm_source') || '').trim();
-    const urlMedium = (fallbackParams.get('utm_medium') || '').trim();
-    const urlBroker = decodeURIComponent(
+    );
+    const urlSource = sanitizeInboundQueryValue(fallbackParams.get('utm_source') || '');
+    const urlMedium = sanitizeInboundQueryValue(fallbackParams.get('utm_medium') || '');
+    const urlBroker = sanitizeInboundQueryValue(
       fallbackParams.get('broker_name') || fallbackParams.get('broker') || ''
-    ).trim();
-    const urlFleet = decodeURIComponent(
+    );
+    const urlFleet = sanitizeInboundQueryValue(
       fallbackParams.get('fleet') || fallbackParams.get('org') || ''
-    ).trim();
+    );
 
-    if (urlCampaign) {
+    if (isValidResolvedCompany(urlCampaign)) {
       sessionStorage.setItem('rl_utm_campaign', urlCampaign);
     }
-    if (urlSource) {
+    if (isValidResolvedCompany(urlSource)) {
       sessionStorage.setItem('rl_utm_source', urlSource);
     }
-    if (urlMedium) {
+    if (isValidResolvedCompany(urlMedium)) {
       sessionStorage.setItem('rl_utm_medium', urlMedium);
     }
-    if (urlBroker) {
+    if (isValidResolvedCompany(urlBroker)) {
       sessionStorage.setItem('rl_referring_broker', urlBroker);
       sessionStorage.setItem('broker_name', urlBroker);
       setAuditBrokerName(urlBroker);
       setActivePersona('broker');
     }
-    if (urlFleet && !urlFleet.includes('{{')) {
+    if (isValidResolvedCompany(urlFleet)) {
       setAuditAccountName(urlFleet);
       setCompanyName(urlFleet);
-      if (!urlBroker) {
+      if (!isValidResolvedCompany(urlBroker)) {
         setActivePersona('fleet');
       }
     }
 
-    const fallbackEmail = (fallbackParams.get('email') || fallbackParams.get(';email') || '')
-      .replace(/[\]\)]+$/g, '')
-      .trim()
-      .toLowerCase();
-    const fallbackCompany = decodeURIComponent(
-      fallbackParams.get('company') || fallbackParams.get(';company') || ''
-    )
-      .replace(/\]\(https?:.*$/i, '')
-      .replace(/[\]\)]+$/g, '')
-      .trim();
+    const fallbackEmail = sanitizeInboundQueryValue(
+      fallbackParams.get('email') || ''
+    ).toLowerCase();
+    const fallbackCompany = sanitizeInboundQueryValue(
+      fallbackParams.get('company') || ''
+    );
 
-    if (fallbackEmail && fallbackEmail.includes('@') && !fallbackEmail.includes('{{')) {
+    if (isValidResolvedEmail(fallbackEmail)) {
       setBrokerEmail(fallbackEmail);
       setEmail(fallbackEmail);
+      sessionStorage.setItem('rl_prospect_email', fallbackEmail);
     }
-    if (fallbackCompany && !fallbackCompany.includes('{{')) {
+    if (isValidResolvedCompany(fallbackCompany)) {
       setBrokerageName(fallbackCompany);
       setCompanyName(fallbackCompany);
-      if (!urlBroker) {
+      sessionStorage.setItem('rl_prospect_company', fallbackCompany);
+      if (!isValidResolvedCompany(urlBroker)) {
         setAuditBrokerName(fallbackCompany);
       }
     }
 
     captureOutboundLead('landing', 'Landing Page Click').then(
       ({ email: capturedEmail, company: capturedCompany }) => {
-        const cleanEmail = (capturedEmail || '').replace(/[\]\)]+$/g, '').trim();
-        const cleanCompany = (capturedCompany || '')
-          .replace(/\]\(https?:.*$/i, '')
-          .replace(/[\]\)]+$/g, '')
-          .trim();
+        const cleanEmail = sanitizeInboundQueryValue(capturedEmail).toLowerCase();
+        const cleanCompany = sanitizeInboundQueryValue(capturedCompany);
 
-        if (cleanEmail && cleanEmail.includes('@') && !cleanEmail.includes('{{')) {
+        if (isValidResolvedEmail(cleanEmail)) {
           setBrokerEmail(cleanEmail);
           setEmail(cleanEmail);
+          sessionStorage.setItem('rl_prospect_email', cleanEmail);
         }
-        if (cleanCompany && !cleanCompany.includes('{{')) {
+        if (isValidResolvedCompany(cleanCompany)) {
           setBrokerageName(cleanCompany);
           setCompanyName(cleanCompany);
+          sessionStorage.setItem('rl_prospect_company', cleanCompany);
           setAuditBrokerName((prev) => prev || cleanCompany);
         }
       }

@@ -211,6 +211,61 @@ const SAMPLE_ACCOUNT_VINS: Record<
   ],
 };
 
+const sanitizeInboundQueryValue = (raw?: string | null): string => {
+  if (!raw) return '';
+  let decoded = raw;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    decoded = raw;
+  }
+  return decoded
+    .replace(/\]\(https?:.*$/i, '')
+    .replace(/[\]\)]+$/g, '')
+    .trim();
+};
+
+const isValidResolvedEmail = (val?: string | null): boolean => {
+  const clean = (val || '').trim().toLowerCase();
+  if (!clean || !clean.includes('@')) return false;
+  if (clean.includes('{{') || clean.includes('}}') || clean.includes('{') || clean.includes('}')) {
+    return false;
+  }
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean);
+};
+
+const isValidResolvedCompany = (val?: string | null): boolean => {
+  const clean = (val || '').trim();
+  if (!clean) return false;
+  if (clean.includes('{{') || clean.includes('}}') || clean.includes('{') || clean.includes('}')) {
+    return false;
+  }
+  const lower = clean.toLowerCase();
+  if (lower === 'undefined' || lower === 'null' || lower === 'company' || lower === 'email') {
+    return false;
+  }
+  return true;
+};
+
+const parseCleanSearchParams = (): URLSearchParams => {
+  const normalized = (window.location.search || '')
+    .replace(/&;+/g, '&')
+    .replace(/^\?&;+/, '?')
+    .replace(/\]\(https?:.*$/i, '');
+  const params = new URLSearchParams(normalized);
+  // Also normalize keys with leading semicolon such as ";email" or ";company"
+  const entries = Array.from(params.entries());
+  for (const [k, v] of entries) {
+    if (k.startsWith(';')) {
+      const cleanKey = k.replace(/^;+/, '');
+      if (cleanKey && !params.get(cleanKey)) {
+        params.set(cleanKey, v);
+      }
+    }
+  }
+  return params;
+};
+
 function formatExportVin(vin: string, isPaid: boolean): string {
   const clean = (vin || "").trim().toUpperCase();
   if (isPaid) return clean;
@@ -468,38 +523,26 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       metadata: { framing: "single_chain_of_custody" },
     });
 
-    const rawSearch = window.location.search.replace(/&;/g, "&").replace(/\]\(https?:.*$/i, "");
-    const urlParams = new URLSearchParams(rawSearch);
+    const urlParams = parseCleanSearchParams();
 
     if (urlParams.get("openTeaser") === "true") {
       setIsTeaserModalOpen(true);
     }
 
-    const urlCampaign = (
+    const urlCampaign = sanitizeInboundQueryValue(
       urlParams.get("utm_campaign") || urlParams.get("campaign") || ""
-    ).trim();
-    if (urlCampaign) {
+    );
+    if (isValidResolvedCompany(urlCampaign)) {
       sessionStorage.setItem("rl_utm_campaign", urlCampaign);
     }
 
-    const paramEmail = urlParams.get("email") || urlParams.get(";email");
-    const rawCompany =
-      urlParams.get("company") ||
-      urlParams.get(";company") ||
-      urlParams.get("brokerage") ||
-      urlParams.get(";brokerage");
+    const paramEmail = sanitizeInboundQueryValue(urlParams.get("email") || "").toLowerCase();
+    const rawCompany = sanitizeInboundQueryValue(
+      urlParams.get("company") || urlParams.get("brokerage") || ""
+    );
 
-    const sanitizedCompany = rawCompany
-      ? decodeURIComponent(rawCompany)
-          .replace(/\]\(https?:.*$/i, "")
-          .replace(/[\]\)]+$/g, "")
-          .trim()
-      : "";
-
-    const isUnreplacedTemplateVar =
-      !sanitizedCompany ||
-      sanitizedCompany.includes("{{") ||
-      sanitizedCompany.includes("}}");
+    const sanitizedCompany = isValidResolvedCompany(rawCompany) ? rawCompany : "";
+    const isUnreplacedTemplateVar = !sanitizedCompany;
 
     const formatDomainToBrokerage = (emailStr: string): string => {
       const domain = emailStr.split("@")[1]?.toLowerCase() || "";
@@ -523,21 +566,22 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
         : root.replace(/\b\w/g, (c) => c.toUpperCase());
     };
 
-    const sessionCompany = (sessionStorage.getItem("rl_prospect_company") || "").trim();
-    const sessionEmail = (sessionStorage.getItem("rl_prospect_email") || "").trim().toLowerCase();
+    const sessionCompany = sanitizeInboundQueryValue(sessionStorage.getItem("rl_prospect_company") || "");
+    const sessionEmail = sanitizeInboundQueryValue(sessionStorage.getItem("rl_prospect_email") || "").toLowerCase();
 
-    if (!isUnreplacedTemplateVar) {
+    if (isValidResolvedCompany(sanitizedCompany)) {
       setLeadBrokerage(sanitizedCompany);
-    } else if (sessionCompany && !sessionCompany.includes("{{")) {
+      sessionStorage.setItem("rl_prospect_company", sanitizedCompany);
+    } else if (isValidResolvedCompany(sessionCompany)) {
       setLeadBrokerage(sessionCompany);
     }
 
-    if (sessionEmail && sessionEmail.includes("@")) {
+    if (isValidResolvedEmail(sessionEmail)) {
       setLeadEmail(sessionEmail);
     }
 
-    if (paramEmail && paramEmail.includes("@") && !paramEmail.includes("{{")) {
-      const cleanEmail = paramEmail.replace(/[\]\)]+$/g, "").trim().toLowerCase();
+    if (isValidResolvedEmail(paramEmail)) {
+      const cleanEmail = paramEmail;
       setLeadEmail(cleanEmail);
       sessionStorage.setItem("rl_prospect_email", cleanEmail);
 
@@ -548,9 +592,9 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
           .eq("email", cleanEmail)
           .maybeSingle();
 
-        const storedName = existingLead?.brokerage_name?.trim();
+        const storedName = sanitizeInboundQueryValue(existingLead?.brokerage_name || "");
         const hasStoredRealName =
-          storedName &&
+          isValidResolvedCompany(storedName) &&
           storedName !== "Independent Brokerage / MGA" &&
           storedName !== "Independent Brokerage";
 
@@ -559,7 +603,9 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
           ? sanitizedCompany
           : hasStoredRealName
           ? storedName
-          : sessionCompany || derivedFromDomain || "Independent Brokerage / MGA";
+          : isValidResolvedCompany(sessionCompany)
+          ? sessionCompany
+          : derivedFromDomain || "Independent Brokerage / MGA";
 
         setLeadBrokerage(resolvedCompany);
         if (resolvedCompany !== "Independent Brokerage / MGA") {
