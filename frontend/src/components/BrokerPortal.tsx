@@ -1814,33 +1814,53 @@ ${displayBrokerageName}`
         </div>
       </div>
 
-      {/* COMPACT INLINE WORKFLOW STEPPER */}
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-900/70 border border-slate-800 px-4 py-2.5 font-mono text-xs">
-        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-          Workflow:
-        </span>
-        <div className="flex flex-wrap items-center gap-2">
-          {WORKFLOW_STEPS.map((item, idx) => {
+      {/* PRONOUNCED 3-STEP BROKER WORKFLOW BAR */}
+      <div className="mb-6 rounded-2xl bg-slate-900/90 border border-cyan-500/35 p-3.5 font-mono text-xs shadow-lg">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5 px-1">
+          <span className="text-[11px] font-extrabold uppercase tracking-wider text-cyan-300">
+            3-Step Broker Renewal &amp; BOR Workflow
+          </span>
+          <span className="text-[11px] text-slate-400">
+            Click any stage to jump to action
+          </span>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+          {WORKFLOW_STEPS.map((item) => {
             const isActive = activeWorkflowStep === item.step;
             return (
-              <React.Fragment key={item.step}>
-                <button
-                  type="button"
-                  onClick={() => handleSelectWorkflowStep(item.step)}
-                  title={item.hint}
-                  className={`px-3 py-1 rounded-lg border transition cursor-pointer flex items-center gap-1.5 ${
-                    isActive
-                      ? "bg-cyan-950/80 border-cyan-500/70 text-cyan-300 font-bold"
-                      : "bg-slate-950/60 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700"
+              <button
+                key={item.step}
+                type="button"
+                onClick={() => handleSelectWorkflowStep(item.step)}
+                className={`w-full text-left px-3.5 py-2.5 rounded-xl border transition cursor-pointer flex items-center justify-between gap-2 ${
+                  isActive
+                    ? "bg-cyan-950/90 border-cyan-400 text-white shadow-md shadow-cyan-950/60"
+                    : "bg-slate-950/80 border-slate-800 text-slate-300 hover:border-cyan-500/50 hover:text-white"
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 font-bold text-xs">
+                    <span
+                      className={`inline-flex items-center justify-center w-5 h-5 rounded-full text-[11px] font-extrabold shrink-0 ${
+                        isActive
+                          ? "bg-cyan-400 text-slate-950"
+                          : "bg-slate-800 text-cyan-300 border border-slate-700"
+                      }`}
+                    >
+                      {item.step}
+                    </span>
+                    <span className="truncate">{item.title}</span>
+                  </div>
+                  <p className="text-[11px] text-slate-400 mt-1 pl-7 truncate">
+                    {item.hint}
+                  </p>
+                </div>
+                <ChevronRight
+                  className={`w-4 h-4 shrink-0 ${
+                    isActive ? "text-cyan-300" : "text-slate-600"
                   }`}
-                >
-                  <span className={`w-1.5 h-1.5 rounded-full ${isActive ? "bg-cyan-400" : "bg-slate-600"}`} />
-                  <span>{item.step}. {item.title}</span>
-                </button>
-                {idx < WORKFLOW_STEPS.length - 1 && (
-                  <ChevronRight className="w-3.5 h-3.5 text-slate-600 hidden sm:inline" />
-                )}
-              </React.Fragment>
+                />
+              </button>
             );
           })}
         </div>
