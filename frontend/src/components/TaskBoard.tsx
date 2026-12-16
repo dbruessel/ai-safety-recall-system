@@ -2145,6 +2145,19 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       portal: 'fleet',
       metadata: { persona: activePersona, workflow_step: 5, fleet_name: resolvedFleetInfo.companyName },
     });
+    if (!isPaidFleet) {
+      void trackAction('fleet', 'gated_feature_clicked', {
+        feature: 'evidence_locker_share_modal',
+        persona: activePersona,
+        fleet_name: resolvedFleetInfo.companyName,
+      });
+      setScanFeedbackBanner(
+        'Underwriter Evidence Locker & live carrier sharing are included on paid custody plans — activate Growth ($495/mo) or Enterprise ($1,450/mo) below.'
+      );
+      setShowFleetioDeepLinkInBanner(false);
+      openFleetPricingModal('share_custody_link_gate', true);
+      return;
+    }
     if (onOpenShareModal) {
       onOpenShareModal();
     } else {
