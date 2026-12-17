@@ -761,6 +761,17 @@ const formatDisplayVin = (vin: string, isPaid: boolean): string => {
   return clean.length >= 11 ? `${clean.slice(0, 11)}******` : '***********';
 };
 
+const formatWorkOrderBadge = (woId?: string | null): string => {
+  if (!woId) return '';
+  const cleaned = String(woId).trim().replace(/^wo\s*#*\s*/i, '').replace(/^#+/, '').trim();
+  return cleaned ? `WO #${cleaned}` : '';
+};
+
+const sanitizeCustodyText = (text?: string | null): string => {
+  if (!text) return '';
+  return String(text).replace(/WO\s*##+\s*/gi, 'WO #');
+};
+
 type PriorityBucket = 'CRITICAL_MOVING' | 'STALE_14D' | 'OPEN_RECALL' | 'STANDARD';
 
 interface VehiclePriorityMeta {
@@ -901,9 +912,9 @@ const buildVehicleCustodyTimeline = (vehicle: MonitoredVehicle): CustodyAuditEve
         timestamp:
           vehicle.compliance_status === 'CLEARED' ? 'Repair Verified' : 'Dispatched to Shop',
         stage: 'SHOP_DISPATCHED',
-        title: `Fleetio Work Order Created (${vehicle.work_order_id})`,
+        title: `Fleetio Work Order Created (${formatWorkOrderBadge(vehicle.work_order_id)})`,
         detail:
-          vehicle.remedy_logistics ||
+          sanitizeCustodyText(vehicle.remedy_logistics) ||
           'Deduplicated Safety Recall Issue & Work Order injected into Fleetio shop queue.',
         source: 'Fleetio 2-Way Sync',
       });
@@ -1694,12 +1705,12 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         }),
       });
 
-      let assignedWoId = `WO #${Math.floor(100 + Math.random() * 899)}`;
+      let assignedWoId = formatWorkOrderBadge(String(Math.floor(100 + Math.random() * 899)));
       let assignedWoUrl = `https://secure.fleetio.com/${slug}/work_orders`;
 
       if (res.ok) {
         const data = await res.json().catch(() => ({}));
-        if (data.work_order_id) assignedWoId = data.work_order_id;
+        if (data.work_order_id) assignedWoId = formatWorkOrderBadge(data.work_order_id);
         if (data.fleetio_wo_url) assignedWoUrl = data.fleetio_wo_url;
       }
 
@@ -1715,7 +1726,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             punitive_exposure: 0,
             work_order_id: assignedWoId,
             fleetio_wo_url: assignedWoUrl,
-            remedy_logistics: `In Shop Custody • Dispatched to Fleetio (${assignedWoId})`,
+            remedy_logistics: `In Shop Custody • Dispatched to Fleetio (${formatWorkOrderBadge(assignedWoId)})`,
             ecosystem_feeds: Array.from(
               new Set([...(v.ecosystem_feeds || ['NHTSA']), 'FLEETIO WO'])
             ),
@@ -3324,6 +3335,70 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         </div>
       </div>
 
+      {/* Live Chain-of-Custody Snapshot (Surfacing NHTSA -> Telemetry -> Fleetio WO -> Closeout Proof) */}
+      {(() => {
+        const spotlightVehicle =
+          selectedAuditVehicle ||
+          filteredVehicles.find((v) => v.compliance_status === 'OPEN') ||
+          filteredVehicles[0] ||
+          vehicles[0];
+
+        if (!spotlightVehicle) return null;
+
+        const timeline = buildVehicleCustodyTimeline(spotlightVehicle);
+        const formattedWo = formatWorkOrderBadge(spotlightVehicle.work_order_id);
+
+        return (
+          <div className="bg-slate-900/90 border border-cyan-500/30 rounded-xl p-4 shadow-lg space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800/90 pb-2.5">
+              <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
+                <span className="px-2 py-0.5 rounded bg-cyan-950/90 text-cyan-300 border border-cyan-500/40 text-[10px] font-bold uppercase">
+                  Chain of Custody Preview
+                </span>
+                <span className="font-bold text-white">
+                  {spotlightVehicle.unit_number || 'UNIT'} • {spotlightVehicle.year}{' '}
+                  {spotlightVehicle.make} {spotlightVehicle.model}
+                </span>
+                <span className="text-slate-400">
+                  ({formatDisplayVin(spotlightVehicle.vin, isPaidFleet)})
+                </span>
+                {formattedWo && (
+                  <span className="px-2 py-0.5 rounded bg-sky-950/80 text-sky-300 border border-sky-700/60 text-[10px] font-bold">
+                    {formattedWo}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 font-mono text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setSelectedAuditVehicleId(spotlightVehicle.id)}
+                  className="px-3 py-1 rounded bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/40 font-bold transition cursor-pointer"
+                >
+                  Open Full Custody Trail →
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+              {timeline.slice(0, 3).map((ev) => (
+                <div
+                  key={ev.id}
+                  className="rounded-lg bg-slate-950/85 border border-slate-800/90 p-3 space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-slate-400">
+                    <span>{ev.timestamp}</span>
+                    <span className="text-cyan-300 font-semibold truncate">{ev.source}</span>
+                  </div>
+                  <div className="text-xs font-bold text-slate-100">{ev.title}</div>
+                  <p className="text-[11px] text-slate-400 line-clamp-2">{ev.detail}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Custody & Roster Evidence Locker Table */}
       <div
         ref={rosterTableRef}
@@ -3408,7 +3483,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                               {vehicle.terminal}
                             </span>
                           )}
-                          {vehicle.odometer_miles && (
+                          {typeof vehicle.odometer_miles === 'number' && (
                             <span className="text-[9px] text-slate-400 font-mono">
                               {vehicle.odometer_miles.toLocaleString()} mi
                             </span>
@@ -3699,7 +3774,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                     <Activity className="w-3.5 h-3.5 text-cyan-400" />
                     {selectedAuditVehicle.engine_state || 'MONITORED'}
                   </span>
-                  {selectedAuditVehicle.odometer_miles && (
+                  {typeof selectedAuditVehicle.odometer_miles === 'number' && (
                     <span className="text-[10px] text-slate-400 block mt-0.5">
                       Odometer: {selectedAuditVehicle.odometer_miles.toLocaleString()} mi
                     </span>
