@@ -761,6 +761,91 @@ const formatDisplayVin = (vin: string, isPaid: boolean): string => {
   return clean.length >= 11 ? `${clean.slice(0, 11)}******` : '***********';
 };
 
+type PriorityBucket = 'CRITICAL_MOVING' | 'STALE_14D' | 'OPEN_RECALL' | 'STANDARD';
+
+interface VehiclePriorityMeta {
+  score: number;
+  bucket: PriorityBucket;
+  badgeLabel: string;
+  reasonLine: string;
+  isCriticalMoving: boolean;
+  isStale14d: boolean;
+}
+
+const computeVehiclePriority = (v: MonitoredVehicle): VehiclePriorityMeta => {
+  if (v.compliance_status === 'CLEARED') {
+    return {
+      score: 0,
+      bucket: 'STANDARD',
+      badgeLabel: 'CLEARED',
+      reasonLine: 'No active recall urgency',
+      isCriticalMoving: false,
+      isStale14d: false,
+    };
+  }
+
+  if (v.compliance_status === 'SCHEDULED') {
+    return {
+      score: 10,
+      bucket: 'STANDARD',
+      badgeLabel: 'IN SHOP',
+      reasonLine: 'Remedy routed to shop / work order',
+      isCriticalMoving: false,
+      isStale14d: false,
+    };
+  }
+
+  const milesPostNotice = Number(v.miles_since_detection || 0);
+  const daysOpen = Number(v.days_open || 0);
+  const exposure = Number(v.punitive_exposure || 0);
+  const isInTransit = v.engine_state === 'IN-TRANSIT';
+  const detailsUpper = `${v.campaign_id || ''} ${v.safety_recall_details || ''}`.toUpperCase();
+  const isSafetyCritical =
+    exposure >= 250000 ||
+    ['BRAKE', 'STEERING', 'AIR BAG', 'AIRBAG', 'DRIVESHAFT', 'AXLE', 'FUEL', 'FIRE', 'SUSPENSION'].some(
+      (kw) => detailsUpper.includes(kw)
+    );
+
+  const isCriticalMoving = isInTransit || milesPostNotice >= 2500 || (isSafetyCritical && milesPostNotice > 0);
+  const isStale14d = daysOpen >= 14;
+
+  const score =
+    (isInTransit ? 500 : 0) +
+    (isSafetyCritical ? 250 : 100) +
+    Math.min(250, Math.round(milesPostNotice / 25)) +
+    Math.min(200, daysOpen * 8) +
+    (exposure > 0 ? 50 : 0);
+
+  const bucket: PriorityBucket = isCriticalMoving
+    ? 'CRITICAL_MOVING'
+    : isStale14d
+    ? 'STALE_14D'
+    : 'OPEN_RECALL';
+
+  const badgeLabel = isCriticalMoving
+    ? isInTransit
+      ? 'P1 • MOVING EXPOSED'
+      : 'P1 • HIGH MILEAGE'
+    : isStale14d
+    ? 'P2 • STALE >14D'
+    : 'P3 • OPEN RECALL';
+
+  const parts: string[] = [];
+  if (isInTransit) parts.push('IN-TRANSIT');
+  if (milesPostNotice > 0) parts.push(`+${milesPostNotice.toLocaleString()} mi post-notice`);
+  if (daysOpen > 0) parts.push(`${daysOpen}d open`);
+  if (parts.length === 0) parts.push('Open recall awaiting shop action');
+
+  return {
+    score,
+    bucket,
+    badgeLabel,
+    reasonLine: parts.join(' • '),
+    isCriticalMoving,
+    isStale14d,
+  };
+};
+
 const buildVehicleCustodyTimeline = (vehicle: MonitoredVehicle): CustodyAuditEvent[] => {
   if (vehicle.audit_trail && vehicle.audit_trail.length > 0) {
     return vehicle.audit_trail;
@@ -992,6 +1077,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'OPEN' | 'SCHEDULED' | 'CLEARED'>('ALL');
+  const [priorityFilter, setPriorityFilter] = useState<'ALL' | 'CRITICAL_MOVING' | 'STALE_14D' | 'OPEN_ONLY'>('ALL');
   const [selectedTerminal, setSelectedTerminal] = useState<string>('ALL');
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [syncingVin, setSyncingVin] = useState<string | null>(null);
@@ -1288,6 +1374,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     setVehicles(resolvedFleetInfo.initialVehicles);
     setSelectedTerminal('ALL');
     setStatusFilter('ALL');
+    setPriorityFilter('ALL');
   }, [resolvedFleetInfo]);
 
   useEffect(() => {
@@ -1665,6 +1752,17 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     return ['ALL', ...Array.from(new Set(rawTerminals))];
   }, [vehicles]);
 
+  const priorityCounts = useMemo(() => {
+    const openUnits = vehicles.filter((v) => v.compliance_status === 'OPEN');
+    const criticalMoving = openUnits.filter((v) => computeVehiclePriority(v).isCriticalMoving).length;
+    const stale14d = openUnits.filter((v) => computeVehiclePriority(v).isStale14d).length;
+    return {
+      criticalMoving,
+      stale14d,
+      openOnly: openUnits.length,
+    };
+  }, [vehicles]);
+
   const filteredVehicles = useMemo(() => {
     const matches = vehicles.filter((v) => {
       const q = searchQuery.toLowerCase().trim();
@@ -1683,7 +1781,14 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       const matchesTerminal =
         selectedTerminal === 'ALL' || v.terminal === selectedTerminal;
 
-      return matchesSearch && matchesStatus && matchesTerminal;
+      const pMeta = computeVehiclePriority(v);
+      const matchesPriority =
+        priorityFilter === 'ALL' ||
+        (priorityFilter === 'CRITICAL_MOVING' && pMeta.isCriticalMoving) ||
+        (priorityFilter === 'STALE_14D' && pMeta.isStale14d) ||
+        (priorityFilter === 'OPEN_ONLY' && v.compliance_status === 'OPEN');
+
+      return matchesSearch && matchesStatus && matchesTerminal && matchesPriority;
     });
 
     return [...matches].sort((a, b) => {
@@ -1692,13 +1797,22 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       if (aNew !== bNew) return bNew - aNew;
 
       const statusRank = { OPEN: 0, SCHEDULED: 1, CLEARED: 2 };
-      return statusRank[a.compliance_status] - statusRank[b.compliance_status];
+      if (statusRank[a.compliance_status] !== statusRank[b.compliance_status]) {
+        return statusRank[a.compliance_status] - statusRank[b.compliance_status];
+      }
+
+      if (a.compliance_status === 'OPEN' && b.compliance_status === 'OPEN') {
+        const pDiff = computeVehiclePriority(b).score - computeVehiclePriority(a).score;
+        if (pDiff !== 0) return pDiff;
+      }
+
+      return Number(b.miles_since_detection || 0) - Number(a.miles_since_detection || 0);
     });
-  }, [vehicles, searchQuery, statusFilter, selectedTerminal, recentlySyncedVins]);
+  }, [vehicles, searchQuery, statusFilter, selectedTerminal, priorityFilter, recentlySyncedVins]);
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, statusFilter, selectedTerminal, recentlySyncedVins]);
+  }, [searchQuery, statusFilter, selectedTerminal, priorityFilter, recentlySyncedVins]);
 
   const totalPages = Math.max(1, Math.ceil(filteredVehicles.length / PAGE_SIZE));
   const paginatedVehicles = useMemo(() => {
@@ -3073,6 +3187,74 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         )}
       </div>
 
+      {/* Priority Triage Strip (Post-Notice Mileage, Active Motion & Age Ranking) */}
+      <div className="rounded-xl bg-slate-900/80 border border-slate-800 px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3 font-mono text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+            Priority Triage Queue:
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setPriorityFilter('ALL');
+              setStatusFilter('ALL');
+            }}
+            className={`px-2.5 py-1 rounded-md border text-[11px] transition cursor-pointer ${
+              priorityFilter === 'ALL'
+                ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/50 font-bold'
+                : 'bg-slate-950/70 text-slate-400 border-slate-800 hover:text-slate-200'
+            }`}
+          >
+            All Ranked ({vehicles.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setPriorityFilter('CRITICAL_MOVING');
+              setStatusFilter('OPEN');
+            }}
+            className={`px-2.5 py-1 rounded-md border text-[11px] transition cursor-pointer ${
+              priorityFilter === 'CRITICAL_MOVING'
+                ? 'bg-red-500/25 text-red-200 border-red-500 font-bold'
+                : 'bg-slate-950/70 text-red-300/90 border-slate-800 hover:border-red-700/60'
+            }`}
+          >
+            P1 Moving / High-Mi ({priorityCounts.criticalMoving})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setPriorityFilter('STALE_14D');
+              setStatusFilter('OPEN');
+            }}
+            className={`px-2.5 py-1 rounded-md border text-[11px] transition cursor-pointer ${
+              priorityFilter === 'STALE_14D'
+                ? 'bg-amber-500/25 text-amber-200 border-amber-500 font-bold'
+                : 'bg-slate-950/70 text-amber-300/90 border-slate-800 hover:border-amber-700/60'
+            }`}
+          >
+            P2 Stale ≥14d ({priorityCounts.stale14d})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setPriorityFilter('OPEN_ONLY');
+              setStatusFilter('OPEN');
+            }}
+            className={`px-2.5 py-1 rounded-md border text-[11px] transition cursor-pointer ${
+              priorityFilter === 'OPEN_ONLY'
+                ? 'bg-orange-500/25 text-orange-200 border-orange-500 font-bold'
+                : 'bg-slate-950/70 text-orange-300/90 border-slate-800 hover:border-orange-700/60'
+            }`}
+          >
+            All Open Recalls ({priorityCounts.openOnly})
+          </button>
+        </div>
+        <span className="text-[10px] text-slate-400">
+          Ranked by motion, post-notice miles, open days &amp; recall severity
+        </span>
+      </div>
+
       {/* Control Bar: Search + Terminal Selector + Status Tabs */}
       <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4">
         <div className="relative flex-1">
@@ -3249,6 +3431,27 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                       </td>
 
                       <td className="py-4 px-4 max-w-xs">
+                        {vehicle.compliance_status === 'OPEN' && (() => {
+                          const pMeta = computeVehiclePriority(vehicle);
+                          return (
+                            <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold border ${
+                                  pMeta.isCriticalMoving
+                                    ? 'bg-red-950 text-red-300 border-red-600/80'
+                                    : pMeta.isStale14d
+                                    ? 'bg-amber-950 text-amber-300 border-amber-600/80'
+                                    : 'bg-orange-950/80 text-orange-300 border-orange-700/70'
+                                }`}
+                              >
+                                {pMeta.badgeLabel}
+                              </span>
+                              <span className="text-[10px] font-mono text-slate-300">
+                                {pMeta.reasonLine}
+                              </span>
+                            </div>
+                          );
+                        })()}
                         <div
                           className={`font-bold font-mono text-xs ${
                             vehicle.compliance_status === 'OPEN'
