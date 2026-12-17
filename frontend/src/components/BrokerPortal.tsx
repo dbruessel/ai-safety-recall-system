@@ -1715,7 +1715,10 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
                 NHTSA Custody Active
               </span>
             </div>
-            <p className="text-slate-400 text-xs sm:text-sm mt-1">
+            <p className="text-cyan-200 font-semibold text-xs sm:text-sm mt-1.5">
+              RecallLogic handles the recall and closeout legwork so you can focus on what wins—renewals and clean operations.
+            </p>
+            <p className="text-slate-400 text-xs mt-0.5">
               Pre-bind &amp; renewal VIN scrubs, 1-click renewal escalations, and carrier-ready submission packets.
             </p>
           </div>
