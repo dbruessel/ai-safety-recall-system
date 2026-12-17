@@ -41,6 +41,51 @@ def _valid_uuid_or_none(val: Optional[str]) -> Optional[str]:
     return cleaned if UUID_REGEX.match(cleaned) else None
 
 
+def _resolve_profile_id_with_fallback(
+    profile_id: Optional[str] = None,
+    organization_id: Optional[str] = None,
+) -> Optional[str]:
+    direct = _valid_uuid_or_none(profile_id)
+    if direct:
+        return direct
+
+    env_fallback = _valid_uuid_or_none(
+        os.getenv("RECALLLOGIC_DEFAULT_PROFILE_ID")
+        or os.getenv("FLEETIO_DEFAULT_PROFILE_ID")
+        or "a65b6eb7-8cf0-438d-ae82-a791dc455825"
+    )
+
+    try:
+        supabase = get_supabase_client()
+        valid_org = _valid_uuid_or_none(organization_id)
+        if valid_org:
+            prof_res = (
+                supabase.table("profiles")
+                .select("id")
+                .eq("organization_id", valid_org)
+                .limit(1)
+                .execute()
+            )
+            if prof_res.data and prof_res.data[0].get("id"):
+                return _valid_uuid_or_none(prof_res.data[0]["id"])
+
+        if organization_id:
+            conn_res = (
+                supabase.table("fleetio_connections")
+                .select("profile_id")
+                .eq("organization_id", organization_id)
+                .not_.is_("profile_id", "null")
+                .limit(1)
+                .execute()
+            )
+            if conn_res.data and conn_res.data[0].get("profile_id"):
+                return _valid_uuid_or_none(conn_res.data[0]["profile_id"])
+    except Exception as lookup_err:
+        logger.debug(f"Could not resolve profile_id from org/connections: {lookup_err}")
+
+    return env_fallback
+
+
 def _get_fleetio_webhook_secret() -> str:
     return os.getenv("FLEETIO_WEBHOOK_SECRET", "").strip()
 
@@ -79,6 +124,47 @@ def _decode_oauth_state(state: Optional[str]) -> Dict[str, Any]:
         return {}
 
 
+def _refresh_and_build_oauth_service(
+    supabase: Any,
+    conn: Dict[str, Any],
+    organization_id: Optional[str],
+    force_refresh: bool = False,
+) -> Optional[FleetioService]:
+    stored_access = conn.get("access_token")
+    stored_refresh = conn.get("refresh_token")
+    stored_account = conn.get("account_token")
+    expires_at_raw = conn.get("expires_at")
+
+    needs_refresh = force_refresh
+    if not needs_refresh and expires_at_raw:
+        try:
+            exp_dt = datetime.fromisoformat(str(expires_at_raw).replace("Z", "+00:00"))
+            if exp_dt <= datetime.now(timezone.utc) + timedelta(minutes=5):
+                needs_refresh = True
+        except Exception:
+            pass
+
+    if needs_refresh and stored_refresh:
+        try:
+            refreshed = FleetioService.refresh_oauth_token(stored_refresh)
+            stored_access = refreshed.get("access_token") or stored_access
+            supabase.table("fleetio_connections").update({
+                "access_token": stored_access,
+                "refresh_token": refreshed.get("refresh_token") or stored_refresh,
+                "expires_at": refreshed.get("expires_at"),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }).eq("id", conn["id"]).execute()
+        except Exception as ref_err:
+            logger.error(f"Fleetio token refresh failed for org {organization_id}: {ref_err}")
+
+    if stored_access and stored_account:
+        return FleetioService(
+            access_token=stored_access,
+            account_token=stored_account,
+        )
+    return None
+
+
 def get_active_fleetio_service_for_org(
     organization_id: Optional[str] = None,
     api_token: Optional[str] = None,
@@ -88,7 +174,7 @@ def get_active_fleetio_service_for_org(
     """
     Resolves a working FleetioService instance:
     1. Explicit credentials passed directly (API key, OAuth access_token, account_token)
-    2. Stored OAuth connection in Supabase `fleetio_connections` (matching org_id or latest active)
+    2. Stored OAuth connection in Supabase `fleetio_connections` (matching org_id or active OAuth row)
     3. Fallback to global env vars (FLEETIO_API_KEY + FLEETIO_ACCOUNT_TOKEN)
     """
     if (api_token or access_token) and account_token:
@@ -113,8 +199,21 @@ def get_active_fleetio_service_for_org(
         )
         conn_rows = conn_res.data or []
 
-    # Fallback: if org_id was a UUID on profile but Fleetio OAuth was saved under a slug (or vice versa)
-    if not conn_rows:
+        # Also check matching account_token if organization_id was passed as a Fleetio account token
+        if not conn_rows:
+            acct_res = (
+                supabase.table("fleetio_connections")
+                .select("*")
+                .eq("account_token", organization_id)
+                .eq("status", "active")
+                .order("updated_at", desc=True)
+                .limit(1)
+                .execute()
+            )
+            conn_rows = acct_res.data or []
+
+    # Fallback only when no explicit organization_id was requested
+    if not conn_rows and not organization_id:
         fallback_res = (
             supabase.table("fleetio_connections")
             .select("*")
@@ -126,39 +225,18 @@ def get_active_fleetio_service_for_org(
         conn_rows = fallback_res.data or []
 
     if conn_rows:
-        conn = conn_rows[0]
-        stored_access = conn.get("access_token")
-        stored_refresh = conn.get("refresh_token")
-        stored_account = conn.get("account_token")
-        expires_at_raw = conn.get("expires_at")
-
-        needs_refresh = False
-        if expires_at_raw:
-            try:
-                exp_dt = datetime.fromisoformat(str(expires_at_raw).replace("Z", "+00:00"))
-                if exp_dt <= datetime.now(timezone.utc) + timedelta(minutes=5):
-                    needs_refresh = True
-            except Exception:
-                pass
-
-        if needs_refresh and stored_refresh:
-            try:
-                refreshed = FleetioService.refresh_oauth_token(stored_refresh)
-                stored_access = refreshed["access_token"]
-                supabase.table("fleetio_connections").update({
-                    "access_token": stored_access,
-                    "refresh_token": refreshed["refresh_token"],
-                    "expires_at": refreshed["expires_at"],
-                    "updated_at": datetime.now(timezone.utc).isoformat(),
-                }).eq("id", conn["id"]).execute()
-            except Exception as ref_err:
-                logger.error(f"Fleetio token refresh failed for org {organization_id}: {ref_err}")
-
-        if stored_access and stored_account:
-            return FleetioService(
-                access_token=stored_access,
-                account_token=stored_account,
-            )
+        svc = _refresh_and_build_oauth_service(supabase, conn_rows[0], organization_id)
+        if svc is not None:
+            test_res = svc.test_connection()
+            if test_res.get("valid"):
+                return svc
+            if "401" in str(test_res.get("error", "")) or "Invalid Fleetio token" in str(test_res.get("error", "")):
+                refreshed_svc = _refresh_and_build_oauth_service(
+                    supabase, conn_rows[0], organization_id, force_refresh=True
+                )
+                if refreshed_svc is not None:
+                    return refreshed_svc
+            return svc
 
     return FleetioService(api_token=api_token, account_token=account_token, access_token=access_token)
 
@@ -419,7 +497,10 @@ def audit_and_persist_single_vehicle(
 
     # Only attach valid UUIDs to UUID columns in Supabase (prevents 22P02 error on string org slugs)
     valid_org_uuid = _valid_uuid_or_none(organization_id)
-    valid_prof_uuid = _valid_uuid_or_none(profile_id)
+    valid_prof_uuid = _resolve_profile_id_with_fallback(
+        profile_id=profile_id,
+        organization_id=organization_id,
+    )
     if valid_org_uuid:
         vehicle_data["organization_id"] = valid_org_uuid
     if valid_prof_uuid:
