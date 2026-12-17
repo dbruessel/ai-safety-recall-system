@@ -1108,6 +1108,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   const [syncingVin, setSyncingVin] = useState<string | null>(null);
   const [dispatchingVin, setDispatchingVin] = useState<string | null>(null);
   const [selectedAuditVehicleId, setSelectedAuditVehicleId] = useState<string | null>(null);
+  const [isDrawerOpen, setIsDrawerOpen] = useState<boolean>(false);
 
   const [activeWorkflowStep, setActiveWorkflowStep] = useState<number>(1);
   const capacitySectionRef = useRef<HTMLDivElement | null>(null);
@@ -3376,18 +3377,20 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                     <div className="inline-flex items-center gap-1.5 font-mono text-[11px]">
                       <button
                         type="button"
-                        onClick={() =>
-                          setSelectedAuditVehicleId(getAdjacentVehicleId(navPool, spotlightVehicle.id, -1))
-                        }
+                        onClick={() => {
+                          setIsDrawerOpen(false);
+                          setSelectedAuditVehicleId(getAdjacentVehicleId(navPool, spotlightVehicle.id, -1));
+                        }}
                         className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-700 font-bold transition cursor-pointer"
                       >
                         ← Prev Unit
                       </button>
                       <button
                         type="button"
-                        onClick={() =>
-                          setSelectedAuditVehicleId(getAdjacentVehicleId(navPool, spotlightVehicle.id, 1))
-                        }
+                        onClick={() => {
+                          setIsDrawerOpen(false);
+                          setSelectedAuditVehicleId(getAdjacentVehicleId(navPool, spotlightVehicle.id, 1));
+                        }}
                         className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-700 font-bold transition cursor-pointer"
                       >
                         Next Unit →
@@ -3422,7 +3425,10 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                         <button
                           key={wv.id}
                           type="button"
-                          onClick={() => setSelectedAuditVehicleId(wv.id)}
+                          onClick={() => {
+                            setIsDrawerOpen(false);
+                            setSelectedAuditVehicleId(wv.id);
+                          }}
                           className={`px-2 py-0.5 rounded border transition cursor-pointer ${
                             isCurrent
                               ? 'bg-cyan-500/25 text-cyan-200 border-cyan-400 font-bold'
@@ -3545,7 +3551,10 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
               <button
                 type="button"
-                onClick={() => setSelectedAuditVehicleId(spotlightVehicle.id)}
+                onClick={() => {
+                  setSelectedAuditVehicleId(spotlightVehicle.id);
+                  setIsDrawerOpen(true);
+                }}
                 className="px-4 py-2 bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/40 font-bold rounded-lg text-xs font-mono cursor-pointer transition"
               >
                 Inspect in Slide-Over Drawer →
@@ -3595,7 +3604,10 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                   return (
                     <tr
                       key={vehicle.id}
-                      onClick={() => setSelectedAuditVehicleId(vehicle.id)}
+                      onClick={() => {
+                        setIsDrawerOpen(false);
+                        setSelectedAuditVehicleId(vehicle.id);
+                      }}
                       className={`transition duration-150 cursor-pointer ${
                         isMovingOnOpenRecall
                           ? 'bg-red-950/20 hover:bg-red-950/35'
@@ -3839,7 +3851,10 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
                           <button
                             type="button"
-                            onClick={() => setSelectedAuditVehicleId(vehicle.id)}
+                            onClick={() => {
+                              setSelectedAuditVehicleId(vehicle.id);
+                              setIsDrawerOpen(true);
+                            }}
                             className="px-2 py-1 bg-slate-950 hover:bg-slate-800 text-slate-400 hover:text-cyan-300 border border-slate-800 rounded text-[11px] font-mono transition cursor-pointer"
                             title="Inspect Chain of Custody Timeline"
                           >
@@ -3889,10 +3904,10 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       </div>
 
       {/* SLIDE-OVER PER-VIN CHAIN-OF-CUSTODY AUDIT DRAWER */}
-      {selectedAuditVehicle && (
+      {isDrawerOpen && selectedAuditVehicle && (
         <div
           className="fixed inset-0 z-50 flex justify-end bg-slate-950/75 backdrop-blur-sm"
-          onClick={() => setSelectedAuditVehicleId(null)}
+          onClick={() => setIsDrawerOpen(false)}
         >
           <div
             className="w-full max-w-lg bg-[#0A101D] border-l border-cyan-500/40 h-full p-6 overflow-y-auto shadow-2xl flex flex-col justify-between"
