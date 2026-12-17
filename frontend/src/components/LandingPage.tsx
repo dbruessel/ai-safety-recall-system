@@ -1177,8 +1177,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
 
           <h1 className="text-3xl sm:text-5xl font-extrabold text-white font-mono tracking-tight leading-tight">
-            A Single Chain of Custody for Fleet Safety Recalls.
+            RecallLogic handles the recall and closeout legwork so you can focus on what wins—renewals and clean operations.
           </h1>
+
+          <p className="text-base sm:text-lg font-semibold text-cyan-200 max-w-3xl mx-auto leading-relaxed">
+            A Single Chain of Custody for Fleet Safety Recalls.
+          </p>
 
           <p className="text-sm sm:text-base text-slate-300 max-w-3xl mx-auto leading-relaxed">
             RecallLogic connects federal NHTSA recall detection, active vehicle exposure, shop closeout tracking, and underwriting proof into one unbroken chain—supporting renewals, BOR pitches, and fleet safety without waiting on external integrations. Start with a free 5-VIN snapshot or sample PDF preview, then unlock full-fleet monitoring, unmasked certificates, and shop dispatch on our monthly plans.
