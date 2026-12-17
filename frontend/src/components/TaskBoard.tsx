@@ -767,6 +767,20 @@ const formatWorkOrderBadge = (woId?: string | null): string => {
   return cleaned ? `WO #${cleaned}` : '';
 };
 
+const getAdjacentVehicleId = (
+  list: MonitoredVehicle[],
+  currentId: string | null | undefined,
+  delta: -1 | 1
+): string | null => {
+  if (!list.length) return null;
+  const idx = currentId ? list.findIndex((v) => v.id === currentId) : -1;
+  if (idx === -1) {
+    return delta === 1 ? list[0].id : list[list.length - 1].id;
+  }
+  const nextIdx = (idx + delta + list.length) % list.length;
+  return list[nextIdx].id;
+};
+
 const sanitizeCustodyText = (text?: string | null): string => {
   if (!text) return '';
   return String(text).replace(/WO\s*##+\s*/gi, 'WO #');
@@ -3347,15 +3361,41 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
         const timeline = buildVehicleCustodyTimeline(spotlightVehicle);
         const formattedWo = formatWorkOrderBadge(spotlightVehicle.work_order_id);
+        const navPool = filteredVehicles.length > 0 ? filteredVehicles : vehicles;
+        const woQuickList = navPool.filter((v) => Boolean(v.work_order_id));
 
         return (
           <div className="bg-[#0A101D] border border-cyan-500/40 rounded-2xl p-5 shadow-2xl space-y-4">
             <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4 border-b border-slate-800 pb-4">
-              <div>
-                <span className="text-[10px] font-mono uppercase tracking-wider text-cyan-400 font-bold">
-                  Immutable Chain-of-Custody Record • Live Custody Proof
-                </span>
-                <div className="flex flex-wrap items-center gap-2.5 mt-1">
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-cyan-400 font-bold">
+                    Immutable Chain-of-Custody Record • Live Custody Proof
+                  </span>
+                  {navPool.length > 1 && (
+                    <div className="inline-flex items-center gap-1.5 font-mono text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedAuditVehicleId(getAdjacentVehicleId(navPool, spotlightVehicle.id, -1))
+                        }
+                        className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-700 font-bold transition cursor-pointer"
+                      >
+                        ← Prev Unit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedAuditVehicleId(getAdjacentVehicleId(navPool, spotlightVehicle.id, 1))
+                        }
+                        className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-700 font-bold transition cursor-pointer"
+                      >
+                        Next Unit →
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2.5">
                   <h3 className="text-lg sm:text-xl font-extrabold text-white font-mono">
                     {spotlightVehicle.unit_number || 'UNIT'} • {spotlightVehicle.year}{' '}
                     {spotlightVehicle.make} {spotlightVehicle.model}
@@ -3366,9 +3406,35 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                     </span>
                   )}
                 </div>
-                <p className="text-xs text-slate-400 font-mono mt-0.5">
+                <p className="text-xs text-slate-400 font-mono">
                   VIN: {formatDisplayVin(spotlightVehicle.vin, isPaidFleet)}
                 </p>
+
+                {woQuickList.length > 0 && (
+                  <div className="pt-1 flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+                    <span className="text-slate-500 uppercase font-bold mr-0.5">
+                      Work Orders:
+                    </span>
+                    {woQuickList.map((wv) => {
+                      const isCurrent = wv.id === spotlightVehicle.id;
+                      const badge = formatWorkOrderBadge(wv.work_order_id);
+                      return (
+                        <button
+                          key={wv.id}
+                          type="button"
+                          onClick={() => setSelectedAuditVehicleId(wv.id)}
+                          className={`px-2 py-0.5 rounded border transition cursor-pointer ${
+                            isCurrent
+                              ? 'bg-cyan-500/25 text-cyan-200 border-cyan-400 font-bold'
+                              : 'bg-slate-950/90 hover:bg-slate-800 text-slate-300 border-slate-800'
+                          }`}
+                        >
+                          {wv.unit_number || wv.vin.slice(-4)} • {badge}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-2.5 font-mono text-xs shrink-0">
@@ -3833,27 +3899,90 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="space-y-5">
-              <div className="flex items-start justify-between border-b border-slate-800 pb-4">
-                <div>
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-cyan-400 font-bold">
-                    Immutable Chain-of-Custody Record
-                  </span>
-                  <h3 className="text-xl font-extrabold text-white mt-0.5 font-mono">
-                    {selectedAuditVehicle.unit_number || 'UNIT'} • {selectedAuditVehicle.year}{' '}
-                    {selectedAuditVehicle.make} {selectedAuditVehicle.model}
-                  </h3>
-                  <p className="text-xs text-slate-400 font-mono mt-0.5">
-                    VIN: {formatDisplayVin(selectedAuditVehicle.vin, isPaidFleet)}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setSelectedAuditVehicleId(null)}
-                  className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
+              {(() => {
+                const drawerPool = filteredVehicles.length > 0 ? filteredVehicles : vehicles;
+                const drawerWoList = drawerPool.filter((v) => Boolean(v.work_order_id));
+                return (
+                  <div className="border-b border-slate-800 pb-4 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <span className="text-[10px] font-mono uppercase tracking-wider text-cyan-400 font-bold">
+                          Immutable Chain-of-Custody Record
+                        </span>
+                        <h3 className="text-xl font-extrabold text-white mt-0.5 font-mono">
+                          {selectedAuditVehicle.unit_number || 'UNIT'} • {selectedAuditVehicle.year}{' '}
+                          {selectedAuditVehicle.make} {selectedAuditVehicle.model}
+                        </h3>
+                        <p className="text-xs text-slate-400 font-mono mt-0.5">
+                          VIN: {formatDisplayVin(selectedAuditVehicle.vin, isPaidFleet)}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedAuditVehicleId(null)}
+                        className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    {drawerPool.length > 1 && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedAuditVehicleId(
+                                getAdjacentVehicleId(drawerPool, selectedAuditVehicle.id, -1)
+                              )
+                            }
+                            className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-700 font-bold transition cursor-pointer"
+                          >
+                            ← Prev Unit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedAuditVehicleId(
+                                getAdjacentVehicleId(drawerPool, selectedAuditVehicle.id, 1)
+                              )
+                            }
+                            className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-700 font-bold transition cursor-pointer"
+                          >
+                            Next Unit →
+                          </button>
+                        </div>
+                        {formatWorkOrderBadge(selectedAuditVehicle.work_order_id) && (
+                          <span className="px-2 py-0.5 rounded bg-sky-950/90 text-sky-300 border border-sky-700/60 text-[10px] font-bold">
+                            {formatWorkOrderBadge(selectedAuditVehicle.work_order_id)}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {drawerWoList.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1 font-mono text-[10px]">
+                        <span className="text-slate-500 uppercase font-bold mr-0.5">WOs:</span>
+                        {drawerWoList.map((wv) => (
+                          <button
+                            key={wv.id}
+                            type="button"
+                            onClick={() => setSelectedAuditVehicleId(wv.id)}
+                            className={`px-2 py-0.5 rounded border transition cursor-pointer ${
+                              wv.id === selectedAuditVehicle.id
+                                ? 'bg-cyan-500/25 text-cyan-200 border-cyan-400 font-bold'
+                                : 'bg-slate-950 hover:bg-slate-800 text-slate-300 border-slate-800'
+                            }`}
+                          >
+                            {wv.unit_number || wv.vin.slice(-4)} •{' '}
+                            {formatWorkOrderBadge(wv.work_order_id)}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               <div className="grid grid-cols-2 gap-3 font-mono text-xs">
                 <div className="bg-slate-950 border border-slate-800 rounded-lg p-3">
