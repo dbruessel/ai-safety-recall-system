@@ -323,6 +323,92 @@ function getRenewalUrgencyMeta(days?: number) {
   };
 }
 
+interface BrokerCustodyStageItem {
+  id: string;
+  timestamp: string;
+  stageLabel: string;
+  title: string;
+  detail: string;
+  source: string;
+  tone: "amber" | "sky" | "emerald";
+}
+
+function buildBrokerAccountCustodyTrail(
+  account: ClientAccount,
+  vinsList: Array<{
+    vin: string;
+    unit: string;
+    status: "OPEN" | "CLEARED";
+    severity: string;
+    recall: string;
+    daysOpen?: number;
+  }>
+): BrokerCustodyStageItem[] {
+  const openCount = vinsList.filter((v) => v.status === "OPEN").length;
+  const clearedCount = vinsList.filter((v) => v.status === "CLEARED").length;
+  const primaryOpen = vinsList.find((v) => v.status === "OPEN");
+  const renewalDays = account.renewalDays ?? 30;
+  const staleDays = account.oldestOpenDefectDays ?? 0;
+
+  const items: BrokerCustodyStageItem[] = [
+    {
+      id: `${account.id}-stage-1`,
+      timestamp:
+        staleDays > 0
+          ? `${staleDays}d Since Notice`
+          : `Renewal in ${renewalDays}d`,
+      stageLabel: "1. DETECTION & SCHEDULE AUDIT",
+      title:
+        openCount > 0 || account.openRecalls > 0
+          ? `${account.openRecalls} Open Recall(s) Flagged (${
+              account.nuclearCampaign || primaryOpen?.recall || "NHTSA Campaign"
+            })`
+          : "Zero Open NHTSA Safety Recalls Detected",
+      detail:
+        openCount > 0 || account.openRecalls > 0
+          ? `Audited ${account.totalVins} schedule VINs; ${
+              staleDays > 0 ? `oldest open campaign has sat ${staleDays} days` : "active campaigns tracked"
+            } ahead of the ${renewalDays}-day renewal window.`
+          : `All ${account.totalVins} monitored VINs verified free of open federal NHTSA defect campaigns.`,
+      source: "NHTSA & Schedule Audit",
+      tone: openCount > 0 || account.openRecalls > 0 ? "amber" : "emerald",
+    },
+    {
+      id: `${account.id}-stage-2`,
+      timestamp: `Score ${account.safetyScore}/100`,
+      stageLabel: "2. SHOP DISPATCH & CUSTODY",
+      title:
+        openCount > 0 || account.openRecalls > 0
+          ? `${account.remediationStage || "Shop Closeout Needed"} • $${(
+              account.financialExposureUsd || 0
+            ).toLocaleString()} Exposure`
+          : "Shop Remediation & Custody Verified",
+      detail:
+        openCount > 0 || account.openRecalls > 0
+          ? `Open recall exposure currently stands at $${(
+              account.financialExposureUsd || 0
+            ).toLocaleString()} USD; dispatch renewal escalation or route open units to shop work orders prior to binding.`
+          : `No open shop work-order holds remaining across ${account.totalVins} units.`,
+      source: "Fleetio & Custody Trail",
+      tone: openCount > 0 || account.openRecalls > 0 ? "sky" : "emerald",
+    },
+    {
+      id: `${account.id}-stage-3`,
+      timestamp: `${clearedCount}/${vinsList.length || 1} Sampled Clear`,
+      stageLabel: "3. UNDERWRITER CLOSEOUT PROOF",
+      title: account.underwriterDiscount || "15% Credit Evidence Ready",
+      detail:
+        openCount > 0 || account.openRecalls > 0
+          ? `Package verified closeouts alongside open-defect remediation dates in the Underwriter Submission Packet to support loss-control credit review.`
+          : `Clean custody chain ready for carrier submission and renewal rate-credit defense.`,
+      source: "Underwriter Packet",
+      tone: "emerald",
+    },
+  ];
+
+  return items;
+}
+
 export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => {
   const { user, userProfile } = useAuth();
   const activeMasterProfileId =
@@ -2240,18 +2326,48 @@ ${displayBrokerageName}`
         </div>
       </div>
 
-      {/* FOCUSED 2-COLUMN ACCOUNT DRILL-DOWN (STEPS 2 & 3) */}
+      {/* FOCUSED 2-COLUMN ACCOUNT DRILL-DOWN (STEPS 2 & 3 + CHAIN OF CUSTODY) */}
       {inspectedAccount && (
         <div
           ref={workflowWorkspaceRef}
-          className="mb-8 bg-slate-900/90 border border-cyan-500/40 rounded-xl p-6 space-y-5 scroll-mt-16"
+          className="mb-8 bg-[#0A101D] border border-cyan-500/40 rounded-2xl p-6 space-y-5 scroll-mt-16 shadow-2xl"
         >
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-800 pb-4">
             <div>
-              <span className="text-[11px] font-mono text-cyan-400 uppercase tracking-wider">
-                ACTIVE ACCOUNT DRILL-DOWN · {inspectedAccount.remediationStage || "Custody Monitoring Active"}
-              </span>
-              <h2 className="text-xl font-bold text-white mt-0.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-mono text-cyan-400 uppercase tracking-wider font-bold">
+                  IMMUTABLE CHAIN OF CUSTODY · {inspectedAccount.remediationStage || "Custody Monitoring Active"}
+                </span>
+                {clientAccounts.length > 1 && (
+                  <div className="inline-flex items-center gap-1.5 font-mono text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const idx = clientAccounts.findIndex((a) => a.id === inspectedAccount.id);
+                        const prevIdx =
+                          idx <= 0 ? clientAccounts.length - 1 : idx - 1;
+                        setInspectedClientId(clientAccounts[prevIdx].id);
+                      }}
+                      className="px-2.5 py-0.5 rounded bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-700 font-bold transition cursor-pointer"
+                    >
+                      ← Prev Account
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const idx = clientAccounts.findIndex((a) => a.id === inspectedAccount.id);
+                        const nextIdx =
+                          idx < 0 || idx >= clientAccounts.length - 1 ? 0 : idx + 1;
+                        setInspectedClientId(clientAccounts[nextIdx].id);
+                      }}
+                      className="px-2.5 py-0.5 rounded bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-700 font-bold transition cursor-pointer"
+                    >
+                      Next Account →
+                    </button>
+                  </div>
+                )}
+              </div>
+              <h2 className="text-xl font-bold text-white mt-1">
                 {inspectedAccount.name}{" "}
                 <span className="text-xs font-mono font-normal text-slate-400">
                   · Renewal in {inspectedAccount.renewalDays ?? 30} days · {inspectedAccount.openRecalls} Open Recall(s)
@@ -2275,6 +2391,48 @@ ${displayBrokerageName}`
               >
                 Open Fleet Custody View →
               </button>
+            </div>
+          </div>
+
+          {/* ACCOUNT CHAIN-OF-CUSTODY TIMELINE (RENEWAL & UNDERWRITER PROOF) */}
+          <div className="rounded-xl bg-slate-950/75 border border-slate-800/90 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">
+                Account Chain-of-Custody Trail (Detection → Shop Closeout → Renewal Proof)
+              </span>
+              <span className="text-[10px] text-slate-400">
+                Exposure: ${(inspectedAccount.financialExposureUsd || 0).toLocaleString()} · Custody Score: {inspectedAccount.safetyScore}/100
+              </span>
+            </div>
+            <div className="space-y-2.5 border-l-2 border-slate-800 ml-2 pl-4">
+              {buildBrokerAccountCustodyTrail(inspectedAccount, inspectedSampleVins).map((stage) => (
+                <div
+                  key={stage.id}
+                  className="relative bg-slate-900/85 border border-slate-800 rounded-lg p-3"
+                >
+                  <span
+                    className={`absolute -left-[23px] top-3.5 w-2.5 h-2.5 rounded-full border-2 border-[#0A101D] ${
+                      stage.tone === "emerald"
+                        ? "bg-emerald-400"
+                        : stage.tone === "sky"
+                        ? "bg-sky-400"
+                        : "bg-amber-400"
+                    }`}
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-slate-400">
+                    <span>
+                      {stage.stageLabel} • {stage.timestamp}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-800 text-cyan-300">
+                      {stage.source}
+                    </span>
+                  </div>
+                  <div className="text-xs font-bold text-white mt-1">{stage.title}</div>
+                  <p className="text-[11px] text-slate-400 mt-0.5 leading-relaxed">
+                    {stage.detail}
+                  </p>
+                </div>
+              ))}
             </div>
           </div>
 
