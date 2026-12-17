@@ -3335,7 +3335,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         </div>
       </div>
 
-      {/* Live Chain-of-Custody Snapshot (Surfacing NHTSA -> Telemetry -> Fleetio WO -> Closeout Proof) */}
+      {/* Featured Chain-of-Custody Ledger (Drawer Visual Language Surfaced Inline on /fleet) */}
       {(() => {
         const spotlightVehicle =
           selectedAuditVehicle ||
@@ -3349,51 +3349,141 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         const formattedWo = formatWorkOrderBadge(spotlightVehicle.work_order_id);
 
         return (
-          <div className="bg-slate-900/90 border border-cyan-500/30 rounded-xl p-4 shadow-lg space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800/90 pb-2.5">
-              <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
-                <span className="px-2 py-0.5 rounded bg-cyan-950/90 text-cyan-300 border border-cyan-500/40 text-[10px] font-bold uppercase">
-                  Chain of Custody Preview
+          <div className="bg-[#0A101D] border border-cyan-500/40 rounded-2xl p-5 shadow-2xl space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4 border-b border-slate-800 pb-4">
+              <div>
+                <span className="text-[10px] font-mono uppercase tracking-wider text-cyan-400 font-bold">
+                  Immutable Chain-of-Custody Record • Live Custody Proof
                 </span>
-                <span className="font-bold text-white">
-                  {spotlightVehicle.unit_number || 'UNIT'} • {spotlightVehicle.year}{' '}
-                  {spotlightVehicle.make} {spotlightVehicle.model}
-                </span>
-                <span className="text-slate-400">
-                  ({formatDisplayVin(spotlightVehicle.vin, isPaidFleet)})
-                </span>
-                {formattedWo && (
-                  <span className="px-2 py-0.5 rounded bg-sky-950/80 text-sky-300 border border-sky-700/60 text-[10px] font-bold">
-                    {formattedWo}
-                  </span>
-                )}
+                <div className="flex flex-wrap items-center gap-2.5 mt-1">
+                  <h3 className="text-lg sm:text-xl font-extrabold text-white font-mono">
+                    {spotlightVehicle.unit_number || 'UNIT'} • {spotlightVehicle.year}{' '}
+                    {spotlightVehicle.make} {spotlightVehicle.model}
+                  </h3>
+                  {formattedWo && (
+                    <span className="px-2.5 py-0.5 rounded bg-sky-950/90 text-sky-300 border border-sky-600/60 text-[11px] font-mono font-bold">
+                      {formattedWo}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-slate-400 font-mono mt-0.5">
+                  VIN: {formatDisplayVin(spotlightVehicle.vin, isPaidFleet)}
+                </p>
               </div>
 
-              <div className="flex items-center gap-2 font-mono text-[11px]">
-                <button
-                  type="button"
-                  onClick={() => setSelectedAuditVehicleId(spotlightVehicle.id)}
-                  className="px-3 py-1 rounded bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/40 font-bold transition cursor-pointer"
-                >
-                  Open Full Custody Trail →
-                </button>
+              <div className="grid grid-cols-2 gap-2.5 font-mono text-xs shrink-0">
+                <div className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2.5 min-w-[148px]">
+                  <span className="text-[10px] text-slate-500 uppercase block">
+                    Telemetry State
+                  </span>
+                  <span className="text-slate-100 font-bold mt-1 flex items-center gap-1.5">
+                    <Activity className="w-3.5 h-3.5 text-cyan-400" />
+                    {spotlightVehicle.engine_state || 'MONITORED'}
+                  </span>
+                  {typeof spotlightVehicle.odometer_miles === 'number' && (
+                    <span className="text-[10px] text-slate-400 block mt-0.5">
+                      Odometer: {spotlightVehicle.odometer_miles.toLocaleString()} mi
+                    </span>
+                  )}
+                </div>
+
+                <div className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2.5 min-w-[148px]">
+                  <span className="text-[10px] text-slate-500 uppercase block">
+                    Punitive Exposure
+                  </span>
+                  <span
+                    className={`font-bold mt-1 block ${
+                      spotlightVehicle.punitive_exposure > 0
+                        ? 'text-red-400'
+                        : 'text-emerald-400'
+                    }`}
+                  >
+                    ${spotlightVehicle.punitive_exposure.toLocaleString()}
+                  </span>
+                  <span className="text-[10px] text-slate-400 block mt-0.5">
+                    Status: {spotlightVehicle.compliance_status}
+                  </span>
+                </div>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-              {timeline.slice(0, 3).map((ev) => (
-                <div
-                  key={ev.id}
-                  className="rounded-lg bg-slate-950/85 border border-slate-800/90 p-3 space-y-1"
-                >
-                  <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-slate-400">
-                    <span>{ev.timestamp}</span>
-                    <span className="text-cyan-300 font-semibold truncate">{ev.source}</span>
+            <div>
+              <div className="flex items-center justify-between mb-3">
+                <h4 className="text-xs font-mono uppercase tracking-wider text-slate-400 font-bold">
+                  Verified Audit Trail
+                </h4>
+                <span className="text-[10px] font-mono text-slate-500">
+                  Click any table row to switch unit • Full drawer for extended actions
+                </span>
+              </div>
+
+              <div className="space-y-3 border-l-2 border-slate-800 ml-2 pl-4">
+                {timeline.map((ev) => (
+                  <div
+                    key={ev.id}
+                    className="relative bg-slate-950/90 border border-slate-800 rounded-xl p-3.5"
+                  >
+                    <span
+                      className={`absolute -left-[23px] top-4 w-3 h-3 rounded-full border-2 border-[#0A101D] ${
+                        ev.stage === 'WEBHOOK_CLOSED' || ev.stage === 'CERTIFICATE_STAMPED'
+                          ? 'bg-emerald-400'
+                          : ev.stage === 'SHOP_DISPATCHED'
+                          ? 'bg-sky-400'
+                          : 'bg-amber-400'
+                      }`}
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-slate-400">
+                      <span className="flex items-center gap-1">
+                        <Clock className="w-3 h-3 text-cyan-400" />
+                        {ev.timestamp}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-cyan-300">
+                        {ev.source}
+                      </span>
+                    </div>
+                    <div className="text-xs font-bold text-white mt-1.5">{ev.title}</div>
+                    <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
+                      {ev.detail}
+                    </p>
                   </div>
-                  <div className="text-xs font-bold text-slate-100">{ev.title}</div>
-                  <p className="text-[11px] text-slate-400 line-clamp-2">{ev.detail}</p>
-                </div>
-              ))}
+                ))}
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2">
+              {formattedWo ? (
+                <a
+                  href={getFleetioWorkOrderUrl(spotlightVehicle)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-cyan-300 rounded-lg text-xs font-mono border border-slate-700 transition"
+                >
+                  <span>Open {formattedWo} in Fleetio</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              ) : spotlightVehicle.compliance_status === 'OPEN' ? (
+                <button
+                  type="button"
+                  onClick={() => handleDispatchWorkOrder(spotlightVehicle)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold rounded-lg text-xs font-mono cursor-pointer transition"
+                >
+                  <Wrench className="w-3.5 h-3.5" />
+                  <span>Dispatch Recall WO → Fleetio</span>
+                </button>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 text-xs font-mono text-emerald-400">
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>Underwriter Proof Verified</span>
+                </span>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setSelectedAuditVehicleId(spotlightVehicle.id)}
+                className="px-4 py-2 bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/40 font-bold rounded-lg text-xs font-mono cursor-pointer transition"
+              >
+                Inspect in Slide-Over Drawer →
+              </button>
             </div>
           </div>
         );
@@ -3632,7 +3722,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                               className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-cyan-300 rounded text-[11px] font-mono border border-slate-700 transition"
                               title="Open Shop Work Order in Fleetio — marking Completed clears exposure automatically"
                             >
-                              {vehicle.work_order_id} ↗
+                              {formatWorkOrderBadge(vehicle.work_order_id)} ↗
                             </a>
                           ) : (
                             vehicle.compliance_status === 'OPEN' &&
