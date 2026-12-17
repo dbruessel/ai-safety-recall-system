@@ -2371,7 +2371,10 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
           <h1 className="text-2xl md:text-3xl font-extrabold text-white tracking-tight">
             {resolvedFleetInfo.companyName}
           </h1>
-          <p className="text-slate-400 text-xs sm:text-sm mt-1">
+          <p className="text-cyan-200 font-semibold text-xs sm:text-sm mt-1.5">
+            RecallLogic handles the recall and closeout legwork so you can focus on what wins—renewals and clean operations.
+          </p>
+          <p className="text-slate-400 text-xs mt-0.5">
             Close blind spots between NHTSA recall detection, shop work-order routing, and verified repair closeout—start from VINs/CSVs right away or activate Growth ($495/mo) / Enterprise ($1,450/mo) for full-roster custody, unwatermarked PDFs, and live Fleetio dispatch.
           </p>
         </div>
