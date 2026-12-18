@@ -176,14 +176,62 @@ class FleetioService:
             logger.error(f"Failed to connect to Fleetio: {str(e)}")
             return {"valid": False, "error": str(e)}
 
+    @staticmethod
+    def _normalize_vehicle(v: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        raw_vin = v.get("vin")
+        status = str(v.get("vehicle_status_name", "")).strip().lower()
+        if not raw_vin:
+            return None
+        clean_vin = raw_vin.strip().upper()
+        if len(clean_vin) != 17:
+            return None
+        if status and status != "active":
+            return None
+        return {
+            "fleetio_id": str(v.get("id")),
+            "vin": clean_vin,
+            "make": v.get("make"),
+            "model": v.get("model"),
+            "year": v.get("year"),
+            "meter_reading": v.get("primary_meter_value"),
+            "name": v.get("name"),
+            "vehicle_type_name": v.get("vehicle_type_name"),
+        }
+
+    def fetch_vehicle_by_id(self, fleetio_vehicle_id: str) -> Optional[Dict[str, Any]]:
+        """
+        Fetches a single vehicle record by Fleetio ID for targeted webhook audits.
+        """
+        url = f"{FLEETIO_BASE_URL}/vehicles/{fleetio_vehicle_id}"
+        try:
+            res = requests.get(url, headers=self.headers, timeout=15)
+            if res.status_code == 200:
+                data = res.json()
+                record = data.get("record") if isinstance(data, dict) and "record" in data else data
+                if isinstance(record, dict):
+                    normalized = self._normalize_vehicle(record)
+                    return normalized or {
+                        "fleetio_id": str(record.get("id") or fleetio_vehicle_id),
+                        "vin": str(record.get("vin") or "").strip().upper(),
+                        "make": record.get("make"),
+                        "model": record.get("model"),
+                        "year": record.get("year"),
+                        "meter_reading": record.get("primary_meter_value"),
+                        "name": record.get("name"),
+                        "vehicle_type_name": record.get("vehicle_type_name"),
+                    }
+        except Exception as e:
+            logger.error(f"Error fetching Fleetio vehicle ID {fleetio_vehicle_id}: {e}")
+        return None
+
     def fetch_active_vehicles(self) -> List[Dict[str, Any]]:
         """
         Fetches active highway vehicles from Fleetio, handling pagination automatically.
         Enforces 17-character standard automotive VINs to filter out shop equipment/forklifts.
         """
         url = f"{FLEETIO_BASE_URL}/vehicles"
-        params = {"per_page": 100}
-        parsed_vehicles = []
+        params: Dict[str, Any] = {"per_page": 100}
+        parsed_vehicles: List[Dict[str, Any]] = []
         next_cursor = None
 
         while True:
@@ -216,16 +264,9 @@ class FleetioService:
                 if status != "active":
                     continue
 
-                parsed_vehicles.append({
-                    "fleetio_id": str(v.get("id")),
-                    "vin": clean_vin,
-                    "make": v.get("make"),
-                    "model": v.get("model"),
-                    "year": v.get("year"),
-                    "meter_reading": v.get("primary_meter_value"),
-                    "name": v.get("name"),
-                    "vehicle_type_name": v.get("vehicle_type_name"),
-                })
+                normalized = self._normalize_vehicle(v)
+                if normalized:
+                    parsed_vehicles.append(normalized)
 
             if isinstance(data, dict) and data.get("next_cursor"):
                 next_cursor = data.get("next_cursor")
@@ -404,6 +445,7 @@ class FleetioService:
             "reported_at": now_iso,
         }
 
+        response = None
         try:
             response = requests.post(url, headers=self.headers, json=payload, timeout=15)
             response.raise_for_status()
@@ -412,7 +454,7 @@ class FleetioService:
             logger.info(f"Successfully created Fleetio Issue #{issue_id} for Vehicle ID {fleetio_vehicle_id}")
             return issue_id
         except requests.exceptions.RequestException as e:
-            err_msg = response.text if "response" in locals() and response is not None else str(e)
+            err_msg = response.text if response is not None else str(e)
             logger.error(f"Failed to create Fleetio Issue for Vehicle ID {fleetio_vehicle_id}: {err_msg}")
             return None
 
@@ -501,6 +543,7 @@ class FleetioService:
             "description": description_text,
         }
 
+        response = None
         try:
             response = requests.post(url, headers=self.headers, json=payload, timeout=15)
             response.raise_for_status()
@@ -513,8 +556,6 @@ class FleetioService:
             )
             return {"id": wo_id, "number": wo_number}
         except requests.exceptions.RequestException as e:
-            error_details = (
-                response.text if "response" in locals() and response is not None else str(e)
-            )
+            error_details = response.text if response is not None else str(e)
             logger.error(f"Failed to create Fleetio Work Order for Vehicle {fleetio_vehicle_id}: {error_details}")
             return None
