@@ -2549,18 +2549,13 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         </div>
       </div>
 
-      {/* TOP-PLACED CONTAINED FLEET CURRENT FRICTION + WITHOUT VS. WITH RECALLLOGIC */}
-      <div className="rounded-xl border border-slate-800/90 bg-slate-900/75 p-4 font-mono text-xs space-y-3">
-        <div>
-          <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">
-            /fleet Current Friction • Safety, Shop Closeout &amp; Audit Proof
-          </span>
-          <p className="text-slate-300 mt-1 leading-relaxed">
-            Open recalls and gaps between notice detection, shop work orders, and verified closeout expose fleets to post-notice liability and audit friction.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+      {/* COMPACT COLLAPSIBLE FLEET FRICTION & VALUE STRIP */}
+      <details className="rounded-xl border border-slate-800/90 bg-slate-900/75 px-4 py-3 font-mono text-xs">
+        <summary className="cursor-pointer flex flex-wrap items-center justify-between gap-2 text-emerald-400 font-bold uppercase tracking-wider text-[11px] list-none">
+          <span>/fleet Shift: Without vs. With RecallLogic (Closeout &amp; Audit Proof)</span>
+          <span className="text-slate-400 font-normal">Expand contrast ▾</span>
+        </summary>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3 pt-3 border-t border-slate-800/80">
           <div className="rounded-lg border border-rose-500/25 bg-rose-950/15 p-3 space-y-1">
             <div className="text-[10px] font-bold uppercase tracking-wider text-rose-300">
               Without RecallLogic
@@ -2575,7 +2570,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               • Slow closeout history reconstruction at audit time
             </p>
           </div>
-
           <div className="rounded-lg border border-emerald-400/30 bg-emerald-950/15 p-3 space-y-1">
             <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
               With RecallLogic
@@ -2590,6 +2584,47 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               • Work orders tied to verified closeout proof
             </p>
           </div>
+        </div>
+      </details>
+
+      {/* INLINE BUYER FIT & TELEMETRY IMPACT BAR */}
+      <div className="rounded-2xl bg-[#0B101D] border border-emerald-500/35 p-4 font-mono text-xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="space-y-0.5">
+          <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">
+            Buyer Fit &amp; Sandbox Ceiling · 3-VIN Demo / 5-VIN Free Preview
+          </span>
+          <div className="text-slate-200 font-bold">
+            {pipelineTelemetry.totalUnits <= 100
+              ? 'Recommended: Growth Fleet ($495/mo · ≤100 units)'
+              : pipelineTelemetry.totalUnits <= 250
+              ? 'Recommended: Enterprise Fleet ($1,450/mo · ≤250 units)'
+              : 'Recommended: National Enterprise (Custom SLA · 500+ units)'}
+            <span className="text-slate-400 font-normal">
+              {' '}
+              · CSV baseline → Fleetio shop WO closeout → Samsara fault telemetry
+            </span>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {!isPaidFleet && (
+            <button
+              type="button"
+              onClick={() => openFleetPricingModal('fleet_fit_bar_checkout', true)}
+              className="px-4 py-2 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold text-[11px] cursor-pointer transition whitespace-nowrap"
+            >
+              Activate Fit Plan →
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setIsIngestionExpanded(true);
+              ingestionHubRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
+            className="px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-cyan-500/40 font-bold text-[11px] cursor-pointer transition whitespace-nowrap"
+          >
+            Ingest Roster ↓
+          </button>
         </div>
       </div>
 
@@ -2756,19 +2791,13 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             >
               Dispatch Shop Work Order ↗
             </button>
-            <button
-              type="button"
-              onClick={() => openFleetPricingModal('exposure_banner_cta', true)}
-              className="whitespace-nowrap px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-emerald-300 border border-emerald-600/60 rounded-lg text-xs font-bold transition cursor-pointer font-mono"
-            >
-              See Custody Plans →
-            </button>
+
           </div>
         </div>
       )}
 
       {/* Top Metric Cards */}
-      <div ref={capacitySectionRef} className="grid grid-cols-1 lg:grid-cols-2 gap-6 scroll-mt-16">
+      <div ref={capacitySectionRef} className="grid grid-cols-1 lg:grid-cols-2 gap-6 scroll-mt-36">
         <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 shadow-lg relative overflow-hidden flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-3">
@@ -2887,7 +2916,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       {/* FRONT-AND-CENTER ZERO-ENTRY TWO-WAY ROSTER INGESTION HUB */}
       <div
         ref={ingestionHubRef}
-        className="bg-gradient-to-br from-slate-900 via-slate-900/95 to-emerald-950/20 border border-emerald-500/35 rounded-2xl p-5 shadow-xl scroll-mt-16"
+        className="bg-gradient-to-br from-slate-900 via-slate-900/95 to-emerald-950/20 border border-emerald-500/35 rounded-2xl p-5 shadow-xl scroll-mt-36"
       >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
@@ -3567,7 +3596,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       {/* Custody & Roster Evidence Locker Table */}
       <div
         ref={rosterTableRef}
-        className="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden shadow-2xl scroll-mt-16"
+        className="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden shadow-2xl scroll-mt-36"
       >
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
