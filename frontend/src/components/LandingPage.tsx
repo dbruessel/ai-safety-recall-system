@@ -23,6 +23,32 @@ const BOOKING_URL =
 const SAMPLE_COMMERCIAL_VINS =
   '3AKJHHDR5KSKB7190\n1FTBW2CM5KKA84112\n4V4NC9EHXKN904821';
 
+const SAMPLE_AUDIT_PRESETS: Array<{
+  id: 'demo_3' | 'critical_3' | 'cleared_3';
+  label: string;
+  vins: string;
+  account: string;
+}> = [
+  {
+    id: 'demo_3',
+    label: '3-VIN Demo Fleet',
+    vins: SAMPLE_COMMERCIAL_VINS,
+    account: 'Vanguard Freight Lines (Demo)',
+  },
+  {
+    id: 'critical_3',
+    label: 'Steering & Brake Focus',
+    vins: '3AKJHHDR5KSKB7190\n1XKAD49X6KJ219843\n3HSDJAPR9KN741205',
+    account: 'Apex Heavy Haul (Demo)',
+  },
+  {
+    id: 'cleared_3',
+    label: 'Cleared Baseline',
+    vins: '4V4NC9EHXKN904821\n1FTBW2CM5KKA84112\n1FUJGLDR5KLBC9912',
+    account: 'Greenway Carriers (Demo)',
+  },
+];
+
 const VIN_17_REGEX = /\b[A-HJ-NPR-Z0-9]{17}\b/g;
 const FREE_SANDBOX_VIN_CAP = 5;
 
@@ -103,7 +129,6 @@ const parseCleanSearchParams = (): URLSearchParams => {
     .replace(/^\?&;+/, '?')
     .replace(/\]\(https?:.*$/i, '');
   const params = new URLSearchParams(normalized);
-  // Also normalize keys with leading semicolon such as ";email" or ";company"
   const entries = Array.from(params.entries());
   for (const [k, v] of entries) {
     if (k.startsWith(';')) {
@@ -170,11 +195,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 }) => {
   const [realRecallCount, setRealRecallCount] = useState<number>(totalGlobalRecalls || 30381);
 
-  // NAVBAR TICKER & POPOVER STATES
   const [tickerState, setTickerState] = useState<number>(0);
   const [showMacroTooltip, setShowMacroTooltip] = useState<boolean>(false);
 
-  // BROKER LEAD CAPTURE MODAL STATE
   const [isBrokerModalOpen, setIsBrokerModalOpen] = useState<boolean>(false);
   const [brokerEmail, setBrokerEmail] = useState<string>('');
   const [brokerageName, setBrokerageName] = useState<string>('');
@@ -183,7 +206,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [brokerLeadSuccess, setBrokerLeadSuccess] = useState<boolean>(false);
   const [brokerLeadError, setBrokerLeadError] = useState<string>('');
 
-  // AUTH / CERTIFICATE MODAL STATES
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
   const [authMode, setAuthMode] = useState<'signin' | 'claim'>('claim');
   const [selectedTier] = useState<'growth' | 'enterprise' | 'broker'>('enterprise');
@@ -194,14 +216,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [authError, setAuthError] = useState<string>('');
   const [isSubmittingAuth, setIsSubmittingAuth] = useState<boolean>(false);
 
-  // INLINE CHECKOUT MODAL FOR UNAUTHENTICATED PRICING CLICKS
   const [pendingCheckoutTier, setPendingCheckoutTier] = useState<PricingTier | null>(null);
   const [isRedirectingStripe, setIsRedirectingStripe] = useState<boolean>(false);
 
-  // AUDIENCE PERSONA TOGGLE STATE ('broker' | 'fleet')
   const [activePersona, setActivePersona] = useState<'broker' | 'fleet'>('broker');
 
-  // DUAL-MODE VIN SCANNER STATE
+  const [estimatorUnits, setEstimatorUnits] = useState<number>(120);
+  const [estimatorOpenRecalls, setEstimatorOpenRecalls] = useState<number>(14);
+  const [estimatorSyncMode, setEstimatorSyncMode] = useState<'csv' | 'fleetio' | 'samsara'>('fleetio');
+
   const [ingestMode, setIngestMode] = useState<'paste' | 'upload'>('paste');
   const [auditAccountName, setAuditAccountName] = useState<string>('');
   const [auditBrokerName, setAuditBrokerName] = useState<string>('');
@@ -214,9 +237,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
   const parsedVins = extractSmartVinsFromText(pastedText);
   const attribution = getActiveCampaignAttribution();
+  const previewCount = Math.min(parsedVins.length, FREE_SANDBOX_VIN_CAP);
 
   useEffect(() => {
-    // Purge any legacy localStorage campaign keys so promo pricing never persists across sessions
     try {
       localStorage.removeItem('rl_utm_campaign');
       localStorage.removeItem('rl_utm_source');
@@ -233,7 +256,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       portal: 'landing',
     });
 
-    // Populate static sample preview rows on load without invoking PDF export or NHTSA requests until user clicks
     setAuditedTasks((prev) =>
       prev || [
         {
@@ -620,7 +642,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     const uniqueVins = extractSmartVinsFromText(rawInput);
 
     if (uniqueVins.length === 0) {
-      setScanError('No valid 17-character VINs found. Paste or upload up to 5 VINs for a free snapshot.');
+      setScanError(
+        `No valid 17-character VINs found. Paste or upload up to ${FREE_SANDBOX_VIN_CAP} VINs for a free preview.`
+      );
       return;
     }
 
@@ -669,7 +693,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       metadata: vinMetadata,
     });
 
-    // Emit dedicated VIN check / scan signals so landing, fleet, and broker journeys all record intent
     void trackAction('landing', 'vin_audit_submitted', {
       ...vinMetadata,
       route_context: '/home',
@@ -698,7 +721,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
       if (truncated > 0) {
         setScanError(
-          `Free snapshot audited the first ${FREE_SANDBOX_VIN_CAP} of ${uniqueVins.length} VINs (sample watermark applied). Activate a plan below to audit all ${uniqueVins.length} VINs and unlock unwatermarked Underwriter PDFs.`
+          `Free preview audited the first ${FREE_SANDBOX_VIN_CAP} of ${uniqueVins.length} VINs (sample watermark applied). Activate a plan below to audit all ${uniqueVins.length} VINs and unlock unwatermarked Underwriter PDFs.`
         );
       }
 
@@ -738,10 +761,23 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     }
   };
 
+  const handleLoadPresetAndAudit = (preset: (typeof SAMPLE_AUDIT_PRESETS)[number]) => {
+    setIngestMode('paste');
+    setPastedText(preset.vins);
+    if (!auditAccountName.trim()) {
+      setAuditAccountName(preset.account);
+    }
+    void trackAction('landing', 'sample_audit_preset_loaded', {
+      preset_id: preset.id,
+      persona: activePersona,
+    });
+    void runLiveVinBatchAudit(preset.vins, false);
+  };
+
   const handlePasteSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!pastedText.trim()) {
-      setScanError('Please paste up to 5 17-character VINs for a free preview.');
+      setScanError(`Please paste up to ${FREE_SANDBOX_VIN_CAP} 17-character VINs for a free preview.`);
       return;
     }
     runLiveVinBatchAudit(pastedText, true);
@@ -1017,6 +1053,51 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     },
   ];
 
+  const estimatorOutput = React.useMemo(() => {
+    const effectiveOpen = Math.min(estimatorOpenRecalls, estimatorUnits);
+    const grossExposure = effectiveOpen * 250000;
+    const syncMultiplier =
+      estimatorSyncMode === 'fleetio' ? 0.65 : estimatorSyncMode === 'samsara' ? 0.6 : 0.78;
+    const projectedResidualExposure = Math.round(grossExposure * syncMultiplier);
+
+    if (activePersona === 'broker') {
+      const creditedFleets = Math.min(10, Math.max(0, Math.floor(estimatorUnits / 25)));
+      const netBrokerMonthly = Math.max(0, 995 - creditedFleets * 100);
+      return {
+        grossExposure,
+        projectedResidualExposure,
+        recommendedTier: pricingTiers[2],
+        summaryLabel:
+          estimatorUnits >= 500
+            ? 'National Enterprise (Custom SLA)'
+            : `Brokerage Practice ($${netBrokerMonthly}/mo est. after ${creditedFleets} fleet credits)`,
+      };
+    }
+
+    if (estimatorUnits <= 100) {
+      return {
+        grossExposure,
+        projectedResidualExposure,
+        recommendedTier: pricingTiers[0],
+        summaryLabel: 'Growth Fleet ($495/mo)',
+      };
+    }
+    if (estimatorUnits <= 250) {
+      return {
+        grossExposure,
+        projectedResidualExposure,
+        recommendedTier: pricingTiers[1],
+        summaryLabel: 'Enterprise Fleet ($1,450/mo)',
+      };
+    }
+    return {
+      grossExposure,
+      projectedResidualExposure,
+      recommendedTier: pricingTiers[3],
+      summaryLabel: 'National Enterprise (Custom SLA)',
+    };
+  }, [activePersona, estimatorUnits, estimatorOpenRecalls, estimatorSyncMode, pricingTiers]);
+
   const activeTierRecommendation =
     effectiveAuditPersona === 'broker'
       ? {
@@ -1032,15 +1113,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           targetTier: pricingTiers[1],
         };
 
-  const previewCount = Math.min(parsedVins.length, FREE_SANDBOX_VIN_CAP);
-
   return (
     <div className="min-h-screen bg-[#0B0F17] text-slate-100 font-sans selection:bg-[#06B6D4] selection:text-black overflow-x-clip relative">
       <div className="fixed inset-0 pointer-events-none z-0">
         <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[1000px] h-[350px] bg-gradient-to-b from-[#06B6D4]/10 via-[#EF4444]/5 to-transparent blur-3xl opacity-60" />
       </div>
 
-      {/* PINNED TOP STICKY PRICING & CONVERSION BAR */}
       <StickyActivateBanner
         portal="landing"
         companyName={companyName || brokerageName || auditAccountName}
@@ -1049,7 +1127,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         onActivateClick={() => scrollToPricing(activePersona, 'sticky_top_bar')}
       />
 
-      {/* GLOBAL NAV BAR */}
       <nav className="border-b border-slate-800/80 bg-[#0B0F17]/90 backdrop-blur-md sticky top-[44px] z-40 px-4 sm:px-8 py-2.5">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 shrink-0">
@@ -1073,7 +1150,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </a>
           </div>
 
-          {/* DYNAMIC FINANCIAL LIABILITY TICKER */}
           <div className="relative">
             <button
               type="button"
@@ -1168,7 +1244,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
       </nav>
 
-      {/* HERO SECTION: SINGLE CHAIN OF CUSTODY & LIVE 5-VIN PREVIEW AUDIT ENGINE */}
       <section className="relative pt-8 pb-10 px-4 max-w-6xl mx-auto space-y-8">
         <div className="text-center space-y-4 max-w-4xl mx-auto">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-950/80 border border-cyan-800/80 text-xs font-mono text-cyan-300 font-bold uppercase tracking-wider">
@@ -1185,10 +1260,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </p>
 
           <p className="text-sm sm:text-base text-slate-300 max-w-3xl mx-auto leading-relaxed">
-            RecallLogic connects federal NHTSA recall detection, active vehicle exposure, shop closeout tracking, and underwriting proof into one unbroken chain—supporting renewals, BOR pitches, and fleet safety without waiting on external integrations. Start with a free 5-VIN snapshot or sample PDF preview, then unlock full-fleet monitoring, unmasked certificates, and shop dispatch on our monthly plans.
+            RecallLogic connects federal NHTSA recall detection, active vehicle exposure, shop closeout tracking, and underwriting proof into one unbroken chain—supporting renewals, BOR pitches, and fleet safety without waiting on external integrations. Start with a free 5-VIN preview (3-VIN demo loaded) or sample PDF preview, then unlock full-fleet monitoring, unmasked certificates, and shop dispatch on our monthly plans.
           </p>
 
-          {/* TWO DISTINCT LANES: /BROKERS VS /FLEETS (WITH/WITHOUT BLOCK PLACED HIGH NEAR TOP OF EACH CARD) */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 text-left font-mono pt-2">
             {/* LANE 1: /BROKERS */}
             <div className="rounded-2xl bg-slate-900/80 border border-cyan-500/40 p-6 flex flex-col justify-between space-y-5 shadow-xl">
@@ -1217,7 +1291,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </a>
                 </div>
 
-                {/* Top-Placed Contained Broker Without vs. With RecallLogic */}
                 <div className="rounded-xl border border-slate-800/90 bg-slate-950/75 p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">
@@ -1292,7 +1365,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       How We Support It
                     </dt>
                     <dd className="text-slate-300 mt-0.5">
-                      Run a free 5-VIN / watermarked sample check below, test the /broker workspace, or activate Brokerage Practice for full schedules, unmasked packets, and multi-fleet credits.
+                      Run a free 5-VIN preview (3-VIN demo loaded) below, test the /broker workspace, or activate Brokerage Practice for full schedules, unmasked packets, and multi-fleet credits.
                     </dd>
                   </div>
                 </dl>
@@ -1352,7 +1425,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </a>
                 </div>
 
-                {/* Top-Placed Contained Fleet Without vs. With RecallLogic */}
                 <div className="rounded-xl border border-slate-800/90 bg-slate-950/75 p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
@@ -1464,7 +1536,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       </section>
 
       <section className="py-10 px-4 max-w-6xl mx-auto">
-        {/* LIVE 5-VIN PREVIEW SCRUB & WATERMARKED PDF GENERATOR CARD */}
         <div
           id="live-vin-audit"
           className="rounded-2xl bg-[#0B101D] border border-cyan-500/40 p-6 shadow-2xl space-y-4 text-left backdrop-blur-xl scroll-mt-24"
@@ -1473,15 +1544,27 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div className="flex items-center gap-2">
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
               <span className="text-xs font-bold text-white font-mono uppercase tracking-wider">
-                STEP 1: LIVE 5-VIN NHTSA CUSTODY SNAPSHOT &amp; SAMPLE CERTIFICATE PREVIEW
+                STEP 1: LIVE NHTSA CUSTODY PREVIEW (UP TO 5 VINS · 3-VIN DEMO)
               </span>
             </div>
-            <span className="px-3 py-1 rounded-full bg-amber-950/80 border border-amber-500/50 text-[11px] font-mono text-amber-300 font-bold">
-              FREE 5-VIN PREVIEW • ACTIVATE FOR UNMASKED PDFS
-            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {SAMPLE_AUDIT_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  disabled={isAuditing}
+                  onClick={() => handleLoadPresetAndAudit(preset)}
+                  className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-cyan-500/35 text-[10px] font-mono text-cyan-300 font-bold transition cursor-pointer"
+                >
+                  {preset.label}
+                </button>
+              ))}
+              <span className="px-3 py-1 rounded-full bg-amber-950/80 border border-amber-500/50 text-[11px] font-mono text-amber-300 font-bold">
+                5-VIN FREE PREVIEW • 3-VIN DEMO LOADED
+              </span>
+            </div>
           </div>
 
-          {/* OPTIONAL CO-BRANDING INPUTS */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono text-xs">
             <div>
               <label className="block text-[10px] text-slate-400 uppercase mb-1">
@@ -1545,7 +1628,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 onClick={() => setPastedText(SAMPLE_COMMERCIAL_VINS)}
                 className="pb-2 text-[11px] font-mono text-cyan-400 hover:text-cyan-300 underline cursor-pointer"
               >
-                ↻ Reset 3-Truck Sample
+                ↻ Reset 3-VIN Demo
               </button>
             )}
           </div>
@@ -1554,7 +1637,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <form onSubmit={handlePasteSubmit} className="space-y-3">
               <textarea
                 rows={3}
-                placeholder="Paste commercial VINs (free preview scrubs up to 5 VINs with a sample watermark; activate for full fleet)..."
+                placeholder={`Paste commercial VINs (free preview scrubs up to ${FREE_SANDBOX_VIN_CAP} VINs with a sample watermark; 3-VIN demo loaded)...`}
                 value={pastedText}
                 onChange={(e) => setPastedText(e.target.value.toUpperCase())}
                 disabled={isAuditing}
@@ -1562,7 +1645,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               />
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
                 <span className="text-[11px] text-slate-400 font-mono">
-                  Checks live federal <strong className="text-cyan-300">NHTSA vPIC &amp; ODI</strong> recall data and generates a watermarked sample preview PDF. <em>Step 1 (Preview):</em> Spot open recalls and see how the custody certificate is structured before committing.
+                  Checks live federal <strong className="text-cyan-300">NHTSA vPIC &amp; ODI</strong> recall data (up to {FREE_SANDBOX_VIN_CAP} VINs free preview, 3-VIN demo loaded) and generates a watermarked sample preview PDF.
                 </span>
                 <div className="flex flex-wrap items-center gap-2 self-end sm:self-auto">
                   <button
@@ -1570,7 +1653,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     disabled={isAuditing || (!auditedTasks && parsedVins.length === 0)}
                     onClick={() =>
                       exportLossControlPdf(
-                        auditAccountName.trim() || 'Sample Commercial Fleet (25+ Units)',
+                        auditAccountName.trim() || '3-VIN Demo Commercial Fleet',
                         auditedTasks || undefined,
                         auditBrokerName.trim() || undefined,
                         false
@@ -1619,7 +1702,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <span className="text-[#06B6D4] underline">browse files</span>
                 </p>
                 <p className="text-[11px] text-slate-500 font-mono">
-                  Supports Fleetio, Samsara, Geotab &amp; DOT .csv/.txt exports (free preview scrubs first 5 VINs)
+                  Supports Fleetio, Samsara, Geotab &amp; DOT .csv/.txt exports (free preview scrubs first {FREE_SANDBOX_VIN_CAP} VINs)
                 </p>
               </label>
             </div>
@@ -1640,7 +1723,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </div>
           )}
 
-          {/* STEP 2 VALUE-TO-CHECKOUT BRIDGE */}
           {auditedTasks && auditSummary && (
             <div
               className={`p-5 rounded-xl border text-xs font-mono space-y-4 shadow-2xl transition-all ${
@@ -1719,8 +1801,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       </section>
 
       <section id="pricing" className="relative z-10 py-14 bg-slate-950 border-t border-slate-800/80 scroll-mt-24">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6">
-          <div className="text-center max-w-2xl mx-auto mb-10 space-y-1.5">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-8">
+          <div className="text-center max-w-2xl mx-auto space-y-1.5">
             <h2 className="text-[10px] font-bold text-[#06B6D4] uppercase tracking-widest font-mono">
               Step 3 • Instant Stripe Checkout &amp; Workspace Activation
             </h2>
@@ -1730,6 +1812,182 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <p className="text-xs text-slate-400 font-mono">
               Step 3 (Activate): Pick the tier that matches your workflow—Brokerage Practice ($995/mo, $100/mo credit per active fleet, $0/mo net at 10 fleets) for renewals/BORs, or Growth ($495/mo) / Enterprise ($1,450/mo) for full fleet custody and shop closeout.
             </p>
+          </div>
+
+          <div className="rounded-2xl bg-[#0B101D] border border-cyan-500/35 p-5 sm:p-6 font-mono space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-widest text-cyan-400">
+                  INTERACTIVE EXPOSURE &amp; PRICING ESTIMATOR
+                </span>
+                <p className="text-xs text-slate-300 mt-0.5">
+                  Model open recall exposure and see the recommended custody tier before checkout.
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5 bg-slate-950 p-1 rounded-lg border border-slate-800 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActivePersona('broker');
+                    void trackAction('landing', 'pricing_calculator_interacted', {
+                      control: 'persona',
+                      persona: 'broker',
+                    });
+                  }}
+                  className={`px-3 py-1 rounded-md font-bold cursor-pointer transition ${
+                    activePersona === 'broker'
+                      ? 'bg-amber-500 text-slate-950'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Broker View
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActivePersona('fleet');
+                    void trackAction('landing', 'pricing_calculator_interacted', {
+                      control: 'persona',
+                      persona: 'fleet',
+                    });
+                  }}
+                  className={`px-3 py-1 rounded-md font-bold cursor-pointer transition ${
+                    activePersona === 'fleet'
+                      ? 'bg-cyan-500 text-slate-950'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Fleet View
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-center text-xs">
+              <div className="space-y-3">
+                <div className="flex justify-between">
+                  <label htmlFor="estimator-units" className="text-slate-300 font-bold">
+                    Monitored Power Units
+                  </label>
+                  <span className="text-cyan-300 font-extrabold">{estimatorUnits} units</span>
+                </div>
+                <input
+                  id="estimator-units"
+                  type="range"
+                  min={25}
+                  max={1000}
+                  step={25}
+                  value={estimatorUnits}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    setEstimatorUnits(val);
+                    void trackAction('landing', 'pricing_calculator_interacted', {
+                      control: 'units',
+                      units: val,
+                    });
+                  }}
+                  className="w-full accent-cyan-400 cursor-pointer"
+                />
+                <div className="flex gap-2">
+                  {[50, 150, 300, 600].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setEstimatorUnits(preset)}
+                      className={`px-2 py-1 rounded border text-[10px] cursor-pointer ${
+                        estimatorUnits === preset
+                          ? 'border-cyan-400 bg-cyan-950/60 text-cyan-200 font-bold'
+                          : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <div className="flex justify-between">
+                  <label htmlFor="estimator-recalls" className="text-slate-300 font-bold">
+                    Estimated Open Recall Units
+                  </label>
+                  <span className="text-rose-300 font-extrabold">
+                    {Math.min(estimatorOpenRecalls, estimatorUnits)} units
+                  </span>
+                </div>
+                <input
+                  id="estimator-recalls"
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={estimatorOpenRecalls}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    setEstimatorOpenRecalls(val);
+                    void trackAction('landing', 'pricing_calculator_interacted', {
+                      control: 'open_recalls',
+                      open_recalls: val,
+                    });
+                  }}
+                  className="w-full accent-rose-400 cursor-pointer"
+                />
+                <div className="flex gap-1.5">
+                  {(
+                    [
+                      ['csv', 'CSV Only'],
+                      ['fleetio', 'Fleetio Sync'],
+                      ['samsara', 'Samsara Sync'],
+                    ] as const
+                  ).map(([mode, text]) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => {
+                        setEstimatorSyncMode(mode);
+                        void trackAction('landing', 'pricing_calculator_interacted', {
+                          control: 'sync_mode',
+                          sync_mode: mode,
+                        });
+                      }}
+                      className={`px-2.5 py-1 rounded border text-[10px] cursor-pointer ${
+                        estimatorSyncMode === mode
+                          ? 'border-emerald-400 bg-emerald-950/60 text-emerald-200 font-bold'
+                          : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {text}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-slate-950 border border-slate-800 p-4 space-y-2">
+                <div className="flex justify-between text-[11px]">
+                  <span className="text-slate-400">Gross Exposure ($250k/unit):</span>
+                  <span className="text-rose-400 font-bold">
+                    ${estimatorOutput.grossExposure.toLocaleString()}
+                  </span>
+                </div>
+                <div className="flex justify-between text-[11px]">
+                  <span className="text-slate-400">With Closeout Custody:</span>
+                  <span className="text-emerald-400 font-bold">
+                    ${estimatorOutput.projectedResidualExposure.toLocaleString()}
+                  </span>
+                </div>
+                <div className="pt-2 border-t border-slate-800 flex flex-col gap-2">
+                  <div className="text-[11px] text-white font-bold">
+                    Fit: <span className="text-cyan-300">{estimatorOutput.summaryLabel}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleTierCheckout(estimatorOutput.recommendedTier)}
+                    className="w-full py-2 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold text-[11px] cursor-pointer transition"
+                  >
+                    {estimatorOutput.recommendedTier.buttonText}
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5 items-stretch">
@@ -1798,14 +2056,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
       </section>
 
-      {/* STRATEGIC QUOTE BANNER */}
       <section className="py-12 bg-black/60 border-t border-slate-900 text-center px-4">
         <p className="font-mono text-cyan-400 text-sm sm:text-base max-w-3xl mx-auto leading-relaxed">
           &ldquo;One unbroken chain of custody for fleet safety recalls—linking recall detection, active exposure, shop closeout, and underwriting proof.&rdquo;
         </p>
       </section>
 
-      {/* INLINE STRIPE CHECKOUT IDENTITY MODAL */}
       {pendingCheckoutTier && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md font-mono">
           <div className="bg-[#0D1322] border border-cyan-500/40 rounded-2xl p-6 max-w-md w-full shadow-2xl space-y-4">
@@ -1871,7 +2127,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
       )}
 
-      {/* BROKER PARTNER REQUEST ACCESS MODAL */}
       {isBrokerModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
           <div className="bg-[#0D1322] border border-cyan-500/30 rounded-2xl p-6 max-w-md w-full shadow-2xl space-y-4 font-mono relative">
@@ -1980,7 +2235,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
       )}
 
-      {/* CLIENT SIGN IN / CERTIFICATE CLAIM MODAL */}
       {isAuthModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm font-mono">
           <div className="bg-[#0D1322] border border-cyan-500/30 rounded-2xl p-6 max-w-md w-full shadow-2xl space-y-4 relative">
