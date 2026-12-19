@@ -1418,7 +1418,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div className="lg:col-span-4 flex flex-col sm:flex-row lg:flex-col items-start sm:items-center lg:items-end justify-between gap-2 bg-slate-950/90 border border-slate-800 rounded-xl px-3.5 py-2.5">
             <div className="text-left lg:text-right">
               <div className="text-[10px] text-slate-400">
-                Est. Risk:{' '}
+                Est. Risk (est.):{' '}
                 <span className="text-rose-400 font-bold">
                   ${estimatorOutput.grossExposure.toLocaleString()}
                 </span>{' '}
@@ -1427,7 +1427,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   ${estimatorOutput.projectedResidualExposure.toLocaleString()}
                 </span>
               </div>
-              <div className="text-[11px] text-cyan-300 font-bold truncate max-w-[260px]">
+              <div className="text-[11px] text-cyan-300 font-bold leading-snug">
                 {estimatorOutput.summaryLabel}
               </div>
             </div>
@@ -1553,7 +1553,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       <section className="py-6 px-4 max-w-6xl mx-auto space-y-4">
         <div
           id="live-vin-audit"
-          className="rounded-2xl bg-[#0B101D] border border-cyan-500/40 p-6 shadow-2xl space-y-4 text-left backdrop-blur-xl scroll-mt-24"
+          className="rounded-2xl bg-[#0B101D] border border-cyan-500/40 p-6 shadow-2xl space-y-4 text-left backdrop-blur-xl scroll-mt-36"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-3">
             <div className="flex items-center gap-2">
@@ -1587,7 +1587,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 value={auditBrokerName}
                 onChange={(e) => setAuditBrokerName(e.target.value)}
                 placeholder="e.g., Brown & Brown Insurance"
-                className="w-full bg-[#070B14] border border-slate-800 rounded-lg px-3 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-[#06B6D4]"
+                className="w-full bg-[#070B14] border border-slate-800 rounded-lg px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[#06B6D4]"
               />
             </div>
             <div>
@@ -1599,7 +1599,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 value={auditAccountName}
                 onChange={(e) => setAuditAccountName(e.target.value)}
                 placeholder="e.g., Vanguard Freight Lines"
-                className="w-full bg-[#070B14] border border-slate-800 rounded-lg px-3 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-[#06B6D4]"
+                className="w-full bg-[#070B14] border border-slate-800 rounded-lg px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[#06B6D4]"
               />
             </div>
           </div>
@@ -1652,7 +1652,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 value={pastedText}
                 onChange={(e) => setPastedText(e.target.value.toUpperCase())}
                 disabled={isAuditing}
-                className="w-full bg-[#070B14] border border-slate-800 rounded-xl p-3 font-mono text-xs uppercase text-white placeholder-slate-600 focus:outline-none focus:border-[#06B6D4]"
+                className="w-full bg-[#070B14] border border-slate-800 rounded-xl p-3 font-mono text-xs uppercase text-white placeholder-slate-500 focus:outline-none focus:border-[#06B6D4]"
               />
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
                 <span className="text-[11px] text-slate-400 font-mono">
@@ -1736,7 +1736,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           {/* STEP 2: ALWAYS-VISIBLE CUSTODY PROOF STRIP (REPLACES EMPTY STEP 2 GAP) */}
           <div
             id="custody-proof"
-            className={`rounded-xl border p-4 font-mono text-xs space-y-3 scroll-mt-24 ${
+            className={`rounded-xl border p-4 font-mono text-xs space-y-3 scroll-mt-36 ${
               auditSummary && auditSummary.totalExposure > 0
                 ? 'bg-red-950/25 border-red-600/70'
                 : 'bg-slate-950/90 border-emerald-500/35'
@@ -1769,7 +1769,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   onClick={() => handleTierCheckout(activeTierRecommendation.targetTier)}
                   className="px-4 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold text-[11px] cursor-pointer"
                 >
-                  {activeTierRecommendation.targetTier.buttonText}
+                  {effectiveAuditPersona === 'fleet' ? 'Activate Fleet Custody ($1,450/mo)' : 'Launch Brokerage Custody ($995/mo)'}
                 </button>
               </div>
             </div>
@@ -1795,7 +1795,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       </section>
 
       {/* STEP 3: PRICING & PLANS */}
-      <section id="pricing" className="relative z-10 py-12 bg-slate-950 border-t border-slate-800/80 scroll-mt-24">
+      <section id="pricing" className="relative z-10 py-12 bg-slate-950 border-t border-slate-800/80 scroll-mt-36">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-8">
           <div className="text-center max-w-2xl mx-auto space-y-1.5">
             <h2 className="text-[10px] font-bold text-[#06B6D4] uppercase tracking-widest font-mono">
