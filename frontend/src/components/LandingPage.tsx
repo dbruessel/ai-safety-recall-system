@@ -1332,7 +1332,21 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
 
         {/* COMPACT ABOVE-THE-FOLD EXPOSURE & PRICING STRIP */}
-        <div className="rounded-2xl bg-[#0B101D] border border-slate-800 p-4 font-mono text-xs grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+        <div className="rounded-2xl bg-[#0B101D] border border-slate-800 p-4 font-mono text-xs space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 border-b border-slate-800/80 pb-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[10px] font-bold uppercase tracking-widest text-cyan-400">
+                Interactive Exposure &amp; Plan Estimator
+              </span>
+              <span className="text-[11px] text-slate-400">
+                Drag sliders to size your gross recall exposure ($250k/unit est.) and preview your recommended tier.
+              </span>
+            </div>
+            <span className="text-[10px] text-emerald-400 shrink-0">
+              Sync assumption: {estimatorSyncMode === 'csv' ? 'CSV (-22% est.)' : estimatorSyncMode === 'fleetio' ? 'Fleetio (-35% est.)' : 'Samsara (-40% est.)'}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
           <div className="lg:col-span-3 space-y-1.5">
             <div className="flex justify-between">
               <label htmlFor="hero-units" className="text-slate-400 font-bold">
@@ -1441,6 +1455,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             >
               Activate Fit Plan →
             </button>
+          </div>
           </div>
         </div>
 
