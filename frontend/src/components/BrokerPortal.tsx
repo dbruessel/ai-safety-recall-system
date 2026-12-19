@@ -188,14 +188,6 @@ const SAMPLE_ACCOUNT_VINS: Record<
       recall: "#23V-838 Air Brake Diaphragm",
       daysOpen: 27,
     },
-    {
-      vin: "3AKJHHDR5KSKB7190",
-      unit: "Unit #524 · '21 Freightliner Cascadia",
-      status: "CLEARED",
-      severity: "VERIFIED",
-      recall: "Remedy #23V-402 Closed",
-      daysOpen: 0,
-    },
   ],
   "summit-regional": [
     {
@@ -1090,8 +1082,31 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     account: ClientAccount,
     mode: "email" | "copy" = "email"
   ) => {
-    const draftBody = buildEscalationDraft(account);
     setInspectedClientId(account.id);
+
+    if (!isPaidActive) {
+      void trackAction("broker", "escalation_dispatch_gated", {
+        is_high_intent: true,
+        dispatch_mode: mode,
+        brokerage_name: displayBrokerageName,
+        account_name: account.name,
+        renewal_days: account.renewalDays ?? 30,
+        oldest_open_defect_days: account.oldestOpenDefectDays ?? 0,
+        open_recalls: account.openRecalls,
+      });
+      setQuickScrubNote(
+        `Escalation dispatch & copy are gated in sandbox preview. Activate Brokerage Practice ($995/mo) to send pre-filled client nudges for ${account.name}.`
+      );
+      openPricingWithTelemetry("escalation_dispatch_gate", {
+        planId: "broker",
+        planName: "Brokerage Practice",
+        price: "$995",
+        startCheckoutSession: true,
+      });
+      return;
+    }
+
+    const draftBody = buildEscalationDraft(account);
 
     try {
       await navigator.clipboard.writeText(draftBody);
@@ -1957,13 +1972,18 @@ ${displayBrokerageName}`
         </div>
       </div>
 
-      {/* COMPACT COLLAPSIBLE FRICTION & VALUE STRIP */}
-      <details className="mb-5 rounded-xl border border-slate-800/90 bg-slate-900/75 px-4 py-3 font-mono text-xs">
-        <summary className="cursor-pointer flex flex-wrap items-center justify-between gap-2 text-amber-300 font-bold uppercase tracking-wider text-[11px] list-none">
-          <span>/broker Shift: Without vs. With RecallLogic (Renewals &amp; BORs)</span>
-          <span className="text-slate-400 font-normal">Expand contrast ▾</span>
-        </summary>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3 pt-3 border-t border-slate-800/80">
+      {/* TOP-PLACED CONTAINED BROKER CURRENT FRICTION + WITHOUT VS. WITH RECALLLOGIC */}
+      <div className="mb-6 rounded-xl border border-slate-800/90 bg-slate-900/75 p-4 font-mono text-xs space-y-3">
+        <div>
+          <span className="text-[10px] font-bold uppercase tracking-widest text-amber-300">
+            /broker Current Friction • Renewals, BORs &amp; Underwriting
+          </span>
+          <p className="text-slate-300 mt-1 leading-relaxed">
+            Unchecked recall exposure and missing repair closeout proof surface late during renewals and BOR reviews—creating underwriting friction and risking loss-control credits.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="rounded-lg border border-rose-500/25 bg-rose-950/15 p-3 space-y-1">
             <div className="text-[10px] font-bold uppercase tracking-wider text-rose-300">
               Without RecallLogic
@@ -1978,6 +1998,7 @@ ${displayBrokerageName}`
               • Scrambling for closeout dates under pressure
             </p>
           </div>
+
           <div className="rounded-lg border border-emerald-400/30 bg-emerald-950/15 p-3 space-y-1">
             <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
               With RecallLogic
@@ -1993,7 +2014,7 @@ ${displayBrokerageName}`
             </p>
           </div>
         </div>
-      </details>
+      </div>
 
       {/* PRONOUNCED 3-STEP BROKER WORKFLOW BAR */}
       <div className="mb-6 rounded-2xl bg-slate-900/90 border border-cyan-500/35 p-3.5 font-mono text-xs shadow-lg">
@@ -2050,7 +2071,7 @@ ${displayBrokerageName}`
       {/* SINGLE ACTION HUB: 90/60/30-DAY RENEWAL & STALE DEFECT ESCALATION RADAR */}
       <div
         ref={radarSectionRef}
-        className="mb-8 rounded-2xl bg-gradient-to-r from-amber-950/40 via-slate-900/95 to-slate-900/95 border border-amber-500/40 p-5 shadow-xl space-y-4 scroll-mt-36"
+        className="mb-8 rounded-2xl bg-gradient-to-r from-amber-950/40 via-slate-900/95 to-slate-900/95 border border-amber-500/40 p-5 shadow-xl space-y-4 scroll-mt-16"
       >
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex items-start gap-3">
@@ -2210,14 +2231,7 @@ ${displayBrokerageName}`
           </div>
 
           <div className="flex items-baseline gap-2 mt-2">
-            <p className="text-3xl font-bold text-emerald-400">
-              {clientAccounts.length > 0
-                ? Math.round(
-                    clientAccounts.reduce((acc, curr) => acc + curr.safetyScore, 0) /
-                      clientAccounts.length
-                  )
-                : 82}
-            </p>
+            <p className="text-3xl font-bold text-emerald-400">82</p>
             <span className="text-slate-500 text-sm font-mono">/ 100</span>
           </div>
 
@@ -2309,16 +2323,18 @@ ${displayBrokerageName}`
                   <span>ACCOUNTS WITH OPEN ALERTS:</span>
                   <span className="text-red-400 font-bold">{nuclearAlerts.length} ACTIVE</span>
                 </div>
-                {nuclearAlerts.map((acc) => (
-                  <div key={acc.id} className="flex justify-between text-slate-300">
-                    <span>
-                      {acc.name} ({acc.nuclearCampaign || "Active Recall"}):
-                    </span>
-                    <span className="text-red-400 font-bold">
-                      ${(acc.financialExposureUsd || 0).toLocaleString()}
-                    </span>
-                  </div>
-                ))}
+                <div className="flex justify-between text-slate-300">
+                  <span>Titan Heavy Hauling (Campaign #23V-838):</span>
+                  <span className="text-red-400 font-bold">$500,000</span>
+                </div>
+                <div className="flex justify-between text-slate-300">
+                  <span>Vanguard Freight (Campaign #23V-891):</span>
+                  <span className="text-red-400 font-bold">$250,000</span>
+                </div>
+                <div className="flex justify-between text-slate-300">
+                  <span>Apex Logistics (Campaign #23V-891):</span>
+                  <span className="text-red-400 font-bold">$250,000</span>
+                </div>
                 <div className="flex justify-between text-red-400 border-t border-slate-800 pt-1 font-bold">
                   <span>TOTAL OPEN EXPOSURE:</span>
                   <span>${totalFinancialExposure.toLocaleString()} USD</span>
@@ -2337,7 +2353,7 @@ ${displayBrokerageName}`
       {inspectedAccount && (
         <div
           ref={workflowWorkspaceRef}
-          className="mb-8 bg-[#0A101D] border border-cyan-500/40 rounded-2xl p-6 space-y-5 scroll-mt-36 shadow-2xl"
+          className="mb-8 bg-[#0A101D] border border-cyan-500/40 rounded-2xl p-6 space-y-5 scroll-mt-16 shadow-2xl"
         >
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-800 pb-4">
             <div>
@@ -2489,7 +2505,7 @@ ${displayBrokerageName}`
               </div>
 
               <p className="text-[11px] text-slate-400 font-mono">
-                Showing 3 sample VINs (3-VIN demo) · up to 5 VINs free preview · full roster &amp; diff sync on paid plans.
+                Step 2 (Scrub VIN Custody): Scrub renewal, submission, or ACORD 127 VINs to separate open recalls from verified closeouts (up to 5 VINs in free preview; full roster &amp; diff sync on paid plans).
               </p>
               <form onSubmit={handleQuickAccountScrub} className="flex flex-col sm:flex-row gap-2 pt-1">
                 <input
@@ -2553,12 +2569,6 @@ ${displayBrokerageName}`
                       {inspectedAccount.renewalDays ?? 30} Days Remaining
                     </span>
                   </div>
-                  <div className="flex justify-between pt-1.5 border-t border-slate-800">
-                    <span className="text-slate-400">Est. Credit Math ({Math.min(10, clientAccounts.length)} fleets):</span>
-                    <span className="text-emerald-400 font-bold">
-                      ${Math.max(0, 995 - Math.min(10, clientAccounts.length) * 100)}/mo net
-                    </span>
-                  </div>
                 </div>
               </div>
 
@@ -2612,7 +2622,7 @@ ${displayBrokerageName}`
       )}
 
       {/* CLIENT ACCOUNTS GRID WITH DAILY TRIAGE & RENEWAL FILTERS */}
-      <div ref={triageSectionRef} className="mb-4 scroll-mt-36">
+      <div ref={triageSectionRef} className="mb-4 scroll-mt-16">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
           <h2 className="text-sm font-mono text-slate-400 uppercase tracking-wider">
             {displayBrokerageName.toUpperCase()} — CLIENT ACCOUNTS &amp; RENEWAL TRIAGE
@@ -2802,7 +2812,14 @@ ${displayBrokerageName}`
                         )}
                       </button>
                     )}
-
+                    <button
+                      type="button"
+                      onClick={() => handleExportUnderwriterPacket(account, "account_card")}
+                      className="text-xs font-mono font-bold text-emerald-300 hover:text-emerald-200 bg-emerald-950/70 border border-emerald-600/60 px-2.5 py-1 rounded transition flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                      title="Generate Underwriter Submission Packet PDF"
+                    >
+                      <FolderCheck className="w-3 h-3 text-emerald-400" /> Submission Packet
+                    </button>
                     <button
                       onClick={() => handleAuditClient(account.name, "account_card")}
                       className="text-xs font-medium text-cyan-400 hover:text-cyan-300 flex items-center gap-1 transition cursor-pointer whitespace-nowrap"
