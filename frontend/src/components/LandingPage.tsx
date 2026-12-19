@@ -1333,129 +1333,158 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
         {/* COMPACT ABOVE-THE-FOLD EXPOSURE & PRICING STRIP */}
         <div className="rounded-2xl bg-[#0B101D] border border-slate-800 p-4 font-mono text-xs space-y-3">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 border-b border-slate-800/80 pb-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[10px] font-bold uppercase tracking-widest text-cyan-400">
-                Interactive Exposure &amp; Plan Estimator
-              </span>
-              <span className="text-[11px] text-slate-400">
-                Drag sliders to size your gross recall exposure ($250k/unit est.) and preview your recommended tier.
-              </span>
-            </div>
-            <span className="text-[10px] text-emerald-400 shrink-0">
-              Sync assumption: {estimatorSyncMode === 'csv' ? 'CSV (-22% est.)' : estimatorSyncMode === 'fleetio' ? 'Fleetio (-35% est.)' : 'Samsara (-40% est.)'}
-            </span>
-          </div>
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
-          <div className="lg:col-span-3 space-y-1.5">
-            <div className="flex justify-between">
-              <label htmlFor="hero-units" className="text-slate-400 font-bold">
-                Fleet Size
-              </label>
-              <span className="text-cyan-300 font-extrabold">{estimatorUnits} units</span>
-            </div>
-            <input
-              id="hero-units"
-              type="range"
-              min={25}
-              max={1000}
-              step={25}
-              value={estimatorUnits}
-              onChange={(e) => {
-                const val = Number(e.target.value);
-                setEstimatorUnits(val);
-                void trackAction('landing', 'pricing_calculator_interacted', {
-                  control: 'hero_units',
-                  units: val,
-                });
-              }}
-              className="w-full accent-cyan-400 cursor-pointer"
-            />
-          </div>
-
-          <div className="lg:col-span-4 space-y-1.5">
-            <div className="flex justify-between items-center gap-2">
-              <label htmlFor="hero-recalls" className="text-slate-400 font-bold">
-                Open Recall Units
-              </label>
-              <span className="text-rose-300 font-extrabold">
-                {Math.min(estimatorOpenRecalls, estimatorUnits)} units
-              </span>
-            </div>
-            <input
-              id="hero-recalls"
-              type="range"
-              min={0}
-              max={100}
-              step={1}
-              value={estimatorOpenRecalls}
-              onChange={(e) => {
-                const val = Number(e.target.value);
-                setEstimatorOpenRecalls(val);
-                void trackAction('landing', 'pricing_calculator_interacted', {
-                  control: 'hero_recalls',
-                  open_recalls: val,
-                });
-              }}
-              className="w-full accent-rose-400 cursor-pointer"
-            />
-            <div className="flex items-center justify-between gap-1.5 pt-0.5 font-mono text-[10px]">
-              <span className="text-slate-500">Sync assumption:</span>
-              <div className="flex items-center gap-1">
-                {(
-                  [
-                    ['csv', 'CSV'],
-                    ['fleetio', 'Fleetio'],
-                    ['samsara', 'Samsara'],
-                  ] as const
-                ).map(([mode, label]) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() => {
-                      setEstimatorSyncMode(mode);
-                      void trackAction('landing', 'pricing_calculator_interacted', {
-                        control: 'hero_sync_mode',
-                        sync_mode: mode,
-                      });
-                    }}
-                    className={`px-2 py-0.5 rounded border cursor-pointer transition ${
-                      estimatorSyncMode === mode
-                        ? 'border-emerald-400 bg-emerald-950/60 text-emerald-200 font-bold'
-                        : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <div className="lg:col-span-5 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-slate-950/90 border border-slate-800 rounded-xl px-4 py-3">
-            <div className="min-w-0">
-              <div className="text-[10px] text-slate-400">
-                Est. Risk (est.):{' '}
-                <span className="text-rose-400 font-bold">
-                  ${estimatorOutput.grossExposure.toLocaleString()}
-                </span>{' '}
-                →{' '}
-                <span className="text-emerald-400 font-bold">
-                  ${estimatorOutput.projectedResidualExposure.toLocaleString()}
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2 border-b border-slate-800/80 pb-2.5">
+            <div className="space-y-0.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[10px] font-bold uppercase tracking-widest text-cyan-400">
+                  Interactive Exposure &amp; Plan Estimator
+                </span>
+                <span className="text-[11px] text-slate-400">
+                  Drag sliders to size recall liability ($250k/unit est.) and compare how roster/telematics sync lowers residual risk.
                 </span>
               </div>
-              <div className="text-[11px] text-cyan-300 font-bold leading-snug">
-                {estimatorOutput.summaryLabel}
-              </div>
             </div>
-            <button
-              type="button"
-              onClick={() => handleTierCheckout(estimatorOutput.recommendedTier)}
-              className="px-5 py-2.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold text-xs cursor-pointer whitespace-nowrap shrink-0"
-            >
-              Activate Fit Plan →
-            </button>
+
+            <div className="flex flex-wrap items-center gap-1.5 text-[10px] shrink-0">
+              {(
+                [
+                  ['csv', 'CSV · -22% est.', 'Roster upload only'],
+                  ['fleetio', 'Fleetio · -35% est.', 'Shop WO closeout sync'],
+                  ['samsara', 'Samsara · -40% est.', 'Telematics + fault sync'],
+                ] as const
+              ).map(([mode, label, title]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  title={title}
+                  onClick={() => {
+                    setEstimatorSyncMode(mode);
+                    void trackAction('landing', 'pricing_calculator_interacted', {
+                      control: 'hero_sync_mode',
+                      sync_mode: mode,
+                    });
+                  }}
+                  className={`px-2.5 py-1 rounded-lg border cursor-pointer transition ${
+                    estimatorSyncMode === mode
+                      ? 'border-emerald-400 bg-emerald-950/70 text-emerald-200 font-bold'
+                      : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+            <div className="lg:col-span-3 space-y-1.5">
+              <div className="flex justify-between">
+                <label htmlFor="hero-units" className="text-slate-400 font-bold">
+                  Fleet Size
+                </label>
+                <span className="text-cyan-300 font-extrabold">{estimatorUnits} units</span>
+              </div>
+              <input
+                id="hero-units"
+                type="range"
+                min={25}
+                max={1000}
+                step={25}
+                value={estimatorUnits}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setEstimatorUnits(val);
+                  void trackAction('landing', 'pricing_calculator_interacted', {
+                    control: 'hero_units',
+                    units: val,
+                  });
+                }}
+                className="w-full accent-cyan-400 cursor-pointer"
+              />
+            </div>
+
+            <div className="lg:col-span-4 space-y-1.5">
+              <div className="flex justify-between items-center gap-2">
+                <label htmlFor="hero-recalls" className="text-slate-400 font-bold">
+                  Open Recall Units
+                </label>
+                <span className="text-rose-300 font-extrabold">
+                  {Math.min(estimatorOpenRecalls, estimatorUnits)} units
+                </span>
+              </div>
+              <input
+                id="hero-recalls"
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={estimatorOpenRecalls}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setEstimatorOpenRecalls(val);
+                  void trackAction('landing', 'pricing_calculator_interacted', {
+                    control: 'hero_recalls',
+                    open_recalls: val,
+                  });
+                }}
+                className="w-full accent-rose-400 cursor-pointer"
+              />
+            </div>
+
+            <div className="lg:col-span-5 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-slate-950/90 border border-slate-800 rounded-xl px-4 py-3">
+              <div className="min-w-0">
+                <div className="text-[10px] text-slate-400">
+                  Est. Risk (est.):{' '}
+                  <span className="text-rose-400 font-bold">
+                    ${estimatorOutput.grossExposure.toLocaleString()}
+                  </span>{' '}
+                  →{' '}
+                  <span className="text-emerald-400 font-bold">
+                    ${estimatorOutput.projectedResidualExposure.toLocaleString()}
+                  </span>
+                </div>
+                <div className="text-[11px] text-cyan-300 font-bold leading-snug">
+                  {estimatorOutput.summaryLabel}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleTierCheckout(estimatorOutput.recommendedTier)}
+                className="px-5 py-2.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold text-xs cursor-pointer whitespace-nowrap shrink-0"
+              >
+                Activate Fit Plan →
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2 pt-1 text-[10px] text-slate-400">
+            <div
+              className={`rounded-lg border px-3 py-2 ${
+                estimatorSyncMode === 'csv'
+                  ? 'border-emerald-500/50 bg-emerald-950/20 text-slate-200'
+                  : 'border-slate-800/80 bg-slate-950/50'
+              }`}
+            >
+              <strong className="text-white">CSV (Baseline):</strong> Point-in-time VIN scrub; slowest closeout proof (-22% est. residual).
+            </div>
+            <div
+              className={`rounded-lg border px-3 py-2 ${
+                estimatorSyncMode === 'fleetio'
+                  ? 'border-emerald-500/50 bg-emerald-950/20 text-slate-200'
+                  : 'border-slate-800/80 bg-slate-950/50'
+              }`}
+            >
+              <strong className="text-cyan-300">Fleetio (Shop Sync):</strong> Ties recalls to work orders &amp; completion dates (-35% est. residual).
+            </div>
+            <div
+              className={`rounded-lg border px-3 py-2 ${
+                estimatorSyncMode === 'samsara'
+                  ? 'border-emerald-500/50 bg-emerald-950/20 text-slate-200'
+                  : 'border-slate-800/80 bg-slate-950/50'
+              }`}
+            >
+              <strong className="text-emerald-300">Samsara (Telematics):</strong> Continuous VIN + fault telemetry for faster audit defense (-40% est. residual).
+            </div>
           </div>
         </div>
 
