@@ -1333,7 +1333,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
         {/* COMPACT ABOVE-THE-FOLD EXPOSURE & PRICING STRIP */}
         <div className="rounded-2xl bg-[#0B101D] border border-slate-800 p-4 font-mono text-xs grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
-          <div className="lg:col-span-4 space-y-1.5">
+          <div className="lg:col-span-3 space-y-1.5">
             <div className="flex justify-between">
               <label htmlFor="hero-units" className="text-slate-400 font-bold">
                 Fleet Size
@@ -1360,7 +1360,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
 
           <div className="lg:col-span-4 space-y-1.5">
-            <div className="flex justify-between">
+            <div className="flex justify-between items-center gap-2">
               <label htmlFor="hero-recalls" className="text-slate-400 font-bold">
                 Open Recall Units
               </label>
@@ -1385,38 +1385,41 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               }}
               className="w-full accent-rose-400 cursor-pointer"
             />
-          </div>
-            <div className="flex items-center gap-1.5 pt-1 font-mono text-[10px]">
-              {(
-                [
-                  ['csv', 'CSV'],
-                  ['fleetio', 'Fleetio'],
-                  ['samsara', 'Samsara'],
-                ] as const
-              ).map(([mode, label]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => {
-                    setEstimatorSyncMode(mode);
-                    void trackAction('landing', 'pricing_calculator_interacted', {
-                      control: 'hero_sync_mode',
-                      sync_mode: mode,
-                    });
-                  }}
-                  className={`px-2 py-0.5 rounded border cursor-pointer transition ${
-                    estimatorSyncMode === mode
-                      ? 'border-emerald-400 bg-emerald-950/60 text-emerald-200 font-bold'
-                      : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
+            <div className="flex items-center justify-between gap-1.5 pt-0.5 font-mono text-[10px]">
+              <span className="text-slate-500">Sync assumption:</span>
+              <div className="flex items-center gap-1">
+                {(
+                  [
+                    ['csv', 'CSV'],
+                    ['fleetio', 'Fleetio'],
+                    ['samsara', 'Samsara'],
+                  ] as const
+                ).map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => {
+                      setEstimatorSyncMode(mode);
+                      void trackAction('landing', 'pricing_calculator_interacted', {
+                        control: 'hero_sync_mode',
+                        sync_mode: mode,
+                      });
+                    }}
+                    className={`px-2 py-0.5 rounded border cursor-pointer transition ${
+                      estimatorSyncMode === mode
+                        ? 'border-emerald-400 bg-emerald-950/60 text-emerald-200 font-bold'
+                        : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
+          </div>
 
-          <div className="lg:col-span-4 flex flex-col sm:flex-row lg:flex-col items-start sm:items-center lg:items-end justify-between gap-2 bg-slate-950/90 border border-slate-800 rounded-xl px-3.5 py-2.5">
-            <div className="text-left lg:text-right">
+          <div className="lg:col-span-5 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-slate-950/90 border border-slate-800 rounded-xl px-4 py-3">
+            <div className="min-w-0">
               <div className="text-[10px] text-slate-400">
                 Est. Risk (est.):{' '}
                 <span className="text-rose-400 font-bold">
@@ -1434,7 +1437,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <button
               type="button"
               onClick={() => handleTierCheckout(estimatorOutput.recommendedTier)}
-              className="px-3.5 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold text-[11px] cursor-pointer whitespace-nowrap"
+              className="px-5 py-2.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold text-xs cursor-pointer whitespace-nowrap shrink-0"
             >
               Activate Fit Plan →
             </button>
