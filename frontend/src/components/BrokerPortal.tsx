@@ -188,6 +188,14 @@ const SAMPLE_ACCOUNT_VINS: Record<
       recall: "#23V-838 Air Brake Diaphragm",
       daysOpen: 27,
     },
+    {
+      vin: "3AKJHHDR5KSKB7190",
+      unit: "Unit #524 · '21 Freightliner Cascadia",
+      status: "CLEARED",
+      severity: "VERIFIED",
+      recall: "Remedy #23V-402 Closed",
+      daysOpen: 0,
+    },
   ],
   "summit-regional": [
     {
@@ -2481,7 +2489,7 @@ ${displayBrokerageName}`
               </div>
 
               <p className="text-[11px] text-slate-400 font-mono">
-                3-VIN demo · 5-VIN free preview · full roster &amp; diff sync on paid plans.
+                Showing 3 sample VINs (3-VIN demo) · up to 5 VINs free preview · full roster &amp; diff sync on paid plans.
               </p>
               <form onSubmit={handleQuickAccountScrub} className="flex flex-col sm:flex-row gap-2 pt-1">
                 <input
