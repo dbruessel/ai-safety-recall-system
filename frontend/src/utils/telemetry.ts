@@ -3,6 +3,16 @@ import { supabase } from '../supabaseClient';
 
 export type TelemetryPortal = 'broker' | 'fleet' | 'evidence_locker' | 'landing';
 
+export type FunnelStage =
+  | 'entry'
+  | 'sizing'
+  | 'proof'
+  | 'gate'
+  | 'pilot_trial'
+  | 'checkout'
+  | 'revenue'
+  | 'engagement';
+
 export interface TelemetryPayload {
   event: string;
   portal: TelemetryPortal;
@@ -10,6 +20,7 @@ export interface TelemetryPayload {
 }
 
 const VISITOR_STORAGE_KEY = 'rl_visitor_id';
+const SESSION_STORAGE_KEY = 'rl_session_id';
 const ATTRIBUTION_STORAGE_KEY = 'rl_utm_attribution';
 const LOCAL_EVENT_LOG_KEY = 'rl_telemetry_events';
 const DEBUG_FLAG_KEY = 'rl_debug_tracking';
@@ -21,32 +32,75 @@ const LAST_EXIT_SENT_KEY = 'rl_last_exit_sent_ms';
 const CURRENT_PORTAL_KEY = 'rl_current_portal';
 
 const HIGH_INTENT_EVENTS = new Set([
-  // Existing core events
+  // Entry & sizing
+  'landing_lane_selected',
+  'estimator_interacted',
+  'pricing_section_viewed',
+  // Proof & ingestion
   'vin_audit_submitted',
   'live_vin_scanned',
+  'vin_preview_audited',
   'certificate_exported',
-  'broker_lead_captured',
-  'pricing_modal_opened',
-  'claim_partner_portal_clicked',
-  'broker_client_drilled_down',
-  'sync_fleetio_modal_opened',
-  'human_verified_visit',
-  // Pricing & Checkout Funnel
-  'pricing_section_viewed',
-  'plan_tier_selected',
-  'checkout_session_started',
-  'checkout_completed',
-  // New /broker Feature Actions
   'broker_acord_imported',
   'broker_bor_teaser_generated',
-  'broker_closeout_nudge_sent',
   'broker_underwriter_packet_exported',
-  // New /fleet Feature Actions
   'fleet_csv_batch_scrubbed',
+  'fleet_csv_batch_provisioned',
   'fleet_single_vin_checked',
   'fleet_custody_pdf_exported',
   'fleet_shop_workorder_routed',
+  // Gates & leads
+  'broker_lead_captured',
+  'pricing_modal_opened',
+  'paywall_gate_triggered',
+  'escalation_dispatch_gated',
+  'gated_feature_clicked',
+  'claim_partner_portal_clicked',
+  'broker_client_drilled_down',
+  'broker_closeout_nudge_sent',
+  'sync_fleetio_modal_opened',
+  'human_verified_visit',
+  // Pilot -> $99 trial -> checkout -> revenue
+  'pilot_started',
+  'trial_99_started',
+  'trial_99_converted',
+  'plan_tier_selected',
+  'checkout_session_started',
+  'checkout_completed',
 ]);
+
+const EVENT_STAGE_MAP: Record<string, FunnelStage> = {
+  sandbox_opened: 'entry',
+  landing_opened: 'entry',
+  portal_viewed: 'entry',
+  landing_lane_selected: 'entry',
+  human_verified_visit: 'entry',
+  estimator_interacted: 'sizing',
+  pricing_section_viewed: 'sizing',
+  vin_audit_submitted: 'proof',
+  live_vin_scanned: 'proof',
+  vin_preview_audited: 'proof',
+  certificate_exported: 'proof',
+  broker_acord_imported: 'proof',
+  broker_bor_teaser_generated: 'proof',
+  broker_underwriter_packet_exported: 'proof',
+  fleet_csv_batch_scrubbed: 'proof',
+  fleet_csv_batch_provisioned: 'proof',
+  fleet_single_vin_checked: 'proof',
+  fleet_custody_pdf_exported: 'proof',
+  fleet_shop_workorder_routed: 'proof',
+  pricing_modal_opened: 'gate',
+  paywall_gate_triggered: 'gate',
+  escalation_dispatch_gated: 'gate',
+  gated_feature_clicked: 'gate',
+  pilot_started: 'pilot_trial',
+  trial_99_started: 'pilot_trial',
+  trial_99_converted: 'pilot_trial',
+  plan_tier_selected: 'checkout',
+  checkout_session_started: 'checkout',
+  checkout_completed: 'revenue',
+  session_engagement_recorded: 'engagement',
+};
 
 const BOT_UA_PATTERNS = [
   /headlesschrome/i,
@@ -109,7 +163,7 @@ function getCurrentPortal(fallback?: TelemetryPortal): TelemetryPortal {
   if (typeof window !== 'undefined') {
     const path = window.location.pathname.toLowerCase();
     if (path.includes('broker')) return 'broker';
-    if (path.includes('fleet')) return 'fleet';
+    if (path.includes('fleet') || path.includes('taskboard')) return 'fleet';
     if (path.includes('evidence') || path.includes('locker')) return 'evidence_locker';
   }
   return 'landing';
@@ -152,7 +206,6 @@ function syncActiveDwell(currentPortal?: TelemetryPortal): {
 
     if (lastTickRaw && isVisible && hasFocus) {
       const lastTick = Number(lastTickRaw);
-      // Cap a single elapsed interval at 5 minutes to prevent huge jumps after sleep/hibernate
       const delta = Math.max(0, Math.min(now - lastTick, 5 * 60 * 1000));
       activeDwell += delta;
       portalMap[activePortal] = (portalMap[activePortal] || 0) + delta;
@@ -212,7 +265,6 @@ function detectBotSignal(attribution: Record<string, string>): {
       return { botFiltered: true, botReason: 'zero_viewport' };
     }
 
-    // Detect ROT13 gateway-rewritten UTMs (e.g., utm_source=vafgbagyl)
     if (attribution.utm_source === 'vafgbagyl') {
       return { botFiltered: true, botReason: 'rot13_security_scanner' };
     }
@@ -236,6 +288,19 @@ function getOrCreateVisitorId(): string {
   }
 }
 
+function getOrCreateSessionId(): string {
+  try {
+    let id = sessionStorage.getItem(SESSION_STORAGE_KEY);
+    if (!id) {
+      id = `ses_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+      sessionStorage.setItem(SESSION_STORAGE_KEY, id);
+    }
+    return id;
+  } catch {
+    return `ses_anon_${Date.now().toString(36)}`;
+  }
+}
+
 export function getSessionAttribution(): Record<string, string> {
   try {
     const params = new URLSearchParams(window.location.search);
@@ -253,6 +318,8 @@ export function getSessionAttribution(): Record<string, string> {
       'from',
       'demo',
       'broker',
+      'broker_name',
+      'dot',
       'email',
       'company',
       'brokerage',
@@ -267,7 +334,6 @@ export function getSessionAttribution(): Record<string, string> {
       }
     });
 
-    // Normalize prospect identity across pages (even when URL params change on drill-down)
     const rawEmail = params.get('email') || existing.email;
     if (rawEmail && rawEmail.includes('@') && !rawEmail.includes('{{')) {
       const cleanEmail = rawEmail.trim().toLowerCase();
@@ -281,10 +347,12 @@ export function getSessionAttribution(): Record<string, string> {
       params.get('company') ||
       params.get('org') ||
       params.get('brokerage') ||
+      params.get('broker_name') ||
       params.get('broker') ||
       existing.company ||
       existing.org ||
       existing.brokerage ||
+      existing.broker_name ||
       existing.broker;
     if (rawCompany && !rawCompany.includes('{{')) {
       const cleanCompany = decodeURIComponent(rawCompany).trim();
@@ -314,10 +382,6 @@ export function getSessionAttribution(): Record<string, string> {
   }
 }
 
-/**
- * Captures outbound prospect email + company from URL params (or sessionStorage)
- * and upserts into Supabase `broker_leads` across any portal page.
- */
 export async function captureOutboundLead(
   portal: TelemetryPortal,
   defaultSourceLabel = 'Outbound Click'
@@ -361,10 +425,6 @@ export async function captureOutboundLead(
   return { email: cleanEmail, company: attribution.prospect_company };
 }
 
-/**
- * Deduplicated wrapper for interactive UI clicks (pricing modals, Stripe checkout, CSV/ACORD uploads, PDF exports).
- * Prevents duplicate rows if a user double-clicks within 1,500ms.
- */
 export async function trackAction(
   portal: TelemetryPortal,
   event: string,
@@ -379,6 +439,15 @@ export async function trackAction(
   await trackEvent({ event, portal, metadata });
 }
 
+export async function trackFunnelStep(
+  portal: TelemetryPortal,
+  stage: FunnelStage,
+  event: string,
+  metadata: Record<string, any> = {}
+): Promise<void> {
+  await trackAction(portal, event, { funnel_stage: stage, ...metadata });
+}
+
 export async function trackEvent({
   event,
   portal,
@@ -386,12 +455,24 @@ export async function trackEvent({
 }: TelemetryPayload): Promise<void> {
   const debug = isDebugEnabled();
   const visitorId = getOrCreateVisitorId();
+  const sessionId = getOrCreateSessionId();
   const attribution = getSessionAttribution();
   const { activeDwellMs, totalDwellMs, portalDwellMs, portalDwellBreakdown } =
     syncActiveDwell(portal);
   const { botFiltered, botReason } = detectBotSignal(attribution);
   const isHighIntent = HIGH_INTENT_EVENTS.has(event) && !botFiltered;
+  const funnelStage = metadata.funnel_stage || EVENT_STAGE_MAP[event] || 'engagement';
   const timestamp = new Date().toISOString();
+
+  const resolvedEmail =
+    metadata.email || metadata.prospect_email || attribution.prospect_email || null;
+  const resolvedCompany =
+    metadata.company_name ||
+    metadata.brokerage_name ||
+    metadata.fleet_name ||
+    metadata.org ||
+    attribution.prospect_company ||
+    null;
 
   const record = {
     visitor_id: visitorId,
@@ -404,14 +485,29 @@ export async function trackEvent({
     metadata: {
       ...attribution,
       ...metadata,
+      session_id: sessionId,
+      funnel_stage: funnelStage,
+      email: resolvedEmail,
+      company_name: resolvedCompany,
+      referrer_domain: attribution.referrer
+        ? (() => {
+            try {
+              return new URL(attribution.referrer).hostname;
+            } catch {
+              return attribution.referrer;
+            }
+          })()
+        : 'direct',
       dwell_ms: activeDwellMs,
       active_dwell_ms: activeDwellMs,
+      dwell_seconds: Number((activeDwellMs / 1000).toFixed(2)),
       total_dwell_ms: totalDwellMs,
       portal_dwell_ms: portalDwellMs,
       portal_dwell_breakdown: portalDwellBreakdown,
       bot_filtered: botFiltered,
       bot_reason: botReason,
       is_high_intent: isHighIntent,
+      is_paid: Boolean(metadata.is_paid ?? false),
       visibility_state: typeof document !== 'undefined' ? document.visibilityState : 'unknown',
       user_agent: navigator.userAgent,
       screen_width: window.innerWidth,
@@ -419,7 +515,6 @@ export async function trackEvent({
     created_at: timestamp,
   };
 
-  // 1. Store locally in browser LocalStorage for instant inspection
   try {
     const prevRaw = localStorage.getItem(LOCAL_EVENT_LOG_KEY);
     const prev = prevRaw ? JSON.parse(prevRaw) : [];
@@ -433,7 +528,6 @@ export async function trackEvent({
     console.info('[RecallLogic Telemetry] Firing event:', record);
   }
 
-  // 2. Insert into Supabase `sandbox_events`
   try {
     const { error } = await supabase.from('sandbox_events').insert([record]);
     if (error && debug) {
@@ -445,7 +539,6 @@ export async function trackEvent({
     }
   }
 
-  // 3. For initial page opens by non-bot browsers, verify human dwell (>2.2s visible)
   if ((event === 'sandbox_opened' || event === 'landing_opened') && !botFiltered) {
     window.setTimeout(() => {
       if (document.visibilityState === 'visible') {
@@ -462,11 +555,6 @@ export async function trackEvent({
   }
 }
 
-/**
- * Registers visibilitychange, focus/blur, and pagehide listeners to accumulate
- * active visible time and record a `session_engagement_recorded` event when a
- * visitor leaves or backgrounds the tab.
- */
 export function initEngagementFlushListeners(
   defaultPortal: TelemetryPortal = 'landing'
 ): void {
@@ -486,7 +574,6 @@ export function initEngagementFlushListeners(
     const { activeDwellMs, totalDwellMs, portalDwellMs, portalDwellBreakdown } =
       syncActiveDwell(portal);
 
-    // Avoid noise on sub-second accidental hits
     if (activeDwellMs < 1000) return;
 
     const now = Date.now();
@@ -501,12 +588,16 @@ export function initEngagementFlushListeners(
     }
     sessionStorage.setItem(LAST_EXIT_SENT_KEY, `${now}:${activeDwellMs}`);
 
+    // Note: supabase.insert is best-effort on unload; pair with a backend /api/telemetry/beacon
+    // endpoint if you want guaranteed beacon delivery on tab close.
     void trackEvent({
       event: 'session_engagement_recorded',
       portal,
       metadata: {
+        funnel_stage: 'engagement',
         flush_reason: reason,
         active_dwell_ms: activeDwellMs,
+        dwell_seconds: Number((activeDwellMs / 1000).toFixed(2)),
         total_dwell_ms: totalDwellMs,
         portal_dwell_ms: portalDwellMs,
         portal_dwell_breakdown: portalDwellBreakdown,
