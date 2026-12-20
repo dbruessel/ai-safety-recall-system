@@ -783,7 +783,7 @@ const getAdjacentVehicleId = (
 
 const sanitizeCustodyText = (text?: string | null): string => {
   if (!text) return '';
-  return String(text).replace(/WO\s*##+\s*/gi, 'WO #');
+  return String(text).replace(/\bWO\s*##+/gi, 'WO #');
 };
 
 type PriorityBucket = 'CRITICAL_MOVING' | 'STALE_14D' | 'OPEN_RECALL' | 'STANDARD';
@@ -1545,7 +1545,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       {
         step: 1,
         title: 'CSV / VIN Ingest',
-        metric: `${pipelineTelemetry.totalUnits} Units • 2-Way Sync`,
+        metric: `${pipelineTelemetry.totalUnits} Units • ${fleetioStatus.connected && isPaidFleet ? '2-Way Sync' : 'Sandbox Ready'}`,
         hint: 'Drop VIN CSV or sync Fleetio; duplicate-safe lookup provisions missing assets',
       },
       {
@@ -3552,7 +3552,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             </div>
 
             <div className="pt-3 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2">
-              {formattedWo ? (
+              {formattedWo && isPaidFleet ? (
                 <a
                   href={getFleetioWorkOrderUrl(spotlightVehicle)}
                   target="_blank"
@@ -3562,6 +3562,14 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                   <span>Open {formattedWo} in Fleetio</span>
                   <ExternalLink className="w-3.5 h-3.5" />
                 </a>
+              ) : formattedWo ? (
+                <button
+                  type="button"
+                  onClick={() => openFleetPricingModal('spotlight_wo_gate', true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-amber-300 rounded-lg text-xs font-mono border border-amber-500/40 transition cursor-pointer"
+                >
+                  <span>Unlock {formattedWo} in Fleetio →</span>
+                </button>
               ) : spotlightVehicle.compliance_status === 'OPEN' ? (
                 <button
                   type="button"
@@ -3764,7 +3772,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                       </td>
 
                       <td className="py-4 px-4 whitespace-nowrap text-xs text-slate-300">
-                        <div>{vehicle.remedy_logistics}</div>
+                        <div>{sanitizeCustodyText(vehicle.remedy_logistics)}</div>
                         {hasExposureMetrics && (
                           <div className="text-[10px] font-mono text-amber-300 mt-1">
                             +{(vehicle.miles_since_detection ?? 0).toLocaleString()} mi logged post-notice
