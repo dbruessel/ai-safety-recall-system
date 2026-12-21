@@ -2512,10 +2512,10 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             {resolvedFleetInfo.companyName}
           </h1>
           <p className="text-cyan-200 font-semibold text-xs sm:text-sm mt-1.5">
-            RecallLogic handles the recall and closeout legwork so you can focus on what wins—renewals and clean operations.
+            RecallLogic proves whether your fleet can survive a claim, renewal, or audit—so you can focus on renewals and clean operations.
           </p>
           <p className="text-slate-400 text-xs mt-0.5">
-            Close blind spots between NHTSA recall detection, shop work-order routing, and verified repair closeout—start from VINs/CSVs right away or activate Growth ($495/mo) / Enterprise ($1,450/mo) for full-roster custody, unwatermarked PDFs, and live Fleetio dispatch.
+            VIN-level recall custody and certified closeout packets—built to bridge Fleetio, Geotab, and Samsara as integrations roll out (Growth $495/mo · Enterprise $1,450/mo).
           </p>
         </div>
 
@@ -2552,7 +2552,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       {/* COMPACT COLLAPSIBLE FLEET FRICTION & VALUE STRIP */}
       <details className="rounded-xl border border-slate-800/90 bg-slate-900/75 px-4 py-3 font-mono text-xs">
         <summary className="cursor-pointer flex flex-wrap items-center justify-between gap-2 text-emerald-400 font-bold uppercase tracking-wider text-[11px] list-none">
-          <span>/fleet Shift: Without vs. With RecallLogic (Closeout &amp; Audit Proof)</span>
+          <span>/fleet Shift: Survive a Claim, Renewal, or Audit (Without vs. With RecallLogic)</span>
           <span className="text-slate-400 font-normal">Expand contrast ▾</span>
         </summary>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3 pt-3 border-t border-slate-800/80">
@@ -2601,7 +2601,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               : 'Recommended: National Enterprise (Custom SLA · 500+ units)'}
             <span className="text-slate-400 font-normal">
               {' '}
-              · CSV baseline → Fleetio shop WO closeout → Samsara fault telemetry
+              · CSV baseline → Fleetio WO closeout (phased) → Geotab & Samsara telemetry (phased)
             </span>
           </div>
         </div>
@@ -2632,7 +2632,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       <div className="rounded-xl bg-slate-900/85 border border-slate-800 p-3 font-mono text-xs">
         <div className="flex items-center justify-between mb-2.5 px-1">
           <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-            Custody Steps (1–2 Free Preview • 3–5 Full Custody &amp; Closeout Proof): Ingest VINs/CSVs → Flag Exposure → Dispatch WO → Closeout → Audit Cert
+            Custody Steps (1–2 Free Preview • 3–5 Full Custody &amp; Closeout Proof): Pick your defensibility tier → Ingest VINs/CSVs → Flag Exposure → Dispatch WO → Audit Cert
           </span>
           {statusFilter !== 'ALL' && (
             <button
@@ -2722,7 +2722,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                 onClick={() => openFleetPricingModal("stage_guide_bar_checkout", true)}
                 className="px-2.5 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-[10px] cursor-pointer transition"
               >
-                Unlock Full Custody →
+                Activate Fleet Custody →
               </button>
             )}
           </div>
