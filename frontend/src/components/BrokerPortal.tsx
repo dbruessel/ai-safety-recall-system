@@ -589,7 +589,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
   }, [activeMasterProfileId]);
 
   useEffect(() => {
-    document.title = "RecallLogic — Single Chain of Custody for Fleet Safety Recalls";
+    document.title = "RecallLogic — Survive a Claim, Renewal, or Audit";
 
     // Purge legacy localStorage campaign keys so promo pricing never persists across sessions
     try {
@@ -1215,7 +1215,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
             </div>
             <div style="text-align: right;">
               <div style="font-weight: 800; font-size: 15px;">RecallLogic</div>
-              <div class="meta">Single Chain of Custody Certificate</div>
+              <div class="meta">Defensibility &amp; Chain of Custody Certificate</div>
               <div class="meta">Issued: ${today}</div>
             </div>
           </div>
@@ -1310,7 +1310,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
 
           <div class="footer">
             <span>Underwriter Submission Packet • Prepared by ${displayBrokerageName}</span>
-            <span>Verified via RecallLogic Single Chain of Custody</span>
+            <span>Last mile of defensibility — proves whether a fleet can survive a claim, renewal, or audit</span>
           </div>
           <script>window.onload = () => { window.print(); };</script>
         </body>
@@ -1825,10 +1825,10 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
               </span>
             </div>
             <p className="text-cyan-200 font-semibold text-xs sm:text-sm mt-1.5">
-              RecallLogic handles the recall and closeout legwork so you can focus on what wins—renewals and clean operations.
+              RecallLogic proves whether your accounts can survive a claim, renewal, or audit—so you can focus on renewals and BOR wins.
             </p>
             <p className="text-slate-400 text-xs mt-0.5">
-              Pre-bind &amp; renewal VIN scrubs, 1-click renewal escalations, and carrier-ready submission packets.
+              Pre-bind &amp; renewal VIN scrubs, 1-click escalations, and VIN-level closeout proof across Fleetio, Geotab, and Samsara (rolling out in phases).
             </p>
           </div>
 
@@ -1979,7 +1979,7 @@ ${displayBrokerageName}`
             /broker Current Friction • Renewals, BORs &amp; Underwriting
           </span>
           <p className="text-slate-300 mt-1 leading-relaxed">
-            Unchecked recall exposure and missing repair closeout proof surface late during renewals and BOR reviews—creating underwriting friction and risking loss-control credits.
+            Unchecked recall exposure and missing repair closeout proof surface late during renewals and BOR reviews—testing whether your accounts can survive a claim, renewal, or audit.
           </p>
         </div>
 
@@ -2020,7 +2020,7 @@ ${displayBrokerageName}`
       <div className="mb-6 rounded-2xl bg-slate-900/90 border border-cyan-500/35 p-3.5 font-mono text-xs shadow-lg">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5 px-1">
           <span className="text-[11px] font-extrabold uppercase tracking-wider text-cyan-300">
-            3-Step Broker Renewal &amp; BOR Workflow
+            3-Step Defensibility &amp; Renewal Workflow
           </span>
           <span className="text-[11px] text-slate-400">
             Click any stage to jump to action
@@ -2088,7 +2088,7 @@ ${displayBrokerageName}`
                 </span>
               </div>
               <p className="text-xs text-slate-300 mt-1">
-                Step 1 (Triage &amp; Escalate): Catch open recalls and stale defects ahead of renewal or BOR reviews so fleets close exposure early—supporting Brokerage Practice ($995/mo with $100/mo active fleet credits, reaching $0/mo net at 10 fleets). One-click dispatch launches a pre-filled email with the live `/fleet` closeout link and copies the notice immediately.
+                Step 1 (Triage &amp; Escalate): BOR pitches, renewals, and proof your accounts can survive a claim, renewal, or audit—supporting Brokerage Practice ($995/mo with $100/mo active fleet credits, $0/mo net at 10 fleets). One-click dispatch launches a pre-filled email with the live `/fleet` closeout link and copies the notice immediately.
               </p>
             </div>
           </div>
@@ -3150,7 +3150,7 @@ ${displayBrokerageName}`
             ) : (
               <form onSubmit={handleSubmitBrokerLead} className="space-y-4 text-xs">
                 <p className="text-slate-300 leading-relaxed">
-                  Enter your brokerage details to preview a co-branded Custody PDF and unlock your{" "}
+                  Pick your defensibility tier—enter your brokerage details to preview a co-branded Custody PDF and unlock your{" "}
                   <strong className="text-emerald-400">
                     Brokerage Practice ($995/mo — $100/mo credit per active fleet, $0/mo at 10 fleets)
                   </strong>{" "}
