@@ -787,6 +787,84 @@ const sanitizeCustodyText = (text?: string | null): string => {
   return String(text).replace(/\bWO\s*##+/gi, 'WO #');
 };
 
+const mapSupabaseVehicleRow = (
+  item: any,
+  slug: string,
+  idx = 0,
+  existing?: MonitoredVehicle
+): MonitoredVehicle => {
+  const rawStatus = String(item.compliance_status || item.status || '').toUpperCase();
+  const normalizedStatus: 'OPEN' | 'SCHEDULED' | 'CLEARED' =
+    rawStatus === 'OPEN' || rawStatus === 'ACTIVE'
+      ? 'OPEN'
+      : rawStatus === 'SCHEDULED'
+      ? 'SCHEDULED'
+      : 'CLEARED';
+
+  const woRaw = item.work_order_id || existing?.work_order_id || '';
+  const woNum = String(item.fleetio_work_order_id || woRaw).replace(/[^0-9]/g, '');
+  const issueId = item.fleetio_issue_id
+    ? String(item.fleetio_issue_id)
+    : existing?.fleetio_issue_id;
+
+  return {
+    id: item.id || existing?.id || `veh-${idx}`,
+    vin: item.vin || existing?.vin || '',
+    unit_number: item.unit_number || existing?.unit_number || `UNIT-${100 + idx}`,
+    make: (item.make || existing?.make || 'COMMERCIAL').toUpperCase(),
+    model: (item.model || existing?.model || 'VEHICLE').toUpperCase(),
+    year: item.year || existing?.year || 2023,
+    terminal: item.terminal || existing?.terminal || 'Dallas Hub (TX)',
+    division: item.division || existing?.division || 'Fleetio Live Sync',
+    campaign_id: item.campaign_id || existing?.campaign_id || 'CLEAN',
+    safety_recall_details:
+      item.safety_recall_details ||
+      existing?.safety_recall_details ||
+      'No Open NHTSA Defect Campaigns',
+    compliance_status: normalizedStatus,
+    punitive_exposure:
+      typeof item.punitive_exposure === 'number'
+        ? item.punitive_exposure
+        : normalizedStatus === 'OPEN'
+        ? 250000
+        : 0,
+    miles_since_detection: item.miles_since_detection ?? existing?.miles_since_detection ?? 0,
+    days_open: item.days_open ?? existing?.days_open ?? 0,
+    odometer_miles:
+      item.fleetio_meter_reading ?? item.odometer_miles ?? existing?.odometer_miles,
+    engine_state: item.engine_state || existing?.engine_state,
+    last_location: item.last_location || existing?.last_location,
+    fleetio_vehicle_id: item.fleetio_vehicle_id || existing?.fleetio_vehicle_id,
+    fleetio_issue_id: issueId,
+    fleetio_issue_url:
+      item.fleetio_issue_url ||
+      existing?.fleetio_issue_url ||
+      (issueId ? `https://secure.fleetio.com/${slug}/issues/${issueId}` : undefined),
+    telematics_provider: item.samsara_vehicle_id
+      ? 'Samsara'
+      : item.fleetio_vehicle_id
+      ? 'Fleetio'
+      : existing?.telematics_provider,
+    ecosystem_feeds: item.fleetio_vehicle_id
+      ? ['FLEETIO SYNCED', 'NHTSA']
+      : normalizedStatus === 'OPEN'
+      ? ['NHTSA', 'CUSTODY LOG']
+      : ['NHTSA', 'VERIFIED'],
+    remedy_logistics:
+      item.remedy_logistics ||
+      (normalizedStatus === 'OPEN'
+        ? 'Exposed • Shop Work Order Needed'
+        : 'Custody Verified • Audit Ready'),
+    work_order_id: woRaw || undefined,
+    fleetio_wo_url:
+      item.fleetio_wo_url ||
+      item.fleetio_work_order_url ||
+      existing?.fleetio_wo_url ||
+      (woNum ? `https://secure.fleetio.com/${slug}/work_orders/${woNum}` : undefined),
+    audit_trail: existing?.audit_trail,
+  };
+};
+
 type PriorityBucket = 'CRITICAL_MOVING' | 'STALE_14D' | 'OPEN_RECALL' | 'STANDARD';
 
 interface VehiclePriorityMeta {
@@ -1116,6 +1194,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   const ingestionHubRef = useRef<HTMLDivElement | null>(null);
   const rosterTableRef = useRef<HTMLDivElement | null>(null);
   const csvFileInputRef = useRef<HTMLInputElement | null>(null);
+  const lastRefetchAtRef = useRef<number>(0);
 
   const [isIngestionExpanded, setIsIngestionExpanded] = useState(true);
   const [scanFeedbackBanner, setScanFeedbackBanner] = useState<string | null>(null);
@@ -1301,72 +1380,9 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
       if (!error && data && data.length > 0) {
         const slug = getActiveFleetioSlug();
-        const mappedVehicles: MonitoredVehicle[] = data.map((item: any, idx: number) => {
-          const rawStatus = String(item.compliance_status || item.status || '').toUpperCase();
-          const normalizedStatus: 'OPEN' | 'SCHEDULED' | 'CLEARED' =
-            rawStatus === 'OPEN' || rawStatus === 'ACTIVE'
-              ? 'OPEN'
-              : rawStatus === 'SCHEDULED'
-              ? 'SCHEDULED'
-              : 'CLEARED';
-
-          const woRaw = item.work_order_id || '';
-          const woNum = String(item.fleetio_work_order_id || woRaw).replace(/[^0-9]/g, '');
-          const issueId = item.fleetio_issue_id ? String(item.fleetio_issue_id) : undefined;
-
-          return {
-            id: item.id || `veh-${idx}`,
-            vin: item.vin,
-            unit_number: item.unit_number || `UNIT-${100 + idx}`,
-            make: (item.make || 'COMMERCIAL').toUpperCase(),
-            model: (item.model || 'VEHICLE').toUpperCase(),
-            year: item.year || 2023,
-            terminal: item.terminal || 'Dallas Hub (TX)',
-            division: item.division || 'Fleetio Live Sync',
-            campaign_id: item.campaign_id || 'CLEAN',
-            safety_recall_details:
-              item.safety_recall_details || 'No Open NHTSA Defect Campaigns',
-            compliance_status: normalizedStatus,
-            punitive_exposure:
-              typeof item.punitive_exposure === 'number'
-                ? item.punitive_exposure
-                : normalizedStatus === 'OPEN'
-                ? 250000
-                : 0,
-            miles_since_detection: item.miles_since_detection ?? 0,
-            days_open: item.days_open ?? 0,
-            odometer_miles: item.fleetio_meter_reading ?? item.odometer_miles ?? undefined,
-            engine_state: item.engine_state || undefined,
-            last_location: item.last_location || undefined,
-            fleetio_vehicle_id: item.fleetio_vehicle_id || undefined,
-            fleetio_issue_id: issueId,
-            fleetio_issue_url:
-              item.fleetio_issue_url ||
-              (issueId ? `https://secure.fleetio.com/${slug}/issues/${issueId}` : undefined),
-            telematics_provider: item.samsara_vehicle_id
-              ? 'Samsara'
-              : item.fleetio_vehicle_id
-              ? 'Fleetio'
-              : undefined,
-            ecosystem_feeds: item.fleetio_vehicle_id
-              ? ['FLEETIO SYNCED', 'NHTSA']
-              : normalizedStatus === 'OPEN'
-              ? ['NHTSA', 'CUSTODY LOG']
-              : ['NHTSA', 'VERIFIED'],
-            remedy_logistics:
-              item.remedy_logistics ||
-              (normalizedStatus === 'OPEN'
-                ? 'Exposed • Shop Work Order Needed'
-                : 'Custody Verified • Audit Ready'),
-            work_order_id: woRaw || undefined,
-            fleetio_wo_url:
-              item.fleetio_wo_url ||
-              item.fleetio_work_order_url ||
-              (woNum
-                ? `https://secure.fleetio.com/${slug}/work_orders/${woNum}`
-                : undefined),
-          };
-        });
+        const mappedVehicles: MonitoredVehicle[] = data.map((item: any, idx: number) =>
+          mapSupabaseVehicleRow(item, slug, idx)
+        );
         setVehicles(mappedVehicles);
         return mappedVehicles;
       }
@@ -1375,6 +1391,113 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     }
     return [];
   }, [resolveFleetioOrgId, fleetioStatus.connected, authProfile?.organizationId, getActiveFleetioSlug]);
+
+  const throttledFetchMonitoredVehicles = useCallback(() => {
+    const now = Date.now();
+    if (now - lastRefetchAtRef.current < 2000) return;
+    lastRefetchAtRef.current = now;
+    void fetchMonitoredVehicles();
+  }, [fetchMonitoredVehicles]);
+
+  useEffect(() => {
+    const candidateOrgId =
+      (authProfile?.organizationId && isValidUuid(authProfile.organizationId)
+        ? authProfile.organizationId
+        : null) ||
+      (isValidUuid(localStorage.getItem('fleetio_org_id'))
+        ? localStorage.getItem('fleetio_org_id')
+        : null);
+
+    if (!candidateOrgId) return;
+
+    const slug = getActiveFleetioSlug();
+    let disposed = false;
+    let reconnectTimer: number | undefined;
+
+    const channel = supabase
+      .channel(`taskboard-custody-${candidateOrgId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'monitored_vehicles',
+          filter: `organization_id=eq.${candidateOrgId}`,
+        },
+        (payload) => {
+          if (disposed) return;
+
+          if (payload.eventType === 'DELETE') {
+            const deletedId = (payload.old as { id?: string } | null)?.id;
+            if (!deletedId) return;
+            setVehicles((prev) => prev.filter((v) => v.id !== deletedId));
+            setSelectedAuditVehicleId((prev) => (prev === deletedId ? null : prev));
+            return;
+          }
+
+          const nextRow = payload.new as Record<string, any> | null;
+          if (!nextRow?.id) return;
+
+          setVehicles((prev) => {
+            const existingIdx = prev.findIndex((v) => v.id === nextRow.id);
+            const existing = existingIdx >= 0 ? prev[existingIdx] : undefined;
+            const mapped = mapSupabaseVehicleRow(nextRow, slug, Math.max(0, existingIdx), existing);
+
+            if (existingIdx >= 0) {
+              const copy = [...prev];
+              copy[existingIdx] = mapped;
+              return copy;
+            }
+            return [mapped, ...prev];
+          });
+
+          if (nextRow.vin) {
+            setRecentlySyncedVins((prev) => {
+              const next = new Set(prev);
+              next.add(String(nextRow.vin).toUpperCase());
+              return next;
+            });
+          }
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'recall_tasks',
+        },
+        () => {
+          if (!disposed) throttledFetchMonitoredVehicles();
+        }
+      )
+      .subscribe((status, err) => {
+        if (disposed) return;
+        if (status === 'SUBSCRIBED') {
+          throttledFetchMonitoredVehicles();
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          if (err) console.warn('[Realtime] TaskBoard channel error:', err);
+          throttledFetchMonitoredVehicles();
+          reconnectTimer = window.setTimeout(() => {
+            if (!disposed) throttledFetchMonitoredVehicles();
+          }, 3000);
+        }
+      });
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        throttledFetchMonitoredVehicles();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      disposed = true;
+      window.clearTimeout(reconnectTimer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      void supabase.removeChannel(channel);
+    };
+  }, [authProfile?.organizationId, getActiveFleetioSlug, throttledFetchMonitoredVehicles]);
 
   useEffect(() => {
     try {
