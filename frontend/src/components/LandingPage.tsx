@@ -362,6 +362,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       }
     );
 
+    if (fallbackParams.get('checkout') === 'success') {
+      const successTier = fallbackParams.get('tier') || 'unknown';
+      void trackAction('landing', 'checkout_completed', {
+        is_high_intent: true,
+        plan_id: successTier,
+        persona: activePersona,
+        checkout_status: 'success',
+      });
+    }
+
     let pricingTracked = false;
     const pricingEl = document.getElementById('pricing');
     if (pricingEl && typeof IntersectionObserver !== 'undefined') {
@@ -380,16 +390,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       );
       observer.observe(pricingEl);
       return () => observer.disconnect();
-    }
-
-    if (fallbackParams.get('checkout') === 'success') {
-      const successTier = fallbackParams.get('tier') || 'unknown';
-      void trackAction('landing', 'checkout_completed', {
-        is_high_intent: true,
-        plan_id: successTier,
-        persona: activePersona,
-        checkout_status: 'success',
-      });
     }
   }, []);
 
@@ -969,19 +969,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       backendTierId: 'growth',
       stripePriceId: import.meta.env.VITE_STRIPE_PRICE_STANDARD || '',
       name: 'Growth Fleet',
-      subtitle: 'Core Custody & Recall Tracking',
+      subtitle: 'Core custody to prove open recall triage—before a claim, renewal, or audit.',
       price: '$495',
       billing: '/ mo',
       badge: 'CHAIN OF CUSTODY',
       color: 'border-slate-800 bg-slate-900/50',
-      buttonText: 'Start Custody Tracking ($495/mo)',
+      buttonText: 'Activate Fleet Custody ($495/mo)',
       buttonStyle: 'bg-slate-800 text-slate-200 hover:bg-slate-700 font-bold',
       features: [
         'Up to 100 Monitored Power Units',
-        'Continuous NHTSA Recall Detection & Timestamps',
-        'CSV & Bulk VIN Roster Ingestion',
-        'Open Recall & Exposure Liability Alerts',
-        'Standard Custody & Audit Summary',
+        'Continuous NHTSA VIN tracking',
+        'CSV/roster ingestion',
+        'Exposure aging alerts & custody state log',
+        'Standard closeout summary',
       ],
     },
     {
@@ -989,7 +989,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       backendTierId: 'enterprise',
       stripePriceId: import.meta.env.VITE_STRIPE_PRICE_PRO || '',
       name: 'Enterprise Fleet',
-      subtitle: 'Full Custody, Shop & Underwriting Proof',
+      subtitle: 'Full chain of custody and shop handoffs to survive a claim, renewal, or audit.',
       price: '$1,450',
       billing: '/ mo',
       badge: 'MOST POPULAR',
@@ -1001,10 +1001,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       buttonStyle: 'bg-[#06B6D4] text-slate-950 hover:bg-cyan-400 font-bold',
       features: [
         'Up to 250 Monitored Power Units',
-        'Shop Work-Order Handoff & Optional Syncs',
-        'Exposure & Closeout Timeline Tracking',
-        'Verified Closeout & Underwriter PDF Certs',
-        'Audit-Ready Remediation Evidence Locker',
+        'Fleetio/shop WO handoffs (phased Geotab & Samsara syncs)',
+        'Exposure/closeout timelines',
+        'Verified closeout & underwriter PDF certs',
+        'Audit-ready evidence locker',
       ],
     },
     {
@@ -1012,29 +1012,29 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       backendTierId: 'broker',
       stripePriceId: import.meta.env.VITE_STRIPE_PRICE_BROKER || '',
       name: 'Brokerage Practice',
-      subtitle: 'Renewals, BOR Pitches & Underwriting Proof',
+      subtitle: 'BOR pitches, renewals, and proof your accounts can survive a claim, renewal, or audit.',
       price: '$995',
       billing: '/ mo',
       badge: 'AGENCY PARTNER',
       badgeStyle: 'bg-amber-500 text-slate-950',
       popular: true,
-      incentiveCallout: '$100/mo credit per active fleet — drops to $0/mo at 10 fleets',
+      incentiveCallout: '$100/mo credit per active fleet — $0/mo net at 10 fleets',
       color: 'border-amber-500/40 bg-gradient-to-b from-amber-500/10 to-slate-900/80',
-      buttonText: 'Launch Brokerage Custody ($995/mo)',
+      buttonText: 'Activate Fleet Custody ($995/mo)',
       buttonStyle: 'bg-amber-500 text-slate-950 hover:bg-amber-400 font-bold',
       features: [
-        '10 Client Fleet Workspaces Included',
-        'Drag-and-Drop ACORD 127 PDF & AMS Schedule Importer',
-        '49 CFR 565 VIN Check-Digit Hygiene Audit',
-        'Co-Branded Agency Risk Portal & PDF Certs',
-        'Unlimited Producer & Account Exec Seats',
+        '10 client workspaces',
+        'ACORD 127 & AMS schedule import',
+        '49 CFR 565 VIN hygiene audit',
+        'Co-branded agency portal & PDF certs',
+        'Unlimited producer/AE seats',
       ],
     },
     {
       id: 'custom_enterprise',
       stripePriceId: '',
       name: 'National Enterprise',
-      subtitle: '500+ Units, MGAs & Carriers',
+      subtitle: 'Multi-fleet governance built to survive a claim, renewal, or audit at scale.',
       price: 'Custom',
       billing: '',
       badge: 'CUSTOM SLA',
@@ -1044,11 +1044,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       buttonText: 'Book Enterprise Walkthrough →',
       buttonStyle: 'bg-purple-600 text-white hover:bg-purple-500 font-bold',
       features: [
-        '500+ Power Units / Unlimited Book Capacity',
-        'Custom Workflow & Optional Partner Pipelines',
-        'Dedicated Loss Control & Custody Reporting',
-        'Custom Domain & Insurtech / Carrier Views',
-        'SOC2 & Custom MSA / SLA Terms',
+        '500+ units / unlimited book capacity',
+        'Custom workflows & phased partner pipelines',
+        'Dedicated loss-control & custody reporting',
+        'Custom domain & carrier views',
+        'SOC2-aligned controls & custom MSA/SLA',
       ],
     },
   ];
@@ -1103,13 +1103,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       ? {
           tierName: 'Brokerage Practice ($995/mo)',
           detail:
-            '$100/mo credit per active fleet ($0/mo at 10 fleets) — built for renewals, BOR pitches & underwriting proof.',
+            '$100/mo credit per active fleet ($0/mo net at 10 fleets) — BOR pitches & renewals built to survive a claim, renewal, or audit.',
           targetTier: pricingTiers[2],
         }
       : {
           tierName: 'Enterprise Fleet ($1,450/mo) / Growth Fleet ($495/mo)',
           detail:
-            'Continuous VIN custody, shop closeout tracking & audit certificates — no telematics or integration bottleneck required.',
+            'VIN-level recall custody and certified closeout packets—starting with rosters today while Fleetio, Geotab, and Samsara syncs roll out in phases.',
           targetTier: pricingTiers[1],
         };
 
@@ -1127,7 +1127,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         onActivateClick={() => scrollToPricing(activePersona, 'sticky_top_bar')}
       />
 
-      <nav className="border-b border-slate-800/80 bg-[#0B0F17]/90 backdrop-blur-md sticky top-[44px] z-40 px-4 sm:px-8 py-2.5">
+      <nav className="border-b border-slate-800/80 bg-[#0B0F17]/90 backdrop-blur-md sticky top-12 sm:top-[44px] z-40 px-4 sm:px-8 py-2.5">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 shrink-0">
             <a href="/home" className="flex items-center gap-3 hover:opacity-95 transition">
@@ -1283,7 +1283,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <div className="text-[10px] font-bold uppercase tracking-widest text-amber-400">
                 Step 3 · Activate
               </div>
-              <div className="text-white font-bold">From $495/mo · Stripe Checkout</div>
+              <div className="text-white font-bold">Activate Fleet Custody · From $495/mo</div>
             </div>
             <span className="text-amber-300 font-bold">↓</span>
           </a>
@@ -1295,18 +1295,25 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div className="text-center space-y-3 max-w-4xl mx-auto">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-950/80 border border-cyan-800/80 text-[11px] font-mono text-cyan-300 font-bold uppercase tracking-wider">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-            Single Chain of Custody · NHTSA Recall → Closeout Proof
+            Last Mile of Defensibility · NHTSA Recall → Closeout Proof
           </div>
 
           <h1 className="text-2xl sm:text-4xl font-extrabold text-white font-mono tracking-tight leading-tight">
-            Prove recall closeouts before renewals, audits, or claims hit.
+            RecallLogic proves whether your fleet can survive a claim, renewal, or audit.
           </h1>
 
           <p className="text-sm text-slate-300 max-w-2xl mx-auto leading-relaxed">
-            Test our 3-VIN demo (up to 5 free VINs), verify open vs. cleared exposure, and activate full-fleet custody in minutes.
+            VIN-level recall custody and certified closeout packets—built to bridge Fleetio, Geotab, and Samsara as integrations roll out.
           </p>
 
           <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1 font-mono text-xs">
+            <button
+              type="button"
+              onClick={() => scrollToPricing(activePersona, 'hero_cta_activate_custody')}
+              className="px-5 py-2.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold cursor-pointer transition"
+            >
+              Activate Fleet Custody →
+            </button>
             <button
               type="button"
               onClick={() => jumpToPersonaAndAudit('broker', 'hero_cta_broker')}
@@ -1317,16 +1324,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <button
               type="button"
               onClick={() => jumpToPersonaAndAudit('fleet', 'hero_cta_fleet')}
-              className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold cursor-pointer transition"
-            >
-              Run Fleet 3-VIN Demo →
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollToPricing(activePersona, 'hero_cta_pricing')}
               className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-cyan-500/40 font-bold cursor-pointer transition"
             >
-              Estimate &amp; Compare Plans
+              Run Fleet 3-VIN Demo →
             </button>
           </div>
         </div>
@@ -1340,7 +1340,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   Interactive Exposure &amp; Plan Estimator
                 </span>
                 <span className="text-[11px] text-slate-400">
-                  Drag sliders to size recall liability ($250k/unit est.) and compare how roster/telematics sync lowers residual risk.
+                  Geotab and Samsara connectors rolling out in phases.
                 </span>
               </div>
             </div>
@@ -1349,8 +1349,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               {(
                 [
                   ['csv', 'CSV · -22% est.', 'Roster upload only'],
-                  ['fleetio', 'Fleetio · -35% est.', 'Shop WO closeout sync'],
-                  ['samsara', 'Samsara · -40% est.', 'Telematics + fault sync'],
+                  ['fleetio', 'Fleetio · -35% est.', 'Shop WO closeout sync (phased)'],
+                  ['samsara', 'Samsara & Geotab · -40% est.', 'Phased telematics connectors'],
                 ] as const
               ).map(([mode, label, title]) => (
                 <button
@@ -1452,7 +1452,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 onClick={() => handleTierCheckout(estimatorOutput.recommendedTier)}
                 className="px-5 py-2.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold text-xs cursor-pointer whitespace-nowrap shrink-0"
               >
-                Activate Fit Plan →
+                Activate Fleet Custody →
               </button>
             </div>
           </div>
@@ -1483,7 +1483,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   : 'border-slate-800/80 bg-slate-950/50'
               }`}
             >
-              <strong className="text-emerald-300">Samsara (Telematics):</strong> Continuous VIN + fault telemetry for faster audit defense (-40% est. residual).
+              <strong className="text-emerald-300">Geotab &amp; Samsara (Phased):</strong> Continuous VIN + fault context for audit defense (-40% est. residual).
             </div>
           </div>
         </div>
@@ -1780,7 +1780,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </div>
           )}
 
-          {/* STEP 2: ALWAYS-VISIBLE CUSTODY PROOF STRIP (REPLACES EMPTY STEP 2 GAP) */}
+          {/* STEP 2: ALWAYS-VISIBLE CUSTODY PROOF STRIP */}
           <div
             id="custody-proof"
             className={`rounded-xl border p-4 font-mono text-xs space-y-3 scroll-mt-36 ${
@@ -1816,7 +1816,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   onClick={() => handleTierCheckout(activeTierRecommendation.targetTier)}
                   className="px-4 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold text-[11px] cursor-pointer"
                 >
-                  {effectiveAuditPersona === 'fleet' ? 'Activate Fleet Custody ($1,450/mo)' : 'Launch Brokerage Custody ($995/mo)'}
+                  {effectiveAuditPersona === 'fleet' ? 'Activate Fleet Custody ($1,450/mo)' : 'Activate Fleet Custody ($995/mo)'}
                 </button>
               </div>
             </div>
@@ -1852,7 +1852,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               Choose Your Chain of Custody Plan
             </p>
             <p className="text-xs text-slate-400 font-mono">
-              Brokerage Practice ($995/mo, $100/mo credit per active fleet, $0/mo net at 10 fleets) · Growth ($495/mo) · Enterprise ($1,450/mo).
+              RecallLogic proves whether your fleet can survive a claim, renewal, or audit.
             </p>
           </div>
 
@@ -1910,7 +1910,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
 
           <p className="mt-6 text-center text-xs text-slate-400 font-mono">
-            Need your live VINs or ACORD 127 schedule loaded first?{' '}
+            Geotab and Samsara connectors rolling out in phases.{' '}
             <button
               type="button"
               onClick={() => handleOpenBooking('pricing_section_footer')}
@@ -1922,9 +1922,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
       </section>
 
-      <section className="py-12 bg-black/60 border-t border-slate-900 text-center px-4">
+      <section className="py-12 bg-black/60 border-t border-slate-900 text-center px-4 space-y-2">
         <p className="font-mono text-cyan-400 text-sm sm:text-base max-w-3xl mx-auto leading-relaxed">
-          &ldquo;One unbroken chain of custody for fleet safety recalls—linking recall detection, active exposure, shop closeout, and underwriting proof.&rdquo;
+          &ldquo;Geotab and Samsara capture telemetry, Fleetio runs the shop—RecallLogic is the last mile of defensibility that proves whether the fleet can survive a claim, renewal, or audit.&rdquo;
+        </p>
+        <p className="font-mono text-slate-500 text-xs max-w-3xl mx-auto leading-relaxed">
+          Keeps recall remediation out of &ldquo;he said, she said&rdquo; disputes by tying VIN exposure, work-order handoffs, and closeout artifacts into one exportable custody record across single- or dual-telematics fleets.
         </p>
       </section>
 
@@ -1986,7 +1989,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               >
                 {isRedirectingStripe
                   ? 'Connecting to Stripe...'
-                  : `Continue to Secure Stripe Checkout (${pendingCheckoutTier.price}) →`}
+                  : `Activate Fleet Custody (${pendingCheckoutTier.price}) →`}
               </button>
             </form>
           </div>
@@ -2005,7 +2008,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   Request Co-Branded Agency Portal
                 </h3>
                 <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
-                  Track open recall custody across commercial accounts, surface liability exposure early, and share clear remediation documentation.
+                  BOR pitches, renewals, and proof your accounts can survive a claim, renewal, or audit.
                 </p>
               </div>
               <button
@@ -2182,8 +2185,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     >
                       <option value="vin_csv">VIN Roster / CSV Upload (Immediate)</option>
                       <option value="api_webhook">REST API / Webhook Ingestion</option>
-                      <option value="fleetio">Optional Fleetio Maintenance Sync</option>
-                      <option value="telematics">Optional Telematics Roster Sync</option>
+                      <option value="fleetio">Fleetio Maintenance Sync (Phased)</option>
+                      <option value="telematics">Geotab &amp; Samsara Sync (Phased)</option>
                     </select>
                   </div>
                 </>
