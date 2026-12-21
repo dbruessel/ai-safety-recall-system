@@ -29,6 +29,11 @@ except ImportError:
         return create_client(url, key)
 
 logger = logging.getLogger(__name__)
+if not logger.handlers:
+    _uvicorn_err = logging.getLogger("uvicorn.error")
+    if _uvicorn_err.handlers:
+        logger.handlers = _uvicorn_err.handlers
+        logger.setLevel(_uvicorn_err.level or logging.INFO)
 
 router = APIRouter(prefix="/api/v1/integrations/fleetio", tags=["Fleetio Integration"])
 
@@ -1012,7 +1017,9 @@ async def fleetio_webhook_listener(
 
         webhook_account_token = (
             payload.get("account_token")
+            or payload.get("account_url_token")
             or (data.get("account_token") if isinstance(data, dict) else None)
+            or (data.get("account_url_token") if isinstance(data, dict) else None)
         )
         resolved_org_id = None
         resolved_prof_id = None
@@ -1045,12 +1052,14 @@ async def fleetio_webhook_listener(
         if "issue" in event_type and isinstance(data, dict):
             issue_id = str(data.get("id") or "").strip()
             veh_id = str(data.get("vehicle_id") or "").strip()
+            veh_name = str(data.get("vehicle_name") or "").strip()
             issue_state = str(data.get("state") or "").lower()
             is_issue_resolved = event_type == "issue_resolved" or issue_state == "resolved"
             is_issue_closed = event_type == "issue_closed" or issue_state == "closed"
 
+            valid_org_uuid = _valid_uuid_or_none(resolved_org_id)
+
             if is_issue_resolved or is_issue_closed:
-                valid_org_uuid = _valid_uuid_or_none(resolved_org_id)
                 target_vehicle_ids: List[str] = []
 
                 if issue_id:
@@ -1077,21 +1086,68 @@ async def fleetio_webhook_listener(
                     ),
                 }
 
+                res_veh = None
                 if target_vehicle_ids:
                     q = supabase.table("monitored_vehicles").update(update_payload).in_("id", target_vehicle_ids)
                     if valid_org_uuid:
                         q = q.eq("organization_id", valid_org_uuid)
-                    q.execute()
+                    res_veh = q.execute()
                 elif veh_id:
                     q = supabase.table("monitored_vehicles").update(update_payload).eq("fleetio_vehicle_id", veh_id)
                     if valid_org_uuid:
                         q = q.eq("organization_id", valid_org_uuid)
-                    q.execute()
+                    res_veh = q.execute()
+
+                updated_rows = len(res_veh.data or []) if res_veh else 0
+
+                if updated_rows == 0 and veh_name:
+                    fallback_res = (
+                        supabase.table("monitored_vehicles")
+                        .update(update_payload)
+                        .eq("unit_number", veh_name)
+                        .execute()
+                    )
+                    updated_rows = len(fallback_res.data or [])
 
                 logger.info(
-                    f"Fleetio Webhook: Issue #{issue_id} ({event_type or issue_state}) reconciled for vehicle_id={veh_id}."
+                    f"Fleetio Webhook: Issue #{issue_id} ({event_type or issue_state}) "
+                    f"vehicle_id={veh_id} unit={veh_name} org_uuid={valid_org_uuid} updated_rows={updated_rows}."
                 )
-                return {"received": True, "action": "issue_cleared"}
+                return {"received": True, "action": "issue_cleared", "updated_rows": updated_rows}
+
+            if event_type == "issue_updated" and issue_state == "open":
+                reopen_payload = {
+                    "compliance_status": "OPEN",
+                    "punitive_exposure": 250000,
+                    "remedy_logistics": f"Reopened in Fleetio (Issue #{issue_id})",
+                }
+                if issue_id:
+                    supabase.table("recall_tasks").update({"status": "open"}).eq(
+                        "fleetio_issue_id", issue_id
+                    ).execute()
+
+                res_veh = None
+                if veh_id:
+                    q = supabase.table("monitored_vehicles").update(reopen_payload).eq("fleetio_vehicle_id", veh_id)
+                    if valid_org_uuid:
+                        q = q.eq("organization_id", valid_org_uuid)
+                    res_veh = q.execute()
+
+                updated_rows = len(res_veh.data or []) if res_veh else 0
+
+                if updated_rows == 0 and veh_name:
+                    fallback_res = (
+                        supabase.table("monitored_vehicles")
+                        .update(reopen_payload)
+                        .eq("unit_number", veh_name)
+                        .execute()
+                    )
+                    updated_rows = len(fallback_res.data or [])
+
+                logger.info(
+                    f"Fleetio Webhook: Issue #{issue_id} reopened (vehicle_id={veh_id}, unit={veh_name}, updated_rows={updated_rows})."
+                )
+                return {"received": True, "action": "issue_reopened", "updated_rows": updated_rows}
 
         is_vehicle_event = (
             "vehicle" in event_type
