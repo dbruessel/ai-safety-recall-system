@@ -1845,14 +1845,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       <section id="pricing" className="relative z-10 py-12 bg-slate-950 border-t border-slate-800/80 scroll-mt-36">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-8">
           <div className="text-center max-w-2xl mx-auto space-y-1.5">
-            <h2 className="text-[10px] font-bold text-[#06B6D4] uppercase tracking-widest font-mono">
-              Step 3 · Instant Stripe Checkout &amp; Workspace Activation
-            </h2>
-            <p className="text-xl sm:text-2xl font-extrabold text-white font-mono">
-              Choose Your Chain of Custody Plan
+            <p className="text-[10px] font-bold text-[#06B6D4] uppercase tracking-widest font-mono">
+              Step 3 · Chain of Custody Plans · Instant Activation
             </p>
+            <h2 className="text-xl sm:text-2xl font-extrabold text-white font-mono">
+              Pick Your Defensibility Tier
+            </h2>
             <p className="text-xs text-slate-400 font-mono">
-              RecallLogic proves whether your fleet can survive a claim, renewal, or audit.
+              One record from recall alert to closeout proof—priced for fleets, agencies, and carriers.
             </p>
           </div>
 
