@@ -53,6 +53,8 @@ export interface MonitoredVehicle {
   last_location?: string;
   telematics_provider?: 'Samsara' | 'Geotab' | 'Fleetio';
   fleetio_vehicle_id?: string;
+  fleetio_issue_id?: string;
+  fleetio_issue_url?: string;
   work_order_id?: string;
   fleetio_wo_url?: string;
   ecosystem_feeds?: string[];
@@ -154,7 +156,6 @@ const parseCleanSearchParams = (): URLSearchParams => {
     .replace(/^\?&;+/, '?')
     .replace(/\]\(https?:.*$/i, '');
   const params = new URLSearchParams(normalized);
-  // Also normalize keys with leading semicolon such as ";email" or ";company"
   const entries = Array.from(params.entries());
   for (const [k, v] of entries) {
     if (k.startsWith(';')) {
@@ -1210,13 +1211,64 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     );
   }, [authProfile?.organizationId, resolvedFleetInfo.companyName]);
 
-  const getActiveFleetioSlug = () => {
+  const getActiveFleetioSlug = useCallback(() => {
     return (
       localStorage.getItem('fleetio_account_token') ||
       FLEETIO_ACCOUNT_SLUG ||
-      '0827581100'
+      'f4b32bc5ea'
     );
-  };
+  }, []);
+
+  const resolveFleetioActionTarget = useCallback(
+    (vehicle?: MonitoredVehicle): {
+      href: string;
+      label: string;
+      kind: 'work_order' | 'issue' | 'fallback';
+    } => {
+      const slug = getActiveFleetioSlug();
+      const formattedWo = formatWorkOrderBadge(vehicle?.work_order_id);
+
+      if (vehicle?.fleetio_wo_url) {
+        return {
+          href: vehicle.fleetio_wo_url,
+          label: `Open ${formattedWo || 'WO'} in Fleetio`,
+          kind: 'work_order',
+        };
+      }
+
+      const woDigits = String(vehicle?.work_order_id || '').replace(/[^0-9]/g, '');
+      if (woDigits) {
+        return {
+          href: `https://secure.fleetio.com/${slug}/work_orders/${woDigits}`,
+          label: `Open ${formattedWo || `WO #${woDigits}`} in Fleetio`,
+          kind: 'work_order',
+        };
+      }
+
+      if (vehicle?.fleetio_issue_url) {
+        return {
+          href: vehicle.fleetio_issue_url,
+          label: `Open Issue #${vehicle.fleetio_issue_id || '33'} in Fleetio`,
+          kind: 'issue',
+        };
+      }
+
+      if (vehicle?.fleetio_issue_id) {
+        return {
+          href: `https://secure.fleetio.com/${slug}/issues/${vehicle.fleetio_issue_id}`,
+          label: `Open Issue #${vehicle.fleetio_issue_id} in Fleetio`,
+          kind: 'issue',
+        };
+      }
+
+      return {
+        href: `https://secure.fleetio.com/${slug}/work_orders`,
+        label: `Open ${formattedWo || 'Work Orders'} in Fleetio`,
+        kind: 'fallback',
+      };
+    },
+    [getActiveFleetioSlug]
+  );
 
   const fetchMonitoredVehicles = useCallback(async (): Promise<MonitoredVehicle[]> => {
     try {
@@ -1259,7 +1311,8 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               : 'CLEARED';
 
           const woRaw = item.work_order_id || '';
-          const woNum = String(woRaw).replace(/[^0-9]/g, '');
+          const woNum = String(item.fleetio_work_order_id || woRaw).replace(/[^0-9]/g, '');
+          const issueId = item.fleetio_issue_id ? String(item.fleetio_issue_id) : undefined;
 
           return {
             id: item.id || `veh-${idx}`,
@@ -1286,6 +1339,10 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             engine_state: item.engine_state || undefined,
             last_location: item.last_location || undefined,
             fleetio_vehicle_id: item.fleetio_vehicle_id || undefined,
+            fleetio_issue_id: issueId,
+            fleetio_issue_url:
+              item.fleetio_issue_url ||
+              (issueId ? `https://secure.fleetio.com/${slug}/issues/${issueId}` : undefined),
             telematics_provider: item.samsara_vehicle_id
               ? 'Samsara'
               : item.fleetio_vehicle_id
@@ -1304,6 +1361,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             work_order_id: woRaw || undefined,
             fleetio_wo_url:
               item.fleetio_wo_url ||
+              item.fleetio_work_order_url ||
               (woNum
                 ? `https://secure.fleetio.com/${slug}/work_orders/${woNum}`
                 : undefined),
@@ -1316,7 +1374,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       console.warn('Using default demo vehicles:', err);
     }
     return [];
-  }, [resolveFleetioOrgId, fleetioStatus.connected, authProfile?.organizationId]);
+  }, [resolveFleetioOrgId, fleetioStatus.connected, authProfile?.organizationId, getActiveFleetioSlug]);
 
   useEffect(() => {
     try {
@@ -1576,7 +1634,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         hint: 'Export co-branded Custody PDF or share Evidence Locker',
       },
     ],
-    [pipelineTelemetry]
+    [pipelineTelemetry, fleetioStatus.connected, isPaidFleet]
   );
 
   const buildCustodyLockerUrl = (companyNameValue: string, printMode = false) => {
@@ -1873,14 +1931,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     [csvRawText]
   );
 
-  const getFleetioWorkOrderUrl = (vehicle?: MonitoredVehicle) => {
-    const slug = getActiveFleetioSlug();
-    if (vehicle?.fleetio_wo_url) {
-      return vehicle.fleetio_wo_url;
-    }
-    return `https://secure.fleetio.com/${slug}/work_orders`;
-  };
-
   const getFleetioVehiclesUrl = () => {
     const slug = getActiveFleetioSlug();
     return `https://secure.fleetio.com/${slug}/vehicles`;
@@ -1914,7 +1964,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       work_order_id: openDefectVehicle?.work_order_id || 'WO #22',
     });
     window.open(
-      getFleetioWorkOrderUrl(openDefectVehicle),
+      resolveFleetioActionTarget(openDefectVehicle).href,
       '_blank',
       'noopener,noreferrer'
     );
@@ -2461,7 +2511,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
   return (
     <div className="w-full text-slate-100 font-sans space-y-5">
-      {/* PINNED TOP STICKY ACTIVATE WORKSPACE BANNER */}
       <StickyActivateBanner
         portal="fleet"
         companyName={resolvedFleetInfo.companyName}
@@ -2519,7 +2568,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
           </p>
         </div>
 
-        {/* Clean Action Header */}
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <button
             type="button"
@@ -2601,7 +2649,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               : 'Recommended: National Enterprise (Custom SLA · 500+ units)'}
             <span className="text-slate-400 font-normal">
               {' '}
-              · CSV baseline → Fleetio WO closeout (phased) → Geotab & Samsara telemetry (phased)
+              · CSV baseline → Fleetio WO closeout (phased) → Geotab &amp; Samsara telemetry (phased)
             </span>
           </div>
         </div>
@@ -2700,17 +2748,17 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         </div>
         <div className="mt-2.5 px-2 py-1.5 rounded bg-slate-950/70 border border-slate-800/80 text-[11px] text-slate-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <span>
-            <strong className="text-cyan-300">Stage {activeWorkflowStep} Guide:</strong>{" "}
+            <strong className="text-cyan-300">Stage {activeWorkflowStep} Guide:</strong>{' '}
             {activeWorkflowStep === 1 &&
-              "Ingest VINs or CSVs immediately without waiting on telematics—up to 5 VINs in free preview, full rosters on Growth ($495/mo) or Enterprise ($1,450/mo)."}
+              'Ingest VINs or CSVs immediately without waiting on telematics—up to 5 VINs in free preview, full rosters on Growth ($495/mo) or Enterprise ($1,450/mo).'}
             {activeWorkflowStep === 2 &&
-              "Spot open NHTSA recalls and post-notice exposure; click any row or Audit to open its immutable Chain-of-Custody timeline."}
+              'Spot open NHTSA recalls and post-notice exposure; click any row or Audit to open its immutable Chain-of-Custody timeline.'}
             {activeWorkflowStep === 3 &&
-              "Route open recalls into shop work orders—live Fleetio work-order dispatch unlocks on paid custody plans."}
+              'Route open recalls into shop work orders—live Fleetio work-order dispatch unlocks on paid custody plans.'}
             {activeWorkflowStep === 4 &&
-              "Track repair progress from shop dispatch to verified closeout so exposure drops cleanly to $0."}
+              'Track repair progress from shop dispatch to verified closeout so exposure drops cleanly to $0.'}
             {activeWorkflowStep === 5 &&
-              "Export custody certificates and share underwriter proof (watermarked sample in free preview; unmasked on paid tiers)."}
+              'Export custody certificates and share underwriter proof (watermarked sample in free preview; unmasked on paid tiers).'}
           </span>
           <div className="flex items-center gap-3 shrink-0">
             <span className="text-[10px] text-slate-400">
@@ -2719,7 +2767,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             {!isPaidFleet && (
               <button
                 type="button"
-                onClick={() => openFleetPricingModal("stage_guide_bar_checkout", true)}
+                onClick={() => openFleetPricingModal('stage_guide_bar_checkout', true)}
                 className="px-2.5 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-[10px] cursor-pointer transition"
               >
                 Activate Fleet Custody →
@@ -2791,7 +2839,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             >
               Dispatch Shop Work Order ↗
             </button>
-
           </div>
         </div>
       )}
@@ -2974,7 +3021,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
         {isIngestionExpanded && (
           <div className="mt-4 space-y-4">
-            {/* LIVE STEP-BY-STEP EXECUTION TRACKER */}
             {jobTracker && (
               <div className="rounded-xl bg-slate-950 border border-cyan-500/50 p-4 space-y-3 shadow-lg">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3013,7 +3059,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                   </div>
                 </div>
 
-                {/* 4 Live Execution Steps */}
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-[11px] font-mono">
                   {[
                     { num: 1, label: '01. Normalized & Queued', sub: `${jobTracker.vins.length} VIN(s) extracted` },
@@ -3071,7 +3116,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               </div>
             )}
 
-            {/* Side-by-Side Drag/Drop Zone & Messy Paste Input */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
               <div
                 onDragOver={(e) => {
@@ -3137,7 +3181,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                   className="w-full p-3 bg-slate-950 border border-slate-800 rounded-xl text-xs font-mono text-slate-200 placeholder-slate-600 focus:outline-none focus:border-emerald-500 resize-none"
                 />
 
-                {/* LIVE PRE-SUBMIT CLEANED PREVIEW & OUTCOME CONTRACT */}
                 {parsedRosterRows.length > 0 && (
                   <div className="rounded-xl bg-slate-950/90 border border-emerald-500/30 p-3 space-y-2">
                     <div className="flex items-center justify-between text-[10px] font-mono">
@@ -3242,7 +3285,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         )}
       </div>
 
-      {/* Priority Triage Strip (Post-Notice Mileage, Active Motion & Age Ranking) */}
+      {/* Priority Triage Strip */}
       <div className="rounded-xl bg-slate-900/80 border border-slate-800 px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3 font-mono text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
@@ -3379,7 +3422,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         </div>
       </div>
 
-      {/* Featured Chain-of-Custody Ledger (Drawer Visual Language Surfaced Inline on /fleet) */}
+      {/* Featured Chain-of-Custody Ledger */}
       {(() => {
         const spotlightVehicle =
           selectedAuditVehicle ||
@@ -3393,6 +3436,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         const formattedWo = formatWorkOrderBadge(spotlightVehicle.work_order_id);
         const navPool = filteredVehicles.length > 0 ? filteredVehicles : vehicles;
         const woQuickList = navPool.filter((v) => Boolean(v.work_order_id));
+        const spotlightTarget = resolveFleetioActionTarget(spotlightVehicle);
 
         return (
           <div className="bg-[#0A101D] border border-cyan-500/40 rounded-2xl p-5 shadow-2xl space-y-4">
@@ -3552,14 +3596,14 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             </div>
 
             <div className="pt-3 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2">
-              {formattedWo && isPaidFleet ? (
+              {(formattedWo || spotlightVehicle.fleetio_issue_id || spotlightVehicle.fleetio_issue_url) && isPaidFleet ? (
                 <a
-                  href={getFleetioWorkOrderUrl(spotlightVehicle)}
+                  href={spotlightTarget.href}
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-cyan-300 rounded-lg text-xs font-mono border border-slate-700 transition"
                 >
-                  <span>Open {formattedWo} in Fleetio</span>
+                  <span>{spotlightTarget.label}</span>
                   <ExternalLink className="w-3.5 h-3.5" />
                 </a>
               ) : formattedWo ? (
@@ -3637,6 +3681,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                   const hasExposureMetrics =
                     vehicle.compliance_status !== 'CLEARED' &&
                     ((vehicle.miles_since_detection ?? 0) > 0 || (vehicle.days_open ?? 0) > 0);
+                  const rowTarget = resolveFleetioActionTarget(vehicle);
 
                   return (
                     <tr
@@ -3821,7 +3866,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                         <div className="flex items-center justify-end gap-2">
                           {vehicle.work_order_id ? (
                             <a
-                              href={getFleetioWorkOrderUrl(vehicle)}
+                              href={rowTarget.href}
                               target="_blank"
                               rel="noreferrer"
                               onClick={() =>
@@ -3907,7 +3952,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
           </table>
         </div>
 
-        {/* TABLE PAGINATION FOOTER */}
         {filteredVehicles.length > PAGE_SIZE && (
           <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 bg-slate-950/90 border-t border-slate-800 text-xs font-mono text-slate-400">
             <span>
@@ -3941,212 +3985,217 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       </div>
 
       {/* SLIDE-OVER PER-VIN CHAIN-OF-CUSTODY AUDIT DRAWER */}
-      {isDrawerOpen && selectedAuditVehicle && (
-        <div
-          className="fixed inset-0 z-50 flex justify-end bg-slate-950/75 backdrop-blur-sm"
-          onClick={() => setIsDrawerOpen(false)}
-        >
+      {isDrawerOpen && selectedAuditVehicle && (() => {
+        const drawerTarget = resolveFleetioActionTarget(selectedAuditVehicle);
+        return (
           <div
-            className="w-full max-w-lg bg-[#0A101D] border-l border-cyan-500/40 h-full p-6 overflow-y-auto shadow-2xl flex flex-col justify-between"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-50 flex justify-end bg-slate-950/75 backdrop-blur-sm"
+            onClick={() => setIsDrawerOpen(false)}
           >
-            <div className="space-y-5">
-              {(() => {
-                const drawerPool = filteredVehicles.length > 0 ? filteredVehicles : vehicles;
-                const drawerWoList = drawerPool.filter((v) => Boolean(v.work_order_id));
-                return (
-                  <div className="border-b border-slate-800 pb-4 space-y-2.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <span className="text-[10px] font-mono uppercase tracking-wider text-cyan-400 font-bold">
-                          Immutable Chain-of-Custody Record
-                        </span>
-                        <h3 className="text-xl font-extrabold text-white mt-0.5 font-mono">
-                          {selectedAuditVehicle.unit_number || 'UNIT'} • {selectedAuditVehicle.year}{' '}
-                          {selectedAuditVehicle.make} {selectedAuditVehicle.model}
-                        </h3>
-                        <p className="text-xs text-slate-400 font-mono mt-0.5">
-                          VIN: {formatDisplayVin(selectedAuditVehicle.vin, isPaidFleet)}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedAuditVehicleId(null)}
-                        className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-
-                    {drawerPool.length > 1 && (
-                      <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setSelectedAuditVehicleId(
-                                getAdjacentVehicleId(drawerPool, selectedAuditVehicle.id, -1)
-                              )
-                            }
-                            className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-700 font-bold transition cursor-pointer"
-                          >
-                            ← Prev Unit
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setSelectedAuditVehicleId(
-                                getAdjacentVehicleId(drawerPool, selectedAuditVehicle.id, 1)
-                              )
-                            }
-                            className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-700 font-bold transition cursor-pointer"
-                          >
-                            Next Unit →
-                          </button>
-                        </div>
-                        {formatWorkOrderBadge(selectedAuditVehicle.work_order_id) && (
-                          <span className="px-2 py-0.5 rounded bg-sky-950/90 text-sky-300 border border-sky-700/60 text-[10px] font-bold">
-                            {formatWorkOrderBadge(selectedAuditVehicle.work_order_id)}
+            <div
+              className="w-full max-w-lg bg-[#0A101D] border-l border-cyan-500/40 h-full p-6 overflow-y-auto shadow-2xl flex flex-col justify-between"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="space-y-5">
+                {(() => {
+                  const drawerPool = filteredVehicles.length > 0 ? filteredVehicles : vehicles;
+                  const drawerWoList = drawerPool.filter((v) => Boolean(v.work_order_id));
+                  return (
+                    <div className="border-b border-slate-800 pb-4 space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <span className="text-[10px] font-mono uppercase tracking-wider text-cyan-400 font-bold">
+                            Immutable Chain-of-Custody Record
                           </span>
-                        )}
+                          <h3 className="text-xl font-extrabold text-white mt-0.5 font-mono">
+                            {selectedAuditVehicle.unit_number || 'UNIT'} • {selectedAuditVehicle.year}{' '}
+                            {selectedAuditVehicle.make} {selectedAuditVehicle.model}
+                          </h3>
+                          <p className="text-xs text-slate-400 font-mono mt-0.5">
+                            VIN: {formatDisplayVin(selectedAuditVehicle.vin, isPaidFleet)}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedAuditVehicleId(null)}
+                          className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
                       </div>
-                    )}
 
-                    {drawerWoList.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1 font-mono text-[10px]">
-                        <span className="text-slate-500 uppercase font-bold mr-0.5">WOs:</span>
-                        {drawerWoList.map((wv) => (
-                          <button
-                            key={wv.id}
-                            type="button"
-                            onClick={() => setSelectedAuditVehicleId(wv.id)}
-                            className={`px-2 py-0.5 rounded border transition cursor-pointer ${
-                              wv.id === selectedAuditVehicle.id
-                                ? 'bg-cyan-500/25 text-cyan-200 border-cyan-400 font-bold'
-                                : 'bg-slate-950 hover:bg-slate-800 text-slate-300 border-slate-800'
-                            }`}
-                          >
-                            {wv.unit_number || wv.vin.slice(-4)} •{' '}
-                            {formatWorkOrderBadge(wv.work_order_id)}
-                          </button>
-                        ))}
-                      </div>
+                      {drawerPool.length > 1 && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSelectedAuditVehicleId(
+                                  getAdjacentVehicleId(drawerPool, selectedAuditVehicle.id, -1)
+                                )
+                              }
+                              className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-700 font-bold transition cursor-pointer"
+                            >
+                              ← Prev Unit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSelectedAuditVehicleId(
+                                  getAdjacentVehicleId(drawerPool, selectedAuditVehicle.id, 1)
+                                )
+                              }
+                              className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-700 font-bold transition cursor-pointer"
+                            >
+                              Next Unit →
+                            </button>
+                          </div>
+                          {formatWorkOrderBadge(selectedAuditVehicle.work_order_id) && (
+                            <span className="px-2 py-0.5 rounded bg-sky-950/90 text-sky-300 border border-sky-700/60 text-[10px] font-bold">
+                              {formatWorkOrderBadge(selectedAuditVehicle.work_order_id)}
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      {drawerWoList.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1 font-mono text-[10px]">
+                          <span className="text-slate-500 uppercase font-bold mr-0.5">WOs:</span>
+                          {drawerWoList.map((wv) => (
+                            <button
+                              key={wv.id}
+                              type="button"
+                              onClick={() => setSelectedAuditVehicleId(wv.id)}
+                              className={`px-2 py-0.5 rounded border transition cursor-pointer ${
+                                wv.id === selectedAuditVehicle.id
+                                  ? 'bg-cyan-500/25 text-cyan-200 border-cyan-400 font-bold'
+                                  : 'bg-slate-950 hover:bg-slate-800 text-slate-300 border-slate-800'
+                              }`}
+                            >
+                              {wv.unit_number || wv.vin.slice(-4)} •{' '}
+                              {formatWorkOrderBadge(wv.work_order_id)}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                <div className="grid grid-cols-2 gap-3 font-mono text-xs">
+                  <div className="bg-slate-950 border border-slate-800 rounded-lg p-3">
+                    <span className="text-[10px] text-slate-500 uppercase block">
+                      Telemetry State
+                    </span>
+                    <span className="text-slate-100 font-bold mt-1 flex items-center gap-1.5">
+                      <Activity className="w-3.5 h-3.5 text-cyan-400" />
+                      {selectedAuditVehicle.engine_state || 'MONITORED'}
+                    </span>
+                    {typeof selectedAuditVehicle.odometer_miles === 'number' && (
+                      <span className="text-[10px] text-slate-400 block mt-0.5">
+                        Odometer: {selectedAuditVehicle.odometer_miles.toLocaleString()} mi
+                      </span>
                     )}
                   </div>
-                );
-              })()}
 
-              <div className="grid grid-cols-2 gap-3 font-mono text-xs">
-                <div className="bg-slate-950 border border-slate-800 rounded-lg p-3">
-                  <span className="text-[10px] text-slate-500 uppercase block">
-                    Telemetry State
-                  </span>
-                  <span className="text-slate-100 font-bold mt-1 flex items-center gap-1.5">
-                    <Activity className="w-3.5 h-3.5 text-cyan-400" />
-                    {selectedAuditVehicle.engine_state || 'MONITORED'}
-                  </span>
-                  {typeof selectedAuditVehicle.odometer_miles === 'number' && (
-                    <span className="text-[10px] text-slate-400 block mt-0.5">
-                      Odometer: {selectedAuditVehicle.odometer_miles.toLocaleString()} mi
+                  <div className="bg-slate-950 border border-slate-800 rounded-lg p-3">
+                    <span className="text-[10px] text-slate-500 uppercase block">
+                      Punitive Exposure
                     </span>
-                  )}
-                </div>
-
-                <div className="bg-slate-950 border border-slate-800 rounded-lg p-3">
-                  <span className="text-[10px] text-slate-500 uppercase block">
-                    Punitive Exposure
-                  </span>
-                  <span
-                    className={`font-bold mt-1 block ${
-                      selectedAuditVehicle.punitive_exposure > 0
-                        ? 'text-red-400'
-                        : 'text-emerald-400'
-                    }`}
-                  >
-                    ${selectedAuditVehicle.punitive_exposure.toLocaleString()}
-                  </span>
-                  <span className="text-[10px] text-slate-400 block mt-0.5">
-                    Status: {selectedAuditVehicle.compliance_status}
-                  </span>
-                </div>
-              </div>
-
-              <div>
-                <h4 className="text-xs font-mono uppercase tracking-wider text-slate-400 font-bold mb-3">
-                  Verified Audit Trail
-                </h4>
-                <div className="space-y-3 border-l-2 border-slate-800 ml-2 pl-4">
-                  {buildVehicleCustodyTimeline(selectedAuditVehicle).map((ev) => (
-                    <div
-                      key={ev.id}
-                      className="relative bg-slate-950/90 border border-slate-800 rounded-xl p-3.5"
+                    <span
+                      className={`font-bold mt-1 block ${
+                        selectedAuditVehicle.punitive_exposure > 0
+                          ? 'text-red-400'
+                          : 'text-emerald-400'
+                      }`}
                     >
-                      <span
-                        className={`absolute -left-[23px] top-4 w-3 h-3 rounded-full border-2 border-[#0A101D] ${
-                          ev.stage === 'WEBHOOK_CLOSED' || ev.stage === 'CERTIFICATE_STAMPED'
-                            ? 'bg-emerald-400'
-                            : ev.stage === 'SHOP_DISPATCHED'
-                            ? 'bg-sky-400'
-                            : 'bg-amber-400'
-                        }`}
-                      />
-                      <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
-                        <span className="flex items-center gap-1">
-                          <Clock className="w-3 h-3 text-cyan-400" />
-                          {ev.timestamp}
-                        </span>
-                        <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-cyan-300">
-                          {ev.source}
-                        </span>
+                      ${selectedAuditVehicle.punitive_exposure.toLocaleString()}
+                    </span>
+                    <span className="text-[10px] text-slate-400 block mt-0.5">
+                      Status: {selectedAuditVehicle.compliance_status}
+                    </span>
+                  </div>
+                </div>
+
+                <div>
+                  <h4 className="text-xs font-mono uppercase tracking-wider text-slate-400 font-bold mb-3">
+                    Verified Audit Trail
+                  </h4>
+                  <div className="space-y-3 border-l-2 border-slate-800 ml-2 pl-4">
+                    {buildVehicleCustodyTimeline(selectedAuditVehicle).map((ev) => (
+                      <div
+                        key={ev.id}
+                        className="relative bg-slate-950/90 border border-slate-800 rounded-xl p-3.5"
+                      >
+                        <span
+                          className={`absolute -left-[23px] top-4 w-3 h-3 rounded-full border-2 border-[#0A101D] ${
+                            ev.stage === 'WEBHOOK_CLOSED' || ev.stage === 'CERTIFICATE_STAMPED'
+                              ? 'bg-emerald-400'
+                              : ev.stage === 'SHOP_DISPATCHED'
+                              ? 'bg-sky-400'
+                              : 'bg-amber-400'
+                          }`}
+                        />
+                        <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
+                          <span className="flex items-center gap-1">
+                            <Clock className="w-3 h-3 text-cyan-400" />
+                            {ev.timestamp}
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-cyan-300">
+                            {ev.source}
+                          </span>
+                        </div>
+                        <div className="text-xs font-bold text-white mt-1.5">{ev.title}</div>
+                        <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
+                          {ev.detail}
+                        </p>
                       </div>
-                      <div className="text-xs font-bold text-white mt-1.5">{ev.title}</div>
-                      <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
-                        {ev.detail}
-                      </p>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
               </div>
-            </div>
 
-            <div className="pt-4 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 mt-6">
-              {selectedAuditVehicle.work_order_id ? (
-                <a
-                  href={getFleetioWorkOrderUrl(selectedAuditVehicle)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-cyan-300 rounded-lg text-xs font-mono border border-slate-700"
-                >
-                  <span>Open {selectedAuditVehicle.work_order_id} in Fleetio</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
-              ) : selectedAuditVehicle.compliance_status === 'OPEN' ? (
+              <div className="pt-4 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 mt-6">
+                {selectedAuditVehicle.work_order_id ||
+                selectedAuditVehicle.fleetio_issue_id ||
+                selectedAuditVehicle.fleetio_issue_url ? (
+                  <a
+                    href={drawerTarget.href}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-cyan-300 rounded-lg text-xs font-mono border border-slate-700"
+                  >
+                    <span>{drawerTarget.label}</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                ) : selectedAuditVehicle.compliance_status === 'OPEN' ? (
+                  <button
+                    type="button"
+                    onClick={() => handleDispatchWorkOrder(selectedAuditVehicle)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold rounded-lg text-xs font-mono cursor-pointer"
+                  >
+                    <Wrench className="w-3.5 h-3.5" />
+                    <span>Dispatch Recall WO → Fleetio</span>
+                  </button>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 text-xs font-mono text-emerald-400">
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>Underwriter Proof Verified</span>
+                  </span>
+                )}
+
                 <button
                   type="button"
-                  onClick={() => handleDispatchWorkOrder(selectedAuditVehicle)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold rounded-lg text-xs font-mono cursor-pointer"
+                  onClick={() => setSelectedAuditVehicleId(null)}
+                  className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-slate-300 rounded-lg text-xs font-mono border border-slate-700 cursor-pointer"
                 >
-                  <Wrench className="w-3.5 h-3.5" />
-                  <span>Dispatch Recall WO → Fleetio</span>
+                  Close Drawer
                 </button>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 text-xs font-mono text-emerald-400">
-                  <ShieldCheck className="w-4 h-4" />
-                  <span>Underwriter Proof Verified</span>
-                </span>
-              )}
-
-              <button
-                type="button"
-                onClick={() => setSelectedAuditVehicleId(null)}
-                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-slate-300 rounded-lg text-xs font-mono border border-slate-700 cursor-pointer"
-              >
-                Close Drawer
-              </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Modal: Co-Branded Custody Evidence Locker */}
       {isInternalShareOpen && (
@@ -4295,7 +4344,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         onClose={() => setIsPricingOpen(false)}
         portal="fleet"
       />
-
     </div>
   );
 };

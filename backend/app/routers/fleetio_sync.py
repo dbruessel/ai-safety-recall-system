@@ -454,6 +454,8 @@ def audit_and_persist_single_vehicle(
     defect_summary = f"{campaign_number} — {component_display}" if has_defect else "No Open NHTSA Defect Campaigns"
 
     fleetio_wo_id = None
+    fleetio_wo_external_id = None
+    fleetio_wo_url = None
     fleetio_issue_id = None
     is_remediated_in_fleetio = False
 
@@ -462,7 +464,10 @@ def audit_and_persist_single_vehicle(
         if existing_wos:
             latest_wo = existing_wos[0]
             wo_num = str(latest_wo.get("number") or latest_wo.get("id"))
+            fleetio_wo_external_id = str(latest_wo.get("id") or "")
             fleetio_wo_id = f"WO #{wo_num}"
+            if fleetio_wo_external_id:
+                fleetio_wo_url = f"https://secure.fleetio.com/{fleetio.account_token}/work_orders/{fleetio_wo_external_id}"
 
             wo_status = ""
             if isinstance(latest_wo.get("work_order_status"), dict):
@@ -477,7 +482,13 @@ def audit_and_persist_single_vehicle(
         try:
             wo_res = fleetio.create_work_order(fleetio_veh_id, primary_recall, vin=vin)
             if wo_res:
+                fleetio_wo_external_id = str(wo_res.get("id") or "")
                 fleetio_wo_id = f"WO #{wo_res.get('number', wo_res.get('id'))}"
+                fleetio_wo_url = wo_res.get("url") or (
+                    f"https://secure.fleetio.com/{fleetio.account_token}/work_orders/{fleetio_wo_external_id}"
+                    if fleetio_wo_external_id
+                    else None
+                )
         except Exception as wo_err:
             logger.error(f"Failed to dispatch Fleetio Work Order for {vin}: {wo_err}")
 
@@ -560,6 +571,10 @@ def audit_and_persist_single_vehicle(
         supabase.table("recall_tasks").upsert(
             task_data, on_conflict="vehicle_id,campaign_number"
         ).execute()
+
+    if fleetio_wo_external_id or fleetio_wo_url:
+        vehicle_data["fleetio_work_order_id"] = fleetio_wo_external_id
+        vehicle_data["fleetio_work_order_url"] = fleetio_wo_url
 
     logger.info(f"Audited VIN {vin}: Status={compliance_status}, FleetioID={fleetio_veh_id}, Exposure=${punitive_exposure:,}")
     return vehicle_data
@@ -699,7 +714,7 @@ async def fleetio_oauth_callback(
         token_bundle = FleetioService.exchange_oauth_code(code=code)
         access_token = token_bundle.get("access_token")
         refresh_token = token_bundle.get("refresh_token")
-        account_token = token_bundle.get("account_token")
+        account_token = (token_bundle.get("account_token") or os.getenv("FLEETIO_ACCOUNT_TOKEN") or "").strip()
         expires_at = token_bundle.get("expires_at")
 
         if not access_token or not account_token:
@@ -889,7 +904,7 @@ async def dispatch_single_fleetio_work_order(payload: FleetioDispatchWoRequest):
 
     fleetio.create_safety_recall_issue(fleetio_veh_id, recall_payload)
     wo_label = f"WO #{wo_res.get('number', wo_res.get('id'))}"
-    wo_url = f"https://secure.fleetio.com/{fleetio.account_token}/work_orders/{wo_res.get('id')}"
+    wo_url = wo_res.get("url") or f"https://secure.fleetio.com/{fleetio.account_token}/work_orders/{wo_res.get('id')}"
 
     supabase = get_supabase_client()
     supabase.table("monitored_vehicles").update({
@@ -903,6 +918,7 @@ async def dispatch_single_fleetio_work_order(payload: FleetioDispatchWoRequest):
     return {
         "status": "dispatched",
         "fleetio_vehicle_id": fleetio_veh_id,
+        "fleetio_work_order_id": str(wo_res.get("id")),
         "work_order_id": wo_label,
         "fleetio_wo_url": wo_url,
     }
@@ -1012,6 +1028,70 @@ async def fleetio_webhook_listener(
             if conn_res.data:
                 resolved_org_id = conn_res.data[0].get("organization_id")
                 resolved_prof_id = conn_res.data[0].get("profile_id")
+
+        if event_type == "import_completed" and isinstance(data, dict):
+            import_state = str(data.get("state") or "").lower()
+            if import_state in ("complete", "completed", "finished"):
+                background_tasks.add_task(
+                    run_fleetio_sync_task,
+                    account_token=webhook_account_token,
+                    organization_id=resolved_org_id,
+                    profile_id=resolved_prof_id,
+                )
+                logger.info(f"Fleetio Webhook: import_completed queued sync for org={resolved_org_id}.")
+                return {"received": True, "action": "import_sync_queued"}
+            return {"received": True, "action": f"import_state_{import_state or 'unknown'}"}
+
+        if "issue" in event_type and isinstance(data, dict):
+            issue_id = str(data.get("id") or "").strip()
+            veh_id = str(data.get("vehicle_id") or "").strip()
+            issue_state = str(data.get("state") or "").lower()
+            is_issue_resolved = event_type == "issue_resolved" or issue_state == "resolved"
+            is_issue_closed = event_type == "issue_closed" or issue_state == "closed"
+
+            if is_issue_resolved or is_issue_closed:
+                valid_org_uuid = _valid_uuid_or_none(resolved_org_id)
+                target_vehicle_ids: List[str] = []
+
+                if issue_id:
+                    tasks_res = (
+                        supabase.table("recall_tasks")
+                        .select("vehicle_id")
+                        .eq("fleetio_issue_id", issue_id)
+                        .execute()
+                    )
+                    target_vehicle_ids = [
+                        str(r["vehicle_id"]) for r in (tasks_res.data or []) if r.get("vehicle_id")
+                    ]
+                    supabase.table("recall_tasks").update({"status": "closed"}).eq(
+                        "fleetio_issue_id", issue_id
+                    ).execute()
+
+                update_payload = {
+                    "compliance_status": "CLEARED",
+                    "punitive_exposure": 0,
+                    "remedy_logistics": (
+                        f"Resolved in Fleetio (Issue #{issue_id})"
+                        if is_issue_resolved
+                        else f"Closed in Fleetio (Issue #{issue_id})"
+                    ),
+                }
+
+                if target_vehicle_ids:
+                    q = supabase.table("monitored_vehicles").update(update_payload).in_("id", target_vehicle_ids)
+                    if valid_org_uuid:
+                        q = q.eq("organization_id", valid_org_uuid)
+                    q.execute()
+                elif veh_id:
+                    q = supabase.table("monitored_vehicles").update(update_payload).eq("fleetio_vehicle_id", veh_id)
+                    if valid_org_uuid:
+                        q = q.eq("organization_id", valid_org_uuid)
+                    q.execute()
+
+                logger.info(
+                    f"Fleetio Webhook: Issue #{issue_id} ({event_type or issue_state}) reconciled for vehicle_id={veh_id}."
+                )
+                return {"received": True, "action": "issue_cleared"}
 
         is_vehicle_event = (
             "vehicle" in event_type

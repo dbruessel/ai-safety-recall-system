@@ -550,11 +550,12 @@ class FleetioService:
             wo_data = response.json()
             wo_id = str(wo_data.get("id"))
             wo_number = str(wo_data.get("number", wo_id))
+            wo_url = f"https://secure.fleetio.com/{self.account_token}/work_orders/{wo_id}"
 
             logger.info(
                 f"Successfully created Fleetio Work Order #{wo_number} (ID: {wo_id}) for Vehicle ID {fleetio_vehicle_id}"
             )
-            return {"id": wo_id, "number": wo_number}
+            return {"id": wo_id, "number": wo_number, "url": wo_url}
         except requests.exceptions.RequestException as e:
             error_details = response.text if response is not None else str(e)
             logger.error(f"Failed to create Fleetio Work Order for Vehicle {fleetio_vehicle_id}: {error_details}")
