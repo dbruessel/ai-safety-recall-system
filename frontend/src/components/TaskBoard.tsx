@@ -104,6 +104,8 @@ const FLEETIO_ACCOUNT_SLUG =
 
 const PAGE_SIZE = 15;
 const FREE_SANDBOX_VIN_CAP = 5;
+const FLEETIO_STATUS_TTL_MS = 90_000;
+const VEHICLE_REFETCH_COOLDOWN_MS = 2_000;
 
 const SAMPLE_ROSTER_CSV = `unit_number,vin,year,make,model,fleetio_meter_reading
 UNIT-111,3AKJHHDR7KSKB7190,2019,FREIGHTLINER,CASCADIA,418920
@@ -1194,7 +1196,18 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   const ingestionHubRef = useRef<HTMLDivElement | null>(null);
   const rosterTableRef = useRef<HTMLDivElement | null>(null);
   const csvFileInputRef = useRef<HTMLInputElement | null>(null);
+
   const lastRefetchAtRef = useRef<number>(0);
+  const inFlightFetchRef = useRef<Promise<MonitoredVehicle[]> | null>(null);
+  const lastStatusCheckRef = useRef<{ orgId: string; checkedAt: number } | null>(null);
+  const isMountedRef = useRef<boolean>(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const [isIngestionExpanded, setIsIngestionExpanded] = useState(true);
   const [scanFeedbackBanner, setScanFeedbackBanner] = useState<string | null>(null);
@@ -1349,53 +1362,105 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     [getActiveFleetioSlug]
   );
 
-  const fetchMonitoredVehicles = useCallback(async (): Promise<MonitoredVehicle[]> => {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      const hasLiveConnection =
-        fleetioStatus.connected ||
-        Boolean(authProfile?.organizationId) ||
-        Boolean(localStorage.getItem('fleetio_org_id'));
-      if (params.get('demo') === 'true' && !hasLiveConnection) return [];
-
+  const checkFleetioStatusCached = useCallback(
+    async (force = false) => {
       const orgId = resolveFleetioOrgId();
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+      const now = Date.now();
+      const prev = lastStatusCheckRef.current;
 
-      let query = supabase.from('monitored_vehicles').select('*');
-      const validUuidOrg = isValidUuid(orgId) ? orgId : null;
-
-      if (user && validUuidOrg) {
-        query = query.or(`profile_id.eq.${user.id},organization_id.eq.${validUuidOrg}`);
-      } else if (user) {
-        query = query.eq('profile_id', user.id);
-      } else if (validUuidOrg) {
-        query = query.eq('organization_id', validUuidOrg);
-      } else {
-        return [];
+      if (
+        !force &&
+        prev &&
+        prev.orgId === orgId &&
+        now - prev.checkedAt < FLEETIO_STATUS_TTL_MS
+      ) {
+        return;
       }
 
-      const { data, error } = await query;
+      lastStatusCheckRef.current = { orgId, checkedAt: now };
 
-      if (!error && data && data.length > 0) {
-        const slug = getActiveFleetioSlug();
-        const mappedVehicles: MonitoredVehicle[] = data.map((item: any, idx: number) =>
-          mapSupabaseVehicleRow(item, slug, idx)
+      try {
+        const res = await fetch(
+          `${apiBaseUrl}/api/v1/integrations/fleetio/status?organization_id=${encodeURIComponent(orgId)}`
         );
-        setVehicles(mappedVehicles);
-        return mappedVehicles;
+        if (res.ok && isMountedRef.current) {
+          const data = await res.json();
+          setFleetioStatus(data);
+        }
+      } catch (err) {
+        console.warn('Could not fetch Fleetio connection status:', err);
       }
-    } catch (err) {
-      console.warn('Using default demo vehicles:', err);
-    }
-    return [];
-  }, [resolveFleetioOrgId, fleetioStatus.connected, authProfile?.organizationId, getActiveFleetioSlug]);
+    },
+    [apiBaseUrl, resolveFleetioOrgId]
+  );
+
+  const fetchMonitoredVehicles = useCallback(
+    async (options?: { force?: boolean }): Promise<MonitoredVehicle[]> => {
+      const now = Date.now();
+      if (!options?.force && now - lastRefetchAtRef.current < VEHICLE_REFETCH_COOLDOWN_MS) {
+        return inFlightFetchRef.current ?? [];
+      }
+      if (inFlightFetchRef.current) {
+        return inFlightFetchRef.current;
+      }
+
+      lastRefetchAtRef.current = now;
+
+      const promise = (async (): Promise<MonitoredVehicle[]> => {
+        try {
+          const params = new URLSearchParams(window.location.search);
+          const hasLiveConnection =
+            fleetioStatus.connected ||
+            Boolean(authProfile?.organizationId) ||
+            Boolean(localStorage.getItem('fleetio_org_id'));
+          if (params.get('demo') === 'true' && !hasLiveConnection) return [];
+
+          const orgId = resolveFleetioOrgId();
+          const {
+            data: { user },
+          } = await supabase.auth.getUser();
+
+          let query = supabase.from('monitored_vehicles').select('*');
+          const validUuidOrg = isValidUuid(orgId) ? orgId : null;
+
+          if (user && validUuidOrg) {
+            query = query.or(`profile_id.eq.${user.id},organization_id.eq.${validUuidOrg}`);
+          } else if (user) {
+            query = query.eq('profile_id', user.id);
+          } else if (validUuidOrg) {
+            query = query.eq('organization_id', validUuidOrg);
+          } else {
+            return [];
+          }
+
+          const { data, error } = await query;
+
+          if (!error && data && data.length > 0 && isMountedRef.current) {
+            const slug = getActiveFleetioSlug();
+            const mappedVehicles: MonitoredVehicle[] = data.map((item: any, idx: number) =>
+              mapSupabaseVehicleRow(item, slug, idx)
+            );
+            setVehicles(mappedVehicles);
+            return mappedVehicles;
+          }
+        } catch (err) {
+          console.warn('Using default demo vehicles:', err);
+        }
+        return [];
+      })().finally(() => {
+        inFlightFetchRef.current = null;
+      });
+
+      inFlightFetchRef.current = promise;
+      return promise;
+    },
+    [resolveFleetioOrgId, fleetioStatus.connected, authProfile?.organizationId, getActiveFleetioSlug]
+  );
 
   const throttledFetchMonitoredVehicles = useCallback(() => {
-    const now = Date.now();
-    if (now - lastRefetchAtRef.current < 2000) return;
-    lastRefetchAtRef.current = now;
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+      return;
+    }
     void fetchMonitoredVehicles();
   }, [fetchMonitoredVehicles]);
 
@@ -1425,7 +1490,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
           filter: `organization_id=eq.${candidateOrgId}`,
         },
         (payload) => {
-          if (disposed) return;
+          if (disposed || !isMountedRef.current) return;
 
           if (payload.eventType === 'DELETE') {
             const deletedId = (payload.old as { id?: string } | null)?.id;
@@ -1549,7 +1614,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     initEngagementFlushListeners('fleet');
 
     captureOutboundLead('fleet', 'Fleet Workspace Click').then(({ email }) => {
-      if (email) {
+      if (email && isMountedRef.current) {
         setRiskOfficerEmail(email);
       }
     });
@@ -1593,6 +1658,8 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       localStorage.setItem('fleetio_org_id', returnedOrg);
     }
 
+    let timer: number | undefined;
+
     if (fleetioParam === 'connected') {
       const orgId = resolveFleetioOrgId();
       setScanFeedbackBanner(
@@ -1604,6 +1671,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         mode: 'oauth',
         organization_id: orgId,
       });
+      lastStatusCheckRef.current = { orgId, checkedAt: Date.now() };
       trackAction('fleet', 'fleetio_oauth_connected', {
         persona: activePersona,
         organization_id: orgId,
@@ -1614,36 +1682,25 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       cleanUrl.searchParams.delete('org');
       window.history.replaceState({}, '', cleanUrl.toString());
 
-      const timer = setTimeout(() => {
-        fetchMonitoredVehicles();
+      timer = window.setTimeout(() => {
+        void fetchMonitoredVehicles({ force: true });
       }, 3500);
-      return () => clearTimeout(timer);
     } else if (fleetioParam === 'error') {
       const reason = params.get('reason') || 'authorization_failed';
       setScanFeedbackBanner(`Fleetio Connection Issue: ${reason}. Please try connecting again.`);
       setShowFleetioDeepLinkInBanner(false);
+      void checkFleetioStatusCached(true);
+    } else {
+      void checkFleetioStatusCached(false);
     }
 
-    const checkFleetioStatus = async () => {
-      try {
-        const orgId = resolveFleetioOrgId();
-        const res = await fetch(
-          `${apiBaseUrl}/api/v1/integrations/fleetio/status?organization_id=${encodeURIComponent(orgId)}`
-        );
-        if (res.ok) {
-          const data = await res.json();
-          setFleetioStatus(data);
-        }
-      } catch (err) {
-        console.warn('Could not fetch Fleetio connection status:', err);
-      }
+    return () => {
+      if (timer) window.clearTimeout(timer);
     };
-
-    checkFleetioStatus();
-  }, [apiBaseUrl, activePersona, resolveFleetioOrgId, fetchMonitoredVehicles]);
+  }, [activePersona, resolveFleetioOrgId, fetchMonitoredVehicles, checkFleetioStatusCached]);
 
   useEffect(() => {
-    fetchMonitoredVehicles();
+    void fetchMonitoredVehicles({ force: true });
   }, [fetchMonitoredVehicles]);
 
   useEffect(() => {
@@ -1652,7 +1709,11 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     const targetVins = new Set(jobTracker.vins);
     let attempts = 0;
 
-    const interval = setInterval(async () => {
+    const interval = window.setInterval(async () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+        return;
+      }
+
       attempts += 1;
       setJobTracker((prev) => {
         if (!prev || prev.completed) return prev;
@@ -1660,7 +1721,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         return { ...prev, stage: nextStage as 1 | 2 | 3 | 4 };
       });
 
-      const latest = await fetchMonitoredVehicles();
+      const latest = await fetchMonitoredVehicles({ force: true });
       const found = latest.filter((v) => targetVins.has(v.vin.toUpperCase()));
 
       if (found.length >= targetVins.size || attempts >= 7) {
@@ -1683,11 +1744,11 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
           matchedVehicles: found,
         });
         setShowFleetioDeepLinkInBanner(fleetioStatus.connected);
-        clearInterval(interval);
+        window.clearInterval(interval);
       }
     }, 2500);
 
-    return () => clearInterval(interval);
+    return () => window.clearInterval(interval);
   }, [jobTracker, fetchMonitoredVehicles, fleetioStatus.connected]);
 
   const pipelineTelemetry = useMemo(() => {
@@ -1846,9 +1907,10 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         'Fleetio Sync Running: Pulling active VINs, matching NHTSA recalls, and checking open work orders...'
       );
       setShowFleetioDeepLinkInBanner(true);
+      void checkFleetioStatusCached(true);
 
-      setTimeout(() => {
-        fetchMonitoredVehicles();
+      window.setTimeout(() => {
+        void fetchMonitoredVehicles({ force: true });
       }, 3500);
     } catch (err: any) {
       setScanFeedbackBanner(`Fleetio Sync Error: ${err?.message || 'Unable to sync Fleetio'}`);
