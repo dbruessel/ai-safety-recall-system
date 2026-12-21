@@ -182,9 +182,7 @@ function getActiveCampaignAttribution() {
     utm_source: utmSource,
     utm_medium: utmMedium,
     referringBroker,
-    isCampaignG:
-      isPilotParam ||
-      utmCampaign.toLowerCase() === CAMPAIGN_G_ID,
+    isCampaignG: isPilotParam || utmCampaign.toLowerCase() === CAMPAIGN_G_ID,
   };
 }
 
@@ -424,7 +422,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     trackEvent({
       event: 'book_demo_clicked',
       portal: 'landing',
-      metadata: { is_high_intent: true, source, persona: activePersona },
+      metadata: { is_high_intent: true, source, cta_location: source, persona: activePersona },
     });
     window.open(BOOKING_URL, '_blank', 'noopener,noreferrer');
   };
@@ -517,6 +515,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       lane: persona,
       target_portal: persona === 'broker' ? '/broker' : '/fleet',
       source,
+      cta_location: source,
     });
     document.getElementById('live-vin-audit')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
@@ -526,7 +525,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     trackEvent({
       event: 'pricing_section_jumped',
       portal: 'landing',
-      metadata: { persona: personaContext, source },
+      metadata: { persona: personaContext, source, cta_location: source },
     });
     document.getElementById('pricing')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
@@ -912,7 +911,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     }
   };
 
-  const handleTierCheckout = async (tier: PricingTier) => {
+  const handleTierCheckout = async (tier: PricingTier, ctaLocation = 'pricing_card') => {
     const activeAttr = getActiveCampaignAttribution();
     const effectivePrice = tier.price;
 
@@ -923,6 +922,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       plan_name: tier.name,
       price: effectivePrice,
       persona: activePersona,
+      cta_location: ctaLocation,
       utm_campaign: activeAttr.utm_campaign || undefined,
     });
 
@@ -954,6 +954,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         plan_name: tier.name,
         price: tier.price,
         persona: activePersona,
+        cta_location: ctaLocation,
         source: 'missing_identity_checkout_modal',
       });
       setPendingCheckoutTier(tier);
@@ -1070,7 +1071,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         summaryLabel:
           estimatorUnits >= 500
             ? 'National Enterprise (Custom SLA)'
-            : `Brokerage Practice ($${netBrokerMonthly}/mo est. after ${creditedFleets} fleet credits)`,
+            : `Brokerage Practice ($${netBrokerMonthly}/mo est. · $995 base − ${creditedFleets}×$100 credits)`,
       };
     }
 
@@ -1435,12 +1436,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <div className="min-w-0">
                 <div className="text-[10px] text-slate-400">
                   Est. Risk (est.):{' '}
-                  <span className="text-rose-400 font-bold">
-                    ${estimatorOutput.grossExposure.toLocaleString()}
-                  </span>{' '}
-                  →{' '}
                   <span className="text-emerald-400 font-bold">
                     ${estimatorOutput.projectedResidualExposure.toLocaleString()}
+                  </span>{' '}
+                  –{' '}
+                  <span className="text-rose-400 font-bold">
+                    ${estimatorOutput.grossExposure.toLocaleString()}
                   </span>
                 </div>
                 <div className="text-[11px] text-cyan-300 font-bold leading-snug">
@@ -1449,7 +1450,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => handleTierCheckout(estimatorOutput.recommendedTier)}
+                onClick={() => handleTierCheckout(estimatorOutput.recommendedTier, 'estimator_cta')}
                 className="px-5 py-2.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold text-xs cursor-pointer whitespace-nowrap shrink-0"
               >
                 Activate Fleet Custody →
@@ -1507,6 +1508,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     lane: 'broker',
                     target_portal: '/broker',
                     source: 'broker_lane_header_cta',
+                    cta_location: 'broker_lane_header',
                   })
                 }
                 className="px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs whitespace-nowrap"
@@ -1534,7 +1536,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => handleTierCheckout(pricingTiers[2])}
+                onClick={() => handleTierCheckout(pricingTiers[2], 'broker_lane_cta')}
                 className="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold cursor-pointer"
               >
                 Brokerage Practice ($995/mo) →
@@ -1559,6 +1561,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     lane: 'fleet',
                     target_portal: '/fleet',
                     source: 'fleet_lane_header_cta',
+                    cta_location: 'fleet_lane_header',
                   })
                 }
                 className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs whitespace-nowrap"
@@ -1586,7 +1589,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => handleTierCheckout(pricingTiers[1])}
+                onClick={() => handleTierCheckout(pricingTiers[1], 'fleet_lane_cta')}
                 className="px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold cursor-pointer"
               >
                 Enterprise Fleet ($1,450/mo) →
@@ -1813,10 +1816,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </a>
                 <button
                   type="button"
-                  onClick={() => handleTierCheckout(activeTierRecommendation.targetTier)}
+                  onClick={() => handleTierCheckout(activeTierRecommendation.targetTier, 'custody_proof_cta')}
                   className="px-4 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold text-[11px] cursor-pointer"
                 >
-                  {effectiveAuditPersona === 'fleet' ? 'Activate Fleet Custody ($1,450/mo)' : 'Activate Fleet Custody ($995/mo)'}
+                  {effectiveAuditPersona === 'fleet'
+                    ? 'Activate Fleet Custody ($1,450/mo)'
+                    : 'Activate Fleet Custody ($995/mo)'}
                 </button>
               </div>
             </div>
@@ -1884,7 +1889,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       )}
                     </div>
                     {tier.incentiveCallout && (
-                      <p className="mt-2 text-[10px] leading-snug text-emerald-400 bg-emerald-950/60 border border-emerald-500/30 rounded px-2.5 py-1.5 font-mono">
+                      <p className="mt-2.5 text-[10px] leading-snug text-emerald-200 bg-emerald-500/15 border border-emerald-400/40 rounded-md px-3 py-2 font-mono font-semibold">
                         {tier.incentiveCallout}
                       </p>
                     )}
@@ -1900,7 +1905,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={() => handleTierCheckout(tier)}
+                  onClick={() => handleTierCheckout(tier, `pricing_card_${tier.id}`)}
                   className={`w-full mt-5 py-2.5 rounded-lg transition-all text-xs cursor-pointer font-mono ${tier.buttonStyle}`}
                 >
                   {tier.buttonText}
