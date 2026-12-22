@@ -27,6 +27,14 @@ import { StickyActivateBanner } from './StickyActivateBanner';
 export interface CustodyAuditEvent {
   id: string;
   timestamp: string;
+  source_timestamp?: string | null;
+  received_at?: string | null;
+  external_event_id?: string | null;
+  external_ref?: string | null;
+  payload_hash?: string | null;
+  meter_reading?: number | null;
+  compliance_status?: string | null;
+  punitive_exposure?: number | null;
   stage: 'NHTSA_DETECTED' | 'TELEMETRY_EXPOSURE' | 'SHOP_DISPATCHED' | 'WEBHOOK_CLOSED' | 'CERTIFICATE_STAMPED';
   title: string;
   detail: string;
@@ -1075,6 +1083,81 @@ const buildVehicleCustodyTimeline = (vehicle: MonitoredVehicle): CustodyAuditEve
   return events;
 };
 
+interface CustodyEventRow {
+  id: string;
+  vehicle_id?: string | null;
+  vin: string;
+  source: string;
+  event_type: string;
+  external_event_id?: string | null;
+  external_ref?: string | null;
+  title: string;
+  detail?: string | null;
+  compliance_status?: string | null;
+  punitive_exposure?: number | null;
+  meter_reading?: number | null;
+  source_timestamp?: string | null;
+  received_at: string;
+  payload_hash?: string | null;
+}
+
+const formatCustodyTimestamp = (iso?: string | null): string => {
+  if (!iso) return 'Timestamp pending';
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return String(iso);
+  return `${parsed.toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    timeZone: 'UTC',
+    hour12: false,
+  })} UTC`;
+};
+
+const mapDbEventToAuditEvent = (row: CustodyEventRow): CustodyAuditEvent => {
+  const typeUpper = String(row.event_type || '').toUpperCase();
+  const stage: CustodyAuditEvent['stage'] =
+    typeUpper.includes('CLOSED') || typeUpper.includes('COMPLETED') || typeUpper.includes('VERIFIED')
+      ? 'WEBHOOK_CLOSED'
+      : typeUpper.includes('WO_') || typeUpper.includes('DISPATCH')
+      ? 'SHOP_DISPATCHED'
+      : typeUpper.includes('TELEMETRY')
+      ? 'TELEMETRY_EXPOSURE'
+      : typeUpper.includes('CERT')
+      ? 'CERTIFICATE_STAMPED'
+      : 'NHTSA_DETECTED';
+
+  const effectiveTs = row.source_timestamp || row.received_at;
+  const sourceLabel =
+    row.source === 'fleetio_webhook'
+      ? 'Fleetio Webhook'
+      : row.source === 'fleetio_sync'
+      ? 'Fleetio Sync'
+      : row.source === 'nhtsa_feed'
+      ? 'NHTSA Federal Feed'
+      : row.source || 'Custody Ledger';
+
+  return {
+    id: row.id,
+    timestamp: formatCustodyTimestamp(effectiveTs),
+    source_timestamp: row.source_timestamp,
+    received_at: row.received_at,
+    external_event_id: row.external_event_id,
+    external_ref: row.external_ref,
+    payload_hash: row.payload_hash,
+    meter_reading: row.meter_reading,
+    compliance_status: row.compliance_status,
+    punitive_exposure: row.punitive_exposure,
+    stage,
+    title: row.title,
+    detail: sanitizeCustodyText(row.detail || ''),
+    source: sourceLabel,
+  };
+};
+
 export const TaskBoard: React.FC<TaskBoardProps> = ({
   userCompany = 'Vanguard Freight Lines',
   userTier = 'enterprise',
@@ -1225,6 +1308,8 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   const [syncingVin, setSyncingVin] = useState<string | null>(null);
   const [dispatchingVin, setDispatchingVin] = useState<string | null>(null);
   const [selectedAuditVehicleId, setSelectedAuditVehicleId] = useState<string | null>(null);
+  const [custodyEventsByVin, setCustodyEventsByVin] = useState<Record<string, CustodyAuditEvent[]>>({});
+  const [loadingCustodyVin, setLoadingCustodyVin] = useState<string | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState<boolean>(false);
 
   const [activeWorkflowStep, setActiveWorkflowStep] = useState<number>(1);
@@ -1283,6 +1368,38 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     () => vehicles.find((v) => v.id === selectedAuditVehicleId) || null,
     [vehicles, selectedAuditVehicleId]
   );
+
+  const loadCustodyEventsForVin = useCallback(async (rawVin?: string | null) => {
+    const cleanVin = (rawVin || '').trim().toUpperCase();
+    if (!cleanVin) return;
+    if (isMountedRef.current) setLoadingCustodyVin(cleanVin);
+    try {
+      const { data, error } = await supabase
+        .from('custody_events')
+        .select('*')
+        .eq('vin', cleanVin)
+        .order('received_at', { ascending: true })
+        .limit(100);
+
+      if (!error && Array.isArray(data) && isMountedRef.current) {
+        const sorted = [...data].sort((a, b) => {
+          const ta = new Date(a.source_timestamp || a.received_at).getTime();
+          const tb = new Date(b.source_timestamp || b.received_at).getTime();
+          return ta - tb;
+        });
+        setCustodyEventsByVin((prev) => ({
+          ...prev,
+          [cleanVin]: sorted.map(mapDbEventToAuditEvent),
+        }));
+      }
+    } catch (err) {
+      console.warn('Unable to load custody_events for VIN:', cleanVin, err);
+    } finally {
+      if (isMountedRef.current) {
+        setLoadingCustodyVin((prev) => (prev === cleanVin ? null : prev));
+      }
+    }
+  }, []);
 
   const openFleetPricingModal = useCallback(
     (source: string, startCheckoutSession = false) => {
@@ -2280,6 +2397,52 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       return Number(b.miles_since_detection || 0) - Number(a.miles_since_detection || 0);
     });
   }, [vehicles, searchQuery, statusFilter, selectedTerminal, priorityFilter, recentlySyncedVins]);
+
+  useEffect(() => {
+    const targetVin =
+      (isDrawerOpen ? selectedAuditVehicle?.vin : null) ||
+      selectedAuditVehicle?.vin ||
+      filteredVehicles.find((v) => v.compliance_status === 'OPEN')?.vin ||
+      filteredVehicles[0]?.vin ||
+      vehicles[0]?.vin;
+
+    if (!targetVin) return;
+    void loadCustodyEventsForVin(targetVin);
+
+    const cleanVin = targetVin.trim().toUpperCase();
+    const evChannel = supabase
+      .channel(`custody-events-${cleanVin}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'custody_events',
+          filter: `vin=eq.${cleanVin}`,
+        },
+        (payload) => {
+          if (!isMountedRef.current) return;
+          const nextRow = payload.new as CustodyEventRow | null;
+          if (!nextRow?.id) return;
+          const mapped = mapDbEventToAuditEvent(nextRow);
+          setCustodyEventsByVin((prev) => {
+            const existing = prev[cleanVin] || [];
+            if (existing.some((e) => e.id === mapped.id)) return prev;
+            const merged = [...existing, mapped].sort((a, b) => {
+              const ta = new Date(a.source_timestamp || a.received_at || 0).getTime();
+              const tb = new Date(b.source_timestamp || b.received_at || 0).getTime();
+              return ta - tb;
+            });
+            return { ...prev, [cleanVin]: merged };
+          });
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(evChannel);
+    };
+  }, [isDrawerOpen, selectedAuditVehicle?.vin, filteredVehicles, vehicles, loadCustodyEventsForVin]);
 
   useEffect(() => {
     setCurrentPage(1);
@@ -3819,7 +3982,11 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
         if (!spotlightVehicle) return null;
 
-        const timeline = buildVehicleCustodyTimeline(spotlightVehicle);
+        const liveSpotEvents = custodyEventsByVin[(spotlightVehicle.vin || '').toUpperCase()];
+        const timeline =
+          liveSpotEvents && liveSpotEvents.length > 0
+            ? liveSpotEvents
+            : buildVehicleCustodyTimeline(spotlightVehicle);
         const formattedWo = formatWorkOrderBadge(spotlightVehicle.work_order_id);
         const navPool = filteredVehicles.length > 0 ? filteredVehicles : vehicles;
         const woQuickList = navPool.filter((v) => Boolean(v.work_order_id));
@@ -3940,8 +4107,11 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
             <div>
               <div className="flex items-center justify-between mb-3">
-                <h4 className="text-xs font-mono uppercase tracking-wider text-slate-400 font-bold">
-                  Verified Audit Trail
+                <h4 className="text-xs font-mono uppercase tracking-wider text-slate-400 font-bold flex items-center gap-2">
+                  <span>Verified Audit Trail</span>
+                  {loadingCustodyVin && (
+                    <Loader2 className="w-3 h-3 animate-spin text-cyan-400" />
+                  )}
                 </h4>
                 <span className="text-[10px] font-mono text-slate-500">
                   Click any table row to switch unit • Full drawer for extended actions
@@ -3976,6 +4146,26 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                     <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
                       {ev.detail}
                     </p>
+                    {(ev.external_ref || ev.external_event_id || ev.payload_hash || typeof ev.meter_reading === 'number') && (
+                      <div className="mt-2 pt-2 border-t border-slate-900 flex flex-wrap items-center gap-2 text-[10px] font-mono text-slate-500">
+                        {ev.external_ref && (
+                          <span className="px-1.5 py-0.5 rounded bg-slate-900 text-slate-300">
+                            Ref: {ev.external_ref}
+                          </span>
+                        )}
+                        {ev.external_event_id && (
+                          <span>Event #{ev.external_event_id}</span>
+                        )}
+                        {typeof ev.meter_reading === 'number' && (
+                          <span>Odo: {ev.meter_reading.toLocaleString()} mi</span>
+                        )}
+                        {ev.payload_hash && (
+                          <span title={ev.payload_hash}>
+                            SHA-256: {ev.payload_hash.slice(0, 10)}…
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -4420,7 +4610,11 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                   Verified Audit Trail
                 </h4>
                 <div className="space-y-3 border-l-2 border-slate-800 ml-2 pl-4">
-                  {buildVehicleCustodyTimeline(selectedAuditVehicle).map((ev) => (
+                  {(
+                    custodyEventsByVin[(selectedAuditVehicle.vin || '').toUpperCase()]?.length
+                      ? custodyEventsByVin[(selectedAuditVehicle.vin || '').toUpperCase()]
+                      : buildVehicleCustodyTimeline(selectedAuditVehicle)
+                  ).map((ev) => (
                     <div
                       key={ev.id}
                       className="relative bg-slate-950/90 border border-slate-800 rounded-xl p-3.5"
