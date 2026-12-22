@@ -383,6 +383,25 @@ class FleetioService:
     # =====================================================================
     # ISSUES & WORK ORDERS
     # =====================================================================
+    def get_vehicle_issues(self, fleetio_vehicle_id: str) -> List[Dict[str, Any]]:
+        """
+        Queries Fleetio for all issues (open, closed, resolved) tied to a vehicle.
+        """
+        url = f"{FLEETIO_BASE_URL}/issues"
+        try:
+            res = requests.get(
+                url,
+                headers=self.headers,
+                params={"q[vehicle_id_eq]": fleetio_vehicle_id, "per_page": 100},
+                timeout=15,
+            )
+            if res.status_code == 200:
+                data = res.json()
+                return data.get("records", []) if isinstance(data, dict) else data
+        except Exception as e:
+            logger.error(f"Failed to query Fleetio issues for vehicle {fleetio_vehicle_id}: {e}")
+        return []
+
     def check_existing_issue(self, fleetio_vehicle_id: str, campaign_number: str) -> Optional[Dict[str, Any]]:
         """
         Deduplication Check: Queries Fleetio issues for a vehicle using Ransack syntax (q[vehicle_id_eq])

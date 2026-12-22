@@ -484,6 +484,8 @@ def audit_and_persist_single_vehicle(
     fleetio_wo_url = None
     fleetio_issue_id = None
     is_remediated_in_fleetio = False
+    existing_wos: List[Dict[str, Any]] = []
+    closed_issue_match: Optional[Dict[str, Any]] = None
 
     if fleetio_veh_id and fleetio is not None:
         existing_wos = fleetio.get_vehicle_work_orders(fleetio_veh_id)
@@ -506,6 +508,21 @@ def audit_and_persist_single_vehicle(
             )
             if any(k in wo_status.lower() for k in ["complete", "closed"]):
                 is_remediated_in_fleetio = True
+
+        if has_defect:
+            vehicle_issues = fleetio.get_vehicle_issues(fleetio_veh_id)
+            open_match = False
+            for issue in vehicle_issues:
+                haystack = f"{issue.get('summary', '')} {issue.get('name', '')} {issue.get('description', '')}"
+                state = str(issue.get("state") or "").strip().lower()
+                if campaign_number and campaign_number != "CLEAN" and campaign_number in haystack:
+                    if state in ("closed", "resolved"):
+                        closed_issue_match = issue
+                    else:
+                        open_match = True
+            if closed_issue_match and not open_match:
+                is_remediated_in_fleetio = True
+                fleetio_issue_id = str(closed_issue_match.get("id") or "") or fleetio_issue_id
 
     if has_defect and not fleetio_wo_id and fleetio_veh_id and fleetio is not None:
         try:
@@ -531,15 +548,26 @@ def audit_and_persist_single_vehicle(
     if not has_defect or is_remediated_in_fleetio:
         compliance_status = "CLEARED"
         punitive_exposure = 0
-        remedy_logistics = (
-            f"Closed in Fleetio ({fleetio_wo_id})"
-            if is_remediated_in_fleetio
-            else (
+        latest_wo_status = ""
+        if existing_wos:
+            latest_wo_status = (
+                existing_wos[0]["work_order_status"].get("name", "")
+                if isinstance(existing_wos[0].get("work_order_status"), dict)
+                else str(existing_wos[0].get("status", ""))
+            )
+        if is_remediated_in_fleetio and closed_issue_match and not any(
+            k in latest_wo_status.lower() for k in ["complete", "closed"]
+        ):
+            issue_num = closed_issue_match.get("number") or closed_issue_match.get("id")
+            remedy_logistics = f"Closed in Fleetio (Issue {issue_num})"
+        elif is_remediated_in_fleetio:
+            remedy_logistics = f"Closed in Fleetio ({fleetio_wo_id})"
+        else:
+            remedy_logistics = (
                 f"NHTSA Defect-Free • Fleetio Sync Note: {fleetio_provision_error[:120]}"
                 if fleetio_provision_error
                 else "NHTSA Safety Certified Defect-Free"
             )
-        )
     else:
         compliance_status = "OPEN"
         punitive_exposure = 250000 if is_critical else 0
