@@ -158,6 +158,93 @@ def _resolve_profile_id_with_fallback(
     return env_fallback
 
 
+def _record_custody_event(
+    supabase: Any,
+    *,
+    vin: str,
+    source: str,
+    event_type: str,
+    title: str,
+    vehicle_id: Optional[str] = None,
+    organization_id: Optional[str] = None,
+    external_event_id: Optional[str] = None,
+    external_ref: Optional[str] = None,
+    detail: Optional[str] = None,
+    compliance_status: Optional[str] = None,
+    punitive_exposure: Optional[Any] = None,
+    meter_reading: Optional[Any] = None,
+    source_timestamp: Optional[str] = None,
+    raw_payload: Optional[Dict[str, Any]] = None,
+) -> None:
+    clean_vin = (vin or "").strip().upper()
+    if not clean_vin:
+        return
+
+    canonical_payload = json.dumps(raw_payload or {}, sort_keys=True, default=str)
+    payload_hash = hashlib.sha256(canonical_payload.encode("utf-8")).hexdigest()
+
+    parsed_exposure: Optional[float] = None
+    if punitive_exposure is not None:
+        try:
+            parsed_exposure = float(punitive_exposure)
+        except (ValueError, TypeError):
+            parsed_exposure = None
+
+    parsed_meter: Optional[float] = None
+    if meter_reading is not None:
+        try:
+            parsed_meter = float(meter_reading)
+        except (ValueError, TypeError):
+            parsed_meter = None
+
+    resolved_vehicle_id = _valid_uuid_or_none(vehicle_id)
+    if not resolved_vehicle_id:
+        try:
+            veh_res = _execute_with_retry(
+                lambda: supabase.table("monitored_vehicles")
+                .select("id")
+                .eq("vin", clean_vin)
+                .limit(1)
+            )
+            if veh_res.data and veh_res.data[0].get("id"):
+                resolved_vehicle_id = _valid_uuid_or_none(veh_res.data[0]["id"])
+        except Exception:
+            pass
+
+    row = {
+        "vehicle_id": resolved_vehicle_id,
+        "vin": clean_vin,
+        "organization_id": _valid_uuid_or_none(organization_id),
+        "source": source,
+        "event_type": event_type,
+        "external_event_id": str(external_event_id).strip() if external_event_id else None,
+        "external_ref": str(external_ref).strip() if external_ref else None,
+        "title": title,
+        "detail": detail,
+        "compliance_status": compliance_status,
+        "punitive_exposure": parsed_exposure,
+        "meter_reading": parsed_meter,
+        "source_timestamp": source_timestamp,
+        "received_at": _utc_now_iso(),
+        "payload_hash": payload_hash,
+        "raw_payload": raw_payload,
+    }
+
+    try:
+        if row["external_event_id"]:
+            _execute_with_retry(
+                lambda: supabase.table("custody_events").upsert(
+                    row,
+                    on_conflict="source,external_event_id",
+                    ignore_duplicates=True,
+                )
+            )
+        else:
+            _execute_with_retry(lambda: supabase.table("custody_events").insert(row))
+    except Exception as e:
+        logger.warning(f"Failed to append custody_event for {clean_vin} ({event_type}): {e}")
+
+
 def _get_fleetio_webhook_secrets() -> List[str]:
     raw = (
         os.getenv("FLEETIO_WEBHOOK_SECRETS")
@@ -421,6 +508,7 @@ def audit_and_persist_single_vehicle(
     vin = vin.strip().upper()
     fleetio_veh_id = str(vehicle_dict.get("fleetio_id") or vehicle_dict.get("id", "")).strip()
     fleetio_provision_error: Optional[str] = None
+    sync_started_iso = _utc_now_iso()
 
     nhtsa_lookup = check_vin_recalls(
         vin=vin,
@@ -486,6 +574,7 @@ def audit_and_persist_single_vehicle(
     is_remediated_in_fleetio = False
     existing_wos: List[Dict[str, Any]] = []
     closed_issue_match: Optional[Dict[str, Any]] = None
+    wo_created_now = False
 
     if fleetio_veh_id and fleetio is not None:
         existing_wos = fleetio.get_vehicle_work_orders(fleetio_veh_id)
@@ -528,6 +617,7 @@ def audit_and_persist_single_vehicle(
         try:
             wo_res = fleetio.create_work_order(fleetio_veh_id, primary_recall, vin=vin)
             if wo_res:
+                wo_created_now = True
                 fleetio_wo_external_id = str(wo_res.get("id") or "").strip()
                 fleetio_wo_id = _format_wo_label(wo_res.get("number"), fleetio_wo_external_id)
                 fleetio_wo_url = _build_fleetio_wo_url(
@@ -620,9 +710,9 @@ def audit_and_persist_single_vehicle(
     vehicle_res = _execute_with_retry(
         lambda: supabase.table("monitored_vehicles").upsert(vehicle_data, on_conflict="vin")
     )
+    saved_vehicle_id = vehicle_res.data[0]["id"] if vehicle_res and vehicle_res.data else None
 
-    if vehicle_res.data and has_defect:
-        saved_vehicle_id = vehicle_res.data[0]["id"]
+    if saved_vehicle_id and has_defect:
         task_data = {
             "vehicle_id": saved_vehicle_id,
             "campaign_number": campaign_number,
@@ -638,6 +728,78 @@ def audit_and_persist_single_vehicle(
             lambda: supabase.table("recall_tasks").upsert(
                 task_data, on_conflict="vehicle_id,campaign_number"
             )
+        )
+
+    if fleetio_veh_id:
+        _record_custody_event(
+            supabase,
+            vehicle_id=saved_vehicle_id,
+            vin=vin,
+            organization_id=valid_org_uuid,
+            source="fleetio_sync",
+            event_type="asset_linked",
+            external_ref=f"Asset #{fleetio_veh_id}",
+            title=f"Linked to Fleetio Asset #{fleetio_veh_id}",
+            detail="Duplicate-safe VIN check matched/provisioned asset in Fleetio REST API.",
+            compliance_status=compliance_status,
+            punitive_exposure=punitive_exposure,
+            meter_reading=meter_reading,
+            source_timestamp=sync_started_iso,
+            raw_payload={"fleetio_vehicle_id": fleetio_veh_id, "vin": vin},
+        )
+
+    if has_defect:
+        _record_custody_event(
+            supabase,
+            vehicle_id=saved_vehicle_id,
+            vin=vin,
+            organization_id=valid_org_uuid,
+            source="nhtsa_feed",
+            event_type="nhtsa_matched",
+            external_ref=campaign_number,
+            title=f"Federal NHTSA Defect Matched ({campaign_number})",
+            detail=defect_summary,
+            compliance_status=compliance_status,
+            punitive_exposure=punitive_exposure,
+            meter_reading=meter_reading,
+            source_timestamp=sync_started_iso,
+            raw_payload={"campaign_number": campaign_number, "component": component_display},
+        )
+
+    if wo_created_now and fleetio_wo_id:
+        _record_custody_event(
+            supabase,
+            vehicle_id=saved_vehicle_id,
+            vin=vin,
+            organization_id=valid_org_uuid,
+            source="fleetio_sync",
+            event_type="wo_created",
+            external_ref=fleetio_wo_id,
+            title=f"Fleetio Work Order Created ({fleetio_wo_id})",
+            detail=remedy_logistics,
+            compliance_status=compliance_status,
+            punitive_exposure=punitive_exposure,
+            meter_reading=meter_reading,
+            source_timestamp=sync_started_iso,
+            raw_payload={"fleetio_work_order_id": fleetio_wo_external_id, "work_order_id": fleetio_wo_id},
+        )
+
+    if compliance_status == "CLEARED":
+        _record_custody_event(
+            supabase,
+            vehicle_id=saved_vehicle_id,
+            vin=vin,
+            organization_id=valid_org_uuid,
+            source="fleetio_sync",
+            event_type="custody_verified",
+            external_ref=fleetio_wo_id or (f"Issue #{closed_issue_match.get('id')}" if closed_issue_match else campaign_number),
+            title="Custody Verified • $0 Punitive Exposure",
+            detail=remedy_logistics,
+            compliance_status="CLEARED",
+            punitive_exposure=0,
+            meter_reading=meter_reading,
+            source_timestamp=sync_started_iso,
+            raw_payload={"vin": vin, "remedy_logistics": remedy_logistics},
         )
 
     return vehicle_data
@@ -936,6 +1098,7 @@ async def dispatch_single_fleetio_work_order(payload: FleetioDispatchWoRequest):
     )
 
     supabase = get_supabase_client()
+    dispatch_ts = _utc_now_iso()
     _execute_with_retry(
         lambda: supabase.table("monitored_vehicles").update({
             "fleetio_vehicle_id": fleetio_veh_id,
@@ -945,8 +1108,23 @@ async def dispatch_single_fleetio_work_order(payload: FleetioDispatchWoRequest):
             "punitive_exposure": 0,
             "work_order_id": wo_label,
             "remedy_logistics": f"In Shop Custody • Dispatched to Fleetio ({wo_label})",
-            "updated_at": _utc_now_iso(),
+            "updated_at": dispatch_ts,
         }).eq("vin", clean_vin)
+    )
+
+    _record_custody_event(
+        supabase,
+        vin=clean_vin,
+        organization_id=payload.organization_id,
+        source="fleetio_sync",
+        event_type="wo_created",
+        external_ref=wo_label,
+        title=f"Fleetio Work Order Created ({wo_label})",
+        detail=f"In Shop Custody • Dispatched to Fleetio ({wo_label})",
+        compliance_status="SCHEDULED",
+        punitive_exposure=0,
+        source_timestamp=dispatch_ts,
+        raw_payload={"fleetio_vehicle_id": fleetio_veh_id, "fleetio_work_order_id": wo_external_id, "work_order_id": wo_label},
     )
 
     return {
@@ -1014,6 +1192,8 @@ async def fleetio_webhook_listener(request: Request, background_tasks: Backgroun
         payload = json.loads(raw_body.decode("utf-8"))
         event_type = str(payload.get("event") or "").lower()
         data = payload.get("payload") or payload.get("data") or payload
+        webhook_id = str(payload.get("id") or "").strip() or None
+        webhook_ts = payload.get("timestamp") or (data.get("updated_at") if isinstance(data, dict) else None) or _utc_now_iso()
         supabase = get_supabase_client()
 
         delivery_id = (
@@ -1095,14 +1275,15 @@ async def fleetio_webhook_listener(request: Request, background_tasks: Backgroun
                         )
                     )
 
+                remedy_text = (
+                    f"Resolved in Fleetio (Issue #{issue_id})"
+                    if is_issue_resolved
+                    else f"Closed in Fleetio (Issue #{issue_id})"
+                )
                 update_payload = {
                     "compliance_status": "CLEARED",
                     "punitive_exposure": 0,
-                    "remedy_logistics": (
-                        f"Resolved in Fleetio (Issue #{issue_id})"
-                        if is_issue_resolved
-                        else f"Closed in Fleetio (Issue #{issue_id})"
-                    ),
+                    "remedy_logistics": remedy_text,
                     "updated_at": _utc_now_iso(),
                 }
 
@@ -1126,6 +1307,26 @@ async def fleetio_webhook_listener(request: Request, background_tasks: Backgroun
                         return q.eq("organization_id", valid_org_uuid) if valid_org_uuid else q
                     fallback_res = _execute_with_retry(_q_by_name)
                     updated_rows = len(fallback_res.data or [])
+                    if fallback_res.data:
+                        res_veh = fallback_res
+
+                for row in (res_veh.data or []) if res_veh else []:
+                    _record_custody_event(
+                        supabase,
+                        vehicle_id=str(row.get("id") or ""),
+                        vin=str(row.get("vin") or ""),
+                        organization_id=valid_org_uuid,
+                        source="fleetio_webhook",
+                        event_type="issue_closed",
+                        external_event_id=webhook_id or delivery_id or None,
+                        external_ref=f"Issue #{issue_id}" if issue_id else None,
+                        title=f"Fleetio Issue Closed (#{issue_id})" if issue_id else "Fleetio Issue Closed",
+                        detail=remedy_text,
+                        compliance_status="CLEARED",
+                        punitive_exposure=0,
+                        source_timestamp=webhook_ts,
+                        raw_payload=payload,
+                    )
 
                 if updated_rows == 0:
                     logger.warning(
@@ -1135,10 +1336,11 @@ async def fleetio_webhook_listener(request: Request, background_tasks: Backgroun
                 return {"received": True, "action": "issue_cleared", "updated_rows": updated_rows}
 
             if event_type == "issue_updated" and issue_state == "open":
+                reopen_text = f"Reopened in Fleetio (Issue #{issue_id})"
                 reopen_payload = {
                     "compliance_status": "OPEN",
                     "punitive_exposure": 250000,
-                    "remedy_logistics": f"Reopened in Fleetio (Issue #{issue_id})",
+                    "remedy_logistics": reopen_text,
                     "updated_at": _utc_now_iso(),
                 }
                 if issue_id:
@@ -1162,6 +1364,26 @@ async def fleetio_webhook_listener(request: Request, background_tasks: Backgroun
                         return q.eq("organization_id", valid_org_uuid) if valid_org_uuid else q
                     fallback_res = _execute_with_retry(_q_reopen_name)
                     updated_rows = len(fallback_res.data or [])
+                    if fallback_res.data:
+                        res_veh = fallback_res
+
+                for row in (res_veh.data or []) if res_veh else []:
+                    _record_custody_event(
+                        supabase,
+                        vehicle_id=str(row.get("id") or ""),
+                        vin=str(row.get("vin") or ""),
+                        organization_id=valid_org_uuid,
+                        source="fleetio_webhook",
+                        event_type="issue_reopened",
+                        external_event_id=webhook_id or delivery_id or None,
+                        external_ref=f"Issue #{issue_id}" if issue_id else None,
+                        title=f"Fleetio Issue Reopened (#{issue_id})" if issue_id else "Fleetio Issue Reopened",
+                        detail=reopen_text,
+                        compliance_status="OPEN",
+                        punitive_exposure=250000,
+                        source_timestamp=webhook_ts,
+                        raw_payload=payload,
+                    )
 
                 return {"received": True, "action": "issue_reopened", "updated_rows": updated_rows}
 
@@ -1206,14 +1428,12 @@ async def fleetio_webhook_listener(request: Request, background_tasks: Backgroun
             veh_name = str(data.get("vehicle_name") or "").strip()
 
             if is_completed and (wo_identifier or veh_id):
+                wo_label = f"WO #{wo_identifier}" if wo_identifier else "Fleetio WO"
+                remedy_text = f"Completed in Fleetio ({wo_label})"
                 update_payload = {
                     "compliance_status": "CLEARED",
                     "punitive_exposure": 0,
-                    "remedy_logistics": (
-                        f"Completed in Fleetio (WO #{wo_identifier})"
-                        if wo_identifier
-                        else "Completed in Fleetio"
-                    ),
+                    "remedy_logistics": remedy_text,
                     "updated_at": _utc_now_iso(),
                 }
                 ending_meter = (
@@ -1221,9 +1441,11 @@ async def fleetio_webhook_listener(request: Request, background_tasks: Backgroun
                     if isinstance(data.get("ending_meter_entry"), dict)
                     else None
                 )
+                parsed_ending_meter: Optional[float] = None
                 if ending_meter is not None:
                     try:
-                        update_payload["fleetio_meter_reading"] = float(ending_meter)
+                        parsed_ending_meter = float(ending_meter)
+                        update_payload["fleetio_meter_reading"] = parsed_ending_meter
                     except (ValueError, TypeError):
                         pass
 
@@ -1243,6 +1465,26 @@ async def fleetio_webhook_listener(request: Request, background_tasks: Backgroun
                     res_wo = _execute_with_retry(_q_wo_label)
 
                 updated_rows = len(res_wo.data or []) if res_wo else 0
+                wo_ts = data.get("completed_at") or webhook_ts
+                for row in (res_wo.data or []) if res_wo else []:
+                    _record_custody_event(
+                        supabase,
+                        vehicle_id=str(row.get("id") or ""),
+                        vin=str(row.get("vin") or ""),
+                        organization_id=valid_org_uuid,
+                        source="fleetio_webhook",
+                        event_type="wo_completed",
+                        external_event_id=webhook_id or delivery_id or None,
+                        external_ref=wo_label,
+                        title=f"Fleetio Work Order Completed ({wo_label})",
+                        detail=remedy_text,
+                        compliance_status="CLEARED",
+                        punitive_exposure=0,
+                        meter_reading=parsed_ending_meter,
+                        source_timestamp=wo_ts,
+                        raw_payload=payload,
+                    )
+
                 if updated_rows == 0:
                     logger.warning(
                         f"Fleetio WO closeout matched 0 monitored_vehicles rows: wo={wo_identifier}, veh_id={veh_id}, veh_name={veh_name}, org={valid_org_uuid}"
