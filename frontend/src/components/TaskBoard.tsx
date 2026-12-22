@@ -100,7 +100,7 @@ interface IngestionJobTracker {
 const CAMPAIGN_G_ID = 'campaign_g_warm_brokers_pilot';
 
 const FLEETIO_ACCOUNT_SLUG =
-  import.meta.env.VITE_FLEETIO_ACCOUNT_TOKEN || '0827581100';
+  import.meta.env.VITE_FLEETIO_ACCOUNT_TOKEN || 'f4b32bc5ea';
 
 const PAGE_SIZE = 15;
 const FREE_SANDBOX_VIN_CAP = 5;
@@ -770,6 +770,18 @@ const formatWorkOrderBadge = (woId?: string | null): string => {
   return cleaned ? `WO #${cleaned}` : '';
 };
 
+const extractFleetioWorkOrderId = (vehicle?: MonitoredVehicle): string => {
+  const explicitUrl = (vehicle?.fleetio_wo_url || '').trim();
+  const urlMatch = explicitUrl.match(/\/work_orders\/(\d+)(?:[/?#]|$)/i);
+  if (urlMatch?.[1]) return urlMatch[1];
+
+  const rawWo = String(vehicle?.work_order_id || '').trim();
+  if (/^fleetio[-_]?wo[-_:]?\d+$/i.test(rawWo)) {
+    return rawWo.replace(/\D+/g, '');
+  }
+  return '';
+};
+
 const getAdjacentVehicleId = (
   list: MonitoredVehicle[],
   currentId: string | null | undefined,
@@ -804,7 +816,9 @@ const mapSupabaseVehicleRow = (
       : 'CLEARED';
 
   const woRaw = item.work_order_id || existing?.work_order_id || '';
-  const woNum = String(item.fleetio_work_order_id || woRaw).replace(/[^0-9]/g, '');
+  const woNum = String(item.fleetio_work_order_id || '').replace(/[^0-9]/g, '');
+  const explicitWoUrl = (item.fleetio_wo_url || item.fleetio_work_order_url || '').trim();
+  const hasVerifiedWoUrl = /\/work_orders\/\d+/i.test(explicitWoUrl);
   const issueId = item.fleetio_issue_id
     ? String(item.fleetio_issue_id)
     : existing?.fleetio_issue_id;
@@ -858,11 +872,11 @@ const mapSupabaseVehicleRow = (
         ? 'Exposed • Shop Work Order Needed'
         : 'Custody Verified • Audit Ready'),
     work_order_id: woRaw || undefined,
-    fleetio_wo_url:
-      item.fleetio_wo_url ||
-      item.fleetio_work_order_url ||
-      existing?.fleetio_wo_url ||
-      (woNum ? `https://secure.fleetio.com/${slug}/work_orders/${woNum}` : undefined),
+    fleetio_wo_url: hasVerifiedWoUrl
+      ? explicitWoUrl
+      : woNum
+      ? `https://secure.fleetio.com/${slug}/work_orders/${woNum}`
+      : existing?.fleetio_wo_url,
     audit_trail: existing?.audit_trail,
   };
 };
@@ -1232,6 +1246,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     connected: boolean;
     mode: string | null;
     organization_id?: string;
+    account_url_token?: string;
   }>({ connected: false, mode: null });
   const [isSyncingFleetio, setIsSyncingFleetio] = useState(false);
 
@@ -1305,58 +1320,65 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
   const getActiveFleetioSlug = useCallback(() => {
     return (
+      fleetioStatus.account_url_token ||
       localStorage.getItem('fleetio_account_token') ||
-      FLEETIO_ACCOUNT_SLUG ||
-      'f4b32bc5ea'
+      FLEETIO_ACCOUNT_SLUG
     );
-  }, []);
+  }, [fleetioStatus.account_url_token]);
 
   const resolveFleetioActionTarget = useCallback(
     (vehicle?: MonitoredVehicle): {
       href: string;
       label: string;
-      kind: 'work_order' | 'issue' | 'fallback';
+      kind: 'work_order' | 'issue' | 'vehicle' | 'fallback';
+      hasVerifiedRecord: boolean;
     } => {
       const slug = getActiveFleetioSlug();
-      const formattedWo = formatWorkOrderBadge(vehicle?.work_order_id);
+      const woId = extractFleetioWorkOrderId(vehicle);
+      const issueId = String(vehicle?.fleetio_issue_id || '').replace(/\D+/g, '');
+      const vehicleId = String(vehicle?.fleetio_vehicle_id || '').replace(/\D+/g, '');
 
-      if (vehicle?.fleetio_wo_url) {
+      if (woId) {
         return {
-          href: vehicle.fleetio_wo_url,
-          label: `Open ${formattedWo || 'WO'} in Fleetio`,
+          href: `https://secure.fleetio.com/${slug}/work_orders/${woId}`,
+          label: `Open WO #${woId} in Fleetio`,
           kind: 'work_order',
-        };
-      }
-
-      const woDigits = String(vehicle?.work_order_id || '').replace(/[^0-9]/g, '');
-      if (woDigits) {
-        return {
-          href: `https://secure.fleetio.com/${slug}/work_orders/${woDigits}`,
-          label: `Open ${formattedWo || `WO #${woDigits}`} in Fleetio`,
-          kind: 'work_order',
+          hasVerifiedRecord: true,
         };
       }
 
       if (vehicle?.fleetio_issue_url) {
         return {
           href: vehicle.fleetio_issue_url,
-          label: `Open Issue #${vehicle.fleetio_issue_id || '33'} in Fleetio`,
+          label: `Open Issue #${issueId || '33'} in Fleetio`,
           kind: 'issue',
+          hasVerifiedRecord: true,
         };
       }
 
-      if (vehicle?.fleetio_issue_id) {
+      if (issueId) {
         return {
-          href: `https://secure.fleetio.com/${slug}/issues/${vehicle.fleetio_issue_id}`,
-          label: `Open Issue #${vehicle.fleetio_issue_id} in Fleetio`,
+          href: `https://secure.fleetio.com/${slug}/issues/${issueId}`,
+          label: `Open Issue #${issueId} in Fleetio`,
           kind: 'issue',
+          hasVerifiedRecord: true,
+        };
+      }
+
+      if (vehicleId) {
+        return {
+          href: `https://secure.fleetio.com/${slug}/vehicles/${vehicleId}`,
+          label: `Open Asset #${vehicleId} in Fleetio`,
+          kind: 'vehicle',
+          hasVerifiedRecord: true,
         };
       }
 
       return {
-        href: `https://secure.fleetio.com/${slug}/work_orders`,
-        label: `Open ${formattedWo || 'Work Orders'} in Fleetio`,
+        href: `https://secure.fleetio.com/${slug}/issues`,
+        label: 'Open Issues in Fleetio',
         kind: 'fallback',
+        hasVerifiedRecord: false,
       };
     },
     [getActiveFleetioSlug]
@@ -1385,6 +1407,9 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         );
         if (res.ok && isMountedRef.current) {
           const data = await res.json();
+          if (data?.account_url_token) {
+            localStorage.setItem('fleetio_account_token', String(data.account_url_token));
+          }
           setFleetioStatus(data);
         }
       } catch (err) {
@@ -1653,9 +1678,13 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     const params = new URLSearchParams(window.location.search);
     const fleetioParam = params.get('fleetio');
     const returnedOrg = params.get('org');
+    const returnedToken = params.get('account_url_token');
 
     if (returnedOrg && isValidUuid(returnedOrg)) {
       localStorage.setItem('fleetio_org_id', returnedOrg);
+    }
+    if (returnedToken) {
+      localStorage.setItem('fleetio_account_token', returnedToken);
     }
 
     let timer: number | undefined;
@@ -1670,6 +1699,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         connected: true,
         mode: 'oauth',
         organization_id: orgId,
+        account_url_token: returnedToken || localStorage.getItem('fleetio_account_token') || undefined,
       });
       lastStatusCheckRef.current = { orgId, checkedAt: Date.now() };
       trackAction('fleet', 'fleetio_oauth_connected', {
@@ -1680,6 +1710,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       const cleanUrl = new URL(window.location.href);
       cleanUrl.searchParams.delete('fleetio');
       cleanUrl.searchParams.delete('org');
+      cleanUrl.searchParams.delete('account_url_token');
       window.history.replaceState({}, '', cleanUrl.toString());
 
       timer = window.setTimeout(() => {
@@ -1964,12 +1995,14 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       });
 
       let assignedWoId = formatWorkOrderBadge(String(Math.floor(100 + Math.random() * 899)));
-      let assignedWoUrl = `https://secure.fleetio.com/${slug}/work_orders`;
+      let assignedWoUrl: string | undefined;
 
       if (res.ok) {
         const data = await res.json().catch(() => ({}));
         if (data.work_order_id) assignedWoId = formatWorkOrderBadge(data.work_order_id);
-        if (data.fleetio_wo_url) assignedWoUrl = data.fleetio_wo_url;
+        if (data.fleetio_wo_url && /\/work_orders\/\d+/i.test(String(data.fleetio_wo_url))) {
+          assignedWoUrl = String(data.fleetio_wo_url);
+        }
       }
 
       const nowStamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -1983,7 +2016,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             compliance_status: 'SCHEDULED',
             punitive_exposure: 0,
             work_order_id: assignedWoId,
-            fleetio_wo_url: assignedWoUrl,
+            fleetio_wo_url: assignedWoUrl || v.fleetio_wo_url,
             remedy_logistics: `In Shop Custody • Dispatched to Fleetio (${formatWorkOrderBadge(assignedWoId)})`,
             ecosystem_feeds: Array.from(
               new Set([...(v.ecosystem_feeds || ['NHTSA']), 'FLEETIO WO'])
@@ -2020,11 +2053,16 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   ) => {
     const target = resolveFleetioActionTarget(vehicle);
     const formattedWo = formatWorkOrderBadge(vehicle.work_order_id);
-    const hasFleetioRecord = Boolean(
-      formattedWo || vehicle.fleetio_issue_id || vehicle.fleetio_issue_url
-    );
+    const hasFleetioRecord = target.hasVerifiedRecord;
 
     if (hasFleetioRecord && isPaidFleet) {
+      const compactLabel =
+        target.kind === 'work_order'
+          ? `${target.label.replace('Open ', '').replace(' in Fleetio', '')} ↗`
+          : target.kind === 'issue'
+          ? `Issue #${vehicle.fleetio_issue_id || '33'} ↗`
+          : `Asset #${vehicle.fleetio_vehicle_id || ''} ↗`;
+
       return (
         <a
           href={target.href}
@@ -2046,20 +2084,27 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               ? 'px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-cyan-300 rounded text-[11px] font-mono border border-slate-700 transition'
               : 'inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-cyan-300 rounded-lg text-xs font-mono border border-slate-700 transition'
           }
-          title="Open in Fleetio — resolving or completing closes exposure automatically"
+          title={
+            target.kind === 'work_order'
+              ? 'Open Work Order in Fleetio — completing closes exposure automatically'
+              : target.kind === 'issue'
+              ? 'Open Issue in Fleetio (no linked Work Order ID yet)'
+              : 'Open Vehicle Asset in Fleetio'
+          }
         >
-          <span>
-            {source === 'table_row' && formattedWo ? `${formattedWo} ↗` : target.label}
-          </span>
+          <span>{source === 'table_row' ? compactLabel : target.label}</span>
           {source !== 'table_row' && <ExternalLink className="w-3.5 h-3.5" />}
         </a>
       );
     }
 
-    if (hasFleetioRecord) {
-      const unlockLabel = formattedWo
-        ? `Unlock ${formattedWo} in Fleetio →`
-        : 'Unlock Fleetio Record →';
+    if (hasFleetioRecord || formattedWo) {
+      const unlockLabel =
+        target.kind === 'work_order'
+          ? `Unlock ${target.label.replace('Open ', '').replace(' in Fleetio', '')} →`
+          : target.kind === 'issue'
+          ? 'Unlock Fleetio Issue →'
+          : 'Unlock Fleetio Record →';
 
       return (
         <button
