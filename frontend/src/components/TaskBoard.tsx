@@ -1339,6 +1339,10 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   const [priorityFilter, setPriorityFilter] = useState<'ALL' | 'CRITICAL_MOVING' | 'STALE_14D' | 'OPEN_ONLY'>('ALL');
   const [selectedTerminal, setSelectedTerminal] = useState<string>('ALL');
   const [currentPage, setCurrentPage] = useState<number>(1);
+  const [sortColumn, setSortColumn] = useState<
+    'unit' | 'priority' | 'campaign' | 'vehicle' | 'remedy' | 'state' | null
+  >(null);
+  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
   const [syncingVin, setSyncingVin] = useState<string | null>(null);
   const [dispatchingVin, setDispatchingVin] = useState<string | null>(null);
   const [selectedAuditVehicleId, setSelectedAuditVehicleId] = useState<string | null>(null);
@@ -2409,7 +2413,47 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       return matchesSearch && matchesStatus && matchesTerminal && matchesPriority;
     });
 
+    const dir = sortDirection === 'asc' ? 1 : -1;
+    const statusWeight = { CLEARED: 0, SCHEDULED: 1, OPEN: 2 };
+
     return [...matches].sort((a, b) => {
+      if (sortColumn) {
+        let cmp = 0;
+        if (sortColumn === 'unit') {
+          cmp = String(a.unit_number || a.vin || '').localeCompare(
+            String(b.unit_number || b.vin || ''),
+            undefined,
+            { numeric: true, sensitivity: 'base' }
+          );
+        } else if (sortColumn === 'priority') {
+          cmp = computeVehiclePriority(a).score - computeVehiclePriority(b).score;
+        } else if (sortColumn === 'campaign') {
+          cmp = String(a.safety_recall_details || a.campaign_id || '').localeCompare(
+            String(b.safety_recall_details || b.campaign_id || ''),
+            undefined,
+            { sensitivity: 'base' }
+          );
+        } else if (sortColumn === 'vehicle') {
+          cmp = `${a.make} ${a.model} ${a.year}`.localeCompare(
+            `${b.make} ${b.model} ${b.year}`,
+            undefined,
+            { numeric: true, sensitivity: 'base' }
+          );
+        } else if (sortColumn === 'remedy') {
+          cmp = String(a.remedy_logistics || a.work_order_id || '').localeCompare(
+            String(b.remedy_logistics || b.work_order_id || ''),
+            undefined,
+            { sensitivity: 'base' }
+          );
+        } else if (sortColumn === 'state') {
+          const expDiff =
+            (statusWeight[a.compliance_status] * 1_000_000 + Number(a.punitive_exposure || 0)) -
+            (statusWeight[b.compliance_status] * 1_000_000 + Number(b.punitive_exposure || 0));
+          cmp = expDiff;
+        }
+        if (cmp !== 0) return cmp * dir;
+      }
+
       const aNew = recentlySyncedVins.has(a.vin.toUpperCase()) ? 1 : 0;
       const bNew = recentlySyncedVins.has(b.vin.toUpperCase()) ? 1 : 0;
       if (aNew !== bNew) return bNew - aNew;
@@ -2426,7 +2470,16 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
       return Number(b.miles_since_detection || 0) - Number(a.miles_since_detection || 0);
     });
-  }, [vehicles, searchQuery, statusFilter, selectedTerminal, priorityFilter, recentlySyncedVins]);
+  }, [
+    vehicles,
+    searchQuery,
+    statusFilter,
+    selectedTerminal,
+    priorityFilter,
+    recentlySyncedVins,
+    sortColumn,
+    sortDirection,
+  ]);
 
   useEffect(() => {
     const targetVin =
@@ -3084,6 +3137,21 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       rosterTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   };
+
+  const handleToggleSort = useCallback(
+    (column: 'unit' | 'priority' | 'campaign' | 'vehicle' | 'remedy' | 'state') => {
+      setSortColumn((prevCol) => {
+        if (prevCol === column) {
+          setSortDirection((prevDir) => (prevDir === 'asc' ? 'desc' : 'asc'));
+          return prevCol;
+        }
+        setSortDirection(column === 'priority' || column === 'state' ? 'desc' : 'asc');
+        return column;
+      });
+      setCurrentPage(1);
+    },
+    []
+  );
 
   return (
     <div className="w-full text-slate-100 font-sans space-y-5">
@@ -3924,9 +3992,23 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             All Open Recalls ({priorityCounts.openOnly})
           </button>
         </div>
-        <span className="text-[10px] text-slate-400">
-          Ranked by motion, post-notice miles, open days &amp; recall severity
-        </span>
+        <div className="flex items-center gap-2">
+          {sortColumn && (
+            <button
+              type="button"
+              onClick={() => {
+                setSortColumn(null);
+                setSortDirection('asc');
+              }}
+              className="px-2 py-0.5 rounded bg-cyan-950/80 hover:bg-cyan-900 text-cyan-300 border border-cyan-700/60 text-[10px] cursor-pointer"
+            >
+              Clear Sort ({sortColumn} {sortDirection === 'asc' ? '▲' : '▼'}) ✕
+            </button>
+          )}
+          <span className="text-[10px] text-slate-400">
+            Click headers to sort • Ranked by motion, miles &amp; recall severity
+          </span>
+        </div>
       </div>
 
       {/* Control Bar: Search + Terminal Selector + Status Tabs */}
@@ -4224,14 +4306,46 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
           <table className="w-full text-left text-xs border-collapse">
             <thead>
               <tr className="bg-slate-950/80 border-b border-slate-800 text-[10px] uppercase font-mono tracking-wider text-slate-400">
-                <th className="py-3.5 px-4 font-bold">Unit / VIN / Telemetry</th>
-                <th className="py-3.5 px-4 font-bold">Priority</th>
-                <th className="py-3.5 px-4 font-bold">Custody Audit</th>
-                <th className="py-3.5 px-4 font-bold">Recall Campaign</th>
-                <th className="py-3.5 px-4 font-bold">Vehicle</th>
-                <th className="py-3.5 px-4 font-bold">Remedy &amp; WO Trail</th>
-                <th className="py-3.5 px-4 font-bold">State &amp; Exposure</th>
-                <th className="py-3.5 px-4 font-bold text-right">Dispatch</th>
+                {(
+                  [
+                    { key: 'unit', label: 'Unit / VIN', align: 'left' },
+                    { key: 'priority', label: 'Priority', align: 'left' },
+                    { key: null, label: 'Custody Audit', align: 'left' },
+                    { key: 'campaign', label: 'Recall Campaign', align: 'left' },
+                    { key: 'vehicle', label: 'Vehicle', align: 'left' },
+                    { key: 'remedy', label: 'Remedy & WO', align: 'left' },
+                    { key: 'state', label: 'State', align: 'left' },
+                    { key: null, label: 'Dispatch', align: 'right' },
+                  ] as const
+                ).map((col) => {
+                  const isSorted = col.key && sortColumn === col.key;
+                  return (
+                    <th
+                      key={col.label}
+                      className={`py-3 px-3 font-bold whitespace-nowrap ${
+                        col.align === 'right' ? 'text-right' : 'text-left'
+                      }`}
+                    >
+                      {col.key ? (
+                        <button
+                          type="button"
+                          onClick={() => handleToggleSort(col.key!)}
+                          className={`inline-flex items-center gap-1 cursor-pointer transition hover:text-cyan-300 ${
+  (col.align as string) === 'right' ? 'flex-row-reverse' : ''
+} ${isSorted ? 'text-cyan-300' : 'text-slate-400'}`}
+                          title={`Sort by ${col.label}`}
+                        >
+                          <span>{col.label}</span>
+                          <span className="text-[9px] opacity-80">
+                            {isSorted ? (sortDirection === 'asc' ? '▲' : '▼') : '⇅'}
+                          </span>
+                        </button>
+                      ) : (
+                        <span>{col.label}</span>
+                      )}
+                    </th>
+                  );
+                })}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60 font-sans">
@@ -4268,7 +4382,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                           : 'hover:bg-slate-800/40'
                       }`}
                     >
-                      <td className="py-4 px-4 whitespace-nowrap">
+                      <td className="py-3 px-3 whitespace-nowrap">
                         <div className="flex items-center gap-2">
                           <span className="font-bold text-white font-mono text-xs">
                             {vehicle.unit_number || 'UNIT-UNASSIGNED'}
@@ -4311,7 +4425,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                         </div>
                       </td>
 
-                      <td className="py-4 px-4 whitespace-nowrap">
+                      <td className="py-3 px-3 whitespace-nowrap">
                         <span
                           className={`inline-flex items-center px-2 py-0.5 rounded text-[9px] font-mono font-bold border ${
                             vehicle.compliance_status !== 'OPEN'
@@ -4331,7 +4445,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                       </td>
 
                       <td
-                        className="py-4 px-4 whitespace-nowrap"
+                        className="py-3 px-3 whitespace-nowrap"
                         onClick={(e) => e.stopPropagation()}
                       >
                         <button
@@ -4364,7 +4478,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                         </div>
                       </td>
 
-                      <td className="py-4 px-4 max-w-xs">
+                      <td className="py-3 px-3 max-w-[220px]">
                         <div
                           className={`font-bold font-mono text-xs leading-snug ${
                             vehicle.compliance_status === 'OPEN'
@@ -4385,7 +4499,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                         </div>
                       </td>
 
-                      <td className="py-4 px-4 whitespace-nowrap">
+                      <td className="py-3 px-3 whitespace-nowrap">
                         <div className="font-bold text-slate-200 uppercase text-xs">
                           {vehicle.make}
                         </div>
@@ -4399,7 +4513,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                         )}
                       </td>
 
-                      <td className="py-4 px-4 whitespace-nowrap text-xs text-slate-300">
+                      <td className="py-3 px-3 text-xs text-slate-300 max-w-[200px]">
                         <div>{sanitizeCustodyText(vehicle.remedy_logistics)}</div>
                         {hasExposureMetrics && (
                           <div className="text-[10px] font-mono text-amber-300 mt-1">
@@ -4409,7 +4523,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                         )}
                       </td>
 
-                      <td className="py-4 px-4 whitespace-nowrap">
+                      <td className="py-3 px-3 whitespace-nowrap">
                         {vehicle.compliance_status === 'OPEN' && (
                           <div>
                             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-bold font-mono bg-red-950/80 text-red-400 border border-red-800">
@@ -4443,7 +4557,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                       </td>
 
                       <td
-                        className="py-4 px-4 whitespace-nowrap text-right"
+                        className="py-3 px-3 whitespace-nowrap text-right sticky right-0 bg-slate-900/95 border-l border-slate-800/80"
                         onClick={(e) => e.stopPropagation()}
                       >
                         <div className="flex items-center justify-end gap-2">
