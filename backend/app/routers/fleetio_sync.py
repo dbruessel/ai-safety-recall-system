@@ -48,6 +48,12 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _format_wo_label(raw_number: Optional[Any], fallback_id: Optional[Any] = None) -> Optional[str]:
+    candidate = str(raw_number if raw_number not in (None, "") else (fallback_id or "")).strip()
+    cleaned = re.sub(r"^(?:wo\s*#*\s*|#+)+", "", candidate, flags=re.I).strip()
+    return f"WO #{cleaned}" if cleaned else None
+
+
 def _is_duplicate_webhook(key: str) -> bool:
     now = time.monotonic()
     expired = [k for k, ts in _RECENT_WEBHOOK_KEYS.items() if now - ts > _WEBHOOK_DEDUP_TTL_SECONDS]
@@ -443,9 +449,8 @@ def audit_and_persist_single_vehicle(
         existing_wos = fleetio.get_vehicle_work_orders(fleetio_veh_id)
         if existing_wos:
             latest_wo = existing_wos[0]
-            wo_num = str(latest_wo.get("number") or latest_wo.get("id"))
-            fleetio_wo_external_id = str(latest_wo.get("id") or "")
-            fleetio_wo_id = f"WO #{wo_num}"
+            fleetio_wo_external_id = str(latest_wo.get("id") or "").strip()
+            fleetio_wo_id = _format_wo_label(latest_wo.get("number"), fleetio_wo_external_id)
             if fleetio_wo_external_id:
                 fleetio_wo_url = f"https://secure.fleetio.com/{fleetio.account_token}/work_orders/{fleetio_wo_external_id}"
 
@@ -461,8 +466,8 @@ def audit_and_persist_single_vehicle(
         try:
             wo_res = fleetio.create_work_order(fleetio_veh_id, primary_recall, vin=vin)
             if wo_res:
-                fleetio_wo_external_id = str(wo_res.get("id") or "")
-                fleetio_wo_id = f"WO #{wo_res.get('number', wo_res.get('id'))}"
+                fleetio_wo_external_id = str(wo_res.get("id") or "").strip()
+                fleetio_wo_id = _format_wo_label(wo_res.get("number"), fleetio_wo_external_id)
                 fleetio_wo_url = wo_res.get("url") or (
                     f"https://secure.fleetio.com/{fleetio.account_token}/work_orders/{fleetio_wo_external_id}"
                     if fleetio_wo_external_id
@@ -849,7 +854,7 @@ async def dispatch_single_fleetio_work_order(payload: FleetioDispatchWoRequest):
 
     fleetio.create_safety_recall_issue(fleetio_veh_id, recall_payload)
     wo_external_id = str(wo_res.get("id") or "").strip()
-    wo_label = f"WO #{wo_res.get('number', wo_external_id)}"
+    wo_label = _format_wo_label(wo_res.get("number"), wo_external_id) or f"WO #{wo_external_id}"
     wo_url = wo_res.get("url") or (
         f"https://secure.fleetio.com/{fleetio.account_token}/work_orders/{wo_external_id}"
         if wo_external_id
