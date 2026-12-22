@@ -4464,11 +4464,16 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                           <span>Audit Ledger</span>
                         </button>
                         <div className="mt-1.5 flex flex-wrap gap-1 max-w-[170px]">
-                          {(vehicle.ecosystem_feeds || ['NHTSA', 'CUSTODY LOG']).slice(0, 2).map((feed) => (
+                          {(vehicle.fleetio_vehicle_id
+                            ? (vehicle.ecosystem_feeds || ['FLEETIO SYNCED', 'NHTSA'])
+                            : ['CSV-ONLY', 'UNLINKED']
+                          ).slice(0, 2).map((feed) => (
                             <span
                               key={feed}
                               className={`px-1.5 py-0.5 rounded text-[9px] font-bold font-mono border ${
-                                feed.includes('NHTSA') || feed.includes('VERIFIED')
+                                feed.includes('CSV-ONLY') || feed.includes('UNLINKED')
+                                  ? 'bg-amber-950/80 text-amber-300 border-amber-700/70'
+                                  : feed.includes('NHTSA') || feed.includes('VERIFIED')
                                   ? 'bg-emerald-950/80 text-emerald-300 border-emerald-800'
                                   : feed.includes('FLEETIO')
                                   ? 'bg-sky-950/80 text-sky-300 border-sky-800'
@@ -4517,7 +4522,11 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                       </td>
 
                       <td className="py-3 px-3 text-xs text-slate-300 max-w-[200px]">
-                        <div>{sanitizeCustodyText(vehicle.remedy_logistics)}</div>
+                        <div>
+                          {!vehicle.fleetio_vehicle_id && !vehicle.work_order_id && vehicle.compliance_status === 'OPEN'
+                            ? 'CSV-Only • Unlinked (Not in Fleetio)'
+                            : sanitizeCustodyText(vehicle.remedy_logistics)}
+                        </div>
                         {hasExposureMetrics && (
                           <div className="text-[10px] font-mono text-amber-300 mt-1">
                             +{(vehicle.miles_since_detection ?? 0).toLocaleString()} mi logged post-notice
