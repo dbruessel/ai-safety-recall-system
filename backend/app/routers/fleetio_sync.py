@@ -232,17 +232,22 @@ def _record_custody_event(
 
     try:
         if row["external_event_id"]:
-            _execute_with_retry(
-                lambda: supabase.table("custody_events").upsert(
-                    row,
-                    on_conflict="source,external_event_id",
-                    ignore_duplicates=True,
-                )
+            existing = _execute_with_retry(
+                lambda: supabase.table("custody_events")
+                .select("id")
+                .eq("source", source)
+                .eq("external_event_id", row["external_event_id"])
+                .limit(1)
             )
-        else:
-            _execute_with_retry(lambda: supabase.table("custody_events").insert(row))
+            if existing and existing.data:
+                return
+        _execute_with_retry(lambda: supabase.table("custody_events").insert(row))
     except Exception as e:
-        logger.warning(f"Failed to append custody_event for {clean_vin} ({event_type}): {e}")
+        err_str = str(e)
+        if "23505" in err_str or "duplicate key" in err_str.lower():
+            return
+        logger.error(f"Failed to append custody_event for {clean_vin} ({event_type}): {e}")
+        raise
 
 
 def _get_fleetio_webhook_secrets() -> List[str]:
@@ -1430,10 +1435,12 @@ async def fleetio_webhook_listener(request: Request, background_tasks: Backgroun
             if is_completed and (wo_identifier or veh_id):
                 wo_label = f"WO #{wo_identifier}" if wo_identifier else "Fleetio WO"
                 remedy_text = f"Completed in Fleetio ({wo_label})"
+                wo_ts = data.get("completed_at") or webhook_ts
                 update_payload = {
                     "compliance_status": "CLEARED",
                     "punitive_exposure": 0,
                     "remedy_logistics": remedy_text,
+                    "last_fleetio_sync_at": wo_ts or _utc_now_iso(),
                     "updated_at": _utc_now_iso(),
                 }
                 ending_meter = (
@@ -1465,7 +1472,6 @@ async def fleetio_webhook_listener(request: Request, background_tasks: Backgroun
                     res_wo = _execute_with_retry(_q_wo_label)
 
                 updated_rows = len(res_wo.data or []) if res_wo else 0
-                wo_ts = data.get("completed_at") or webhook_ts
                 for row in (res_wo.data or []) if res_wo else []:
                     _record_custody_event(
                         supabase,
@@ -1474,7 +1480,11 @@ async def fleetio_webhook_listener(request: Request, background_tasks: Backgroun
                         organization_id=valid_org_uuid,
                         source="fleetio_webhook",
                         event_type="wo_completed",
-                        external_event_id=webhook_id or delivery_id or None,
+                        external_event_id=(
+                            f"fleetio-webhook-{webhook_id}-wo_completed"
+                            if webhook_id
+                            else (delivery_id or None)
+                        ),
                         external_ref=wo_label,
                         title=f"Fleetio Work Order Completed ({wo_label})",
                         detail=remedy_text,
