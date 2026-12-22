@@ -27,6 +27,7 @@ import { StickyActivateBanner } from './StickyActivateBanner';
 export interface CustodyAuditEvent {
   id: string;
   timestamp: string;
+  event_type?: string | null;
   source_timestamp?: string | null;
   received_at?: string | null;
   external_event_id?: string | null;
@@ -1143,6 +1144,7 @@ const mapDbEventToAuditEvent = (row: CustodyEventRow): CustodyAuditEvent => {
   return {
     id: row.id,
     timestamp: formatCustodyTimestamp(effectiveTs),
+    event_type: row.event_type,
     source_timestamp: row.source_timestamp,
     received_at: row.received_at,
     external_event_id: row.external_event_id,
@@ -1157,6 +1159,38 @@ const mapDbEventToAuditEvent = (row: CustodyEventRow): CustodyAuditEvent => {
     source: sourceLabel,
   };
 };
+
+const CUSTODY_STAGE_RANK: Record<string, number> = {
+  asset_linked: 1,
+  nhtsa_matched: 2,
+  wo_created: 3,
+  issue_reopened: 3,
+  wo_completed: 4,
+  issue_closed: 4,
+  custody_verified: 5,
+};
+
+const sortCustodyRows = <
+  T extends {
+    id: string;
+    event_type?: string | null;
+    source_timestamp?: string | null;
+    received_at?: string | null;
+  }
+>(
+  rows: T[]
+): T[] =>
+  [...rows].sort((a, b) => {
+    const ta = new Date(a.source_timestamp || a.received_at || 0).getTime();
+    const tb = new Date(b.source_timestamp || b.received_at || 0).getTime();
+    if (ta !== tb) return ta - tb;
+
+    const ra = CUSTODY_STAGE_RANK[String(a.event_type || '').toLowerCase()] ?? 99;
+    const rb = CUSTODY_STAGE_RANK[String(b.event_type || '').toLowerCase()] ?? 99;
+    if (ra !== rb) return ra - rb;
+
+    return String(a.id).localeCompare(String(b.id));
+  });
 
 export const TaskBoard: React.FC<TaskBoardProps> = ({
   userCompany = 'Vanguard Freight Lines',
@@ -1382,11 +1416,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         .limit(100);
 
       if (!error && Array.isArray(data) && isMountedRef.current) {
-        const sorted = [...data].sort((a, b) => {
-          const ta = new Date(a.source_timestamp || a.received_at).getTime();
-          const tb = new Date(b.source_timestamp || b.received_at).getTime();
-          return ta - tb;
-        });
+        const sorted = sortCustodyRows(data as CustodyEventRow[]);
         setCustodyEventsByVin((prev) => ({
           ...prev,
           [cleanVin]: sorted.map(mapDbEventToAuditEvent),
@@ -2428,11 +2458,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
           setCustodyEventsByVin((prev) => {
             const existing = prev[cleanVin] || [];
             if (existing.some((e) => e.id === mapped.id)) return prev;
-            const merged = [...existing, mapped].sort((a, b) => {
-              const ta = new Date(a.source_timestamp || a.received_at || 0).getTime();
-              const tb = new Date(b.source_timestamp || b.received_at || 0).getTime();
-              return ta - tb;
-            });
+            const merged = sortCustodyRows([...existing, mapped]);
             return { ...prev, [cleanVin]: merged };
           });
         }
@@ -4198,13 +4224,13 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
           <table className="w-full text-left text-xs border-collapse">
             <thead>
               <tr className="bg-slate-950/80 border-b border-slate-800 text-[10px] uppercase font-mono tracking-wider text-slate-400">
-                <th className="py-3.5 px-4 font-bold">Vehicle / VIN / Telemetry</th>
-                <th className="py-3.5 px-4 font-bold">Make &amp; Model</th>
-                <th className="py-3.5 px-4 font-bold">Recall &amp; Custody Match</th>
-                <th className="py-3.5 px-4 font-bold">Custody Sources</th>
-                <th className="py-3.5 px-4 font-bold">Custody &amp; Remedy Trail</th>
-                <th className="py-3.5 px-4 font-bold">Custody State</th>
-                <th className="py-3.5 px-4 font-bold text-right">Action</th>
+                <th className="py-3.5 px-4 font-bold">Unit / VIN / Telemetry</th>
+                <th className="py-3.5 px-4 font-bold">Custody Audit</th>
+                <th className="py-3.5 px-4 font-bold">Vehicle</th>
+                <th className="py-3.5 px-4 font-bold">Recall &amp; Priority</th>
+                <th className="py-3.5 px-4 font-bold">Remedy &amp; WO Trail</th>
+                <th className="py-3.5 px-4 font-bold">State &amp; Exposure</th>
+                <th className="py-3.5 px-4 font-bold text-right">Dispatch</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60 font-sans">
@@ -4283,7 +4309,41 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                         </div>
                       </td>
 
-                      <td className="py-4 px-4 whitespace-nowrap">
+                      <td
+                        className="py-4 px-4 whitespace-nowrap"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedAuditVehicleId(vehicle.id);
+                            setIsDrawerOpen(true);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 border border-cyan-500/50 text-[11px] font-mono font-bold transition cursor-pointer shadow-sm"
+                          title="Open Immutable Chain-of-Custody Audit Drawer"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5 text-cyan-300" />
+                          <span>Audit Ledger</span>
+                        </button>
+                        <div className="mt-1.5 flex flex-wrap gap-1 max-w-[170px]">
+                          {(vehicle.ecosystem_feeds || ['NHTSA', 'CUSTODY LOG']).slice(0, 2).map((feed) => (
+                            <span
+                              key={feed}
+                              className={`px-1.5 py-0.5 rounded text-[9px] font-bold font-mono border ${
+                                feed.includes('NHTSA') || feed.includes('VERIFIED')
+                                  ? 'bg-emerald-950/80 text-emerald-300 border-emerald-800'
+                                  : feed.includes('FLEETIO')
+                                  ? 'bg-sky-950/80 text-sky-300 border-sky-800'
+                                  : 'bg-cyan-950/80 text-cyan-300 border-cyan-800'
+                              }`}
+                            >
+                              {feed}
+                            </span>
+                          ))}
+                        </div>
+                      </td>
+
+                                            <td className="py-4 px-4 whitespace-nowrap">
                         <div className="font-bold text-slate-200 uppercase text-xs">
                           {vehicle.make}
                         </div>
@@ -4336,25 +4396,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                             : vehicle.compliance_status === 'SCHEDULED'
                             ? 'Maintenance Handoff Active'
                             : 'Custody Verified • No Open Defect'}
-                        </div>
-                      </td>
-
-                      <td className="py-4 px-4 whitespace-nowrap">
-                        <div className="flex flex-wrap gap-1">
-                          {(vehicle.ecosystem_feeds || ['NHTSA', 'CUSTODY LOG']).map((feed) => (
-                            <span
-                              key={feed}
-                              className={`px-1.5 py-0.5 rounded text-[9px] font-bold font-mono border ${
-                                feed.includes('NHTSA') || feed.includes('VERIFIED')
-                                  ? 'bg-emerald-950/80 text-emerald-300 border-emerald-800'
-                                  : feed.includes('FLEETIO')
-                                  ? 'bg-sky-950/80 text-sky-300 border-sky-800'
-                                  : 'bg-cyan-950/80 text-cyan-300 border-cyan-800'
-                              }`}
-                            >
-                              {feed}
-                            </span>
-                          ))}
                         </div>
                       </td>
 
@@ -4421,17 +4462,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                             <span>{isSyncing ? 'Syncing...' : 'Advance'}</span>
                           </button>
 
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedAuditVehicleId(vehicle.id);
-                              setIsDrawerOpen(true);
-                            }}
-                            className="px-2 py-1 bg-slate-950 hover:bg-slate-800 text-slate-400 hover:text-cyan-300 border border-slate-800 rounded text-[11px] font-mono transition cursor-pointer"
-                            title="Inspect Chain of Custody Timeline"
-                          >
-                            Audit
-                          </button>
                         </div>
                       </td>
                     </tr>
