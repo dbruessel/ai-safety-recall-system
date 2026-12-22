@@ -4303,27 +4303,30 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         className="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden shadow-2xl scroll-mt-36"
       >
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs border-collapse">
+          <table className="w-full table-fixed text-left text-xs border-collapse">
             <thead>
               <tr className="bg-slate-950/80 border-b border-slate-800 text-[10px] uppercase font-mono tracking-wider text-slate-400">
                 {(
                   [
-                    { key: 'unit', label: 'Unit / VIN', align: 'left' },
-                    { key: 'priority', label: 'Priority', align: 'left' },
-                    { key: null, label: 'Custody Audit', align: 'left' },
-                    { key: 'campaign', label: 'Recall Campaign', align: 'left' },
-                    { key: 'vehicle', label: 'Vehicle', align: 'left' },
-                    { key: 'remedy', label: 'Remedy & WO', align: 'left' },
-                    { key: 'state', label: 'State', align: 'left' },
-                    { key: null, label: 'Dispatch', align: 'right' },
+                    { key: 'unit', label: 'Unit / VIN', align: 'left', widthClass: 'w-[14%]' },
+                    { key: 'priority', label: 'Priority', align: 'left', widthClass: 'w-[11%]' },
+                    { key: null, label: 'Custody Audit', align: 'left', widthClass: 'w-[13%]' },
+                    { key: 'campaign', label: 'Recall Campaign', align: 'left', widthClass: 'w-[18%]' },
+                    { key: 'vehicle', label: 'Vehicle', align: 'left', widthClass: 'w-[11%]' },
+                    { key: 'remedy', label: 'Remedy & WO', align: 'left', widthClass: 'w-[13%]' },
+                    { key: 'state', label: 'State', align: 'left', widthClass: 'w-[9%]' },
+                    { key: null, label: 'Actions', align: 'right', widthClass: 'w-[11%]' },
                   ] as const
                 ).map((col) => {
                   const isSorted = col.key && sortColumn === col.key;
+                  const isActions = (col.align as string) === 'right';
                   return (
                     <th
                       key={col.label}
-                      className={`py-3 px-3 font-bold whitespace-nowrap ${
-                        col.align === 'right' ? 'text-right' : 'text-left'
+                      className={`py-3 px-2.5 font-bold whitespace-nowrap ${col.widthClass} ${
+                        isActions
+                          ? 'text-right sticky right-0 z-10 bg-slate-950/95 border-l border-slate-800/90'
+                          : 'text-left'
                       }`}
                     >
                       {col.key ? (
@@ -4331,8 +4334,8 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                           type="button"
                           onClick={() => handleToggleSort(col.key!)}
                           className={`inline-flex items-center gap-1 cursor-pointer transition hover:text-cyan-300 ${
-  (col.align as string) === 'right' ? 'flex-row-reverse' : ''
-} ${isSorted ? 'text-cyan-300' : 'text-slate-400'}`}
+                            (col.align as string) === 'right' ? 'flex-row-reverse' : ''
+                          } ${isSorted ? 'text-cyan-300' : 'text-slate-400'}`}
                           title={`Sort by ${col.label}`}
                         >
                           <span>{col.label}</span>
@@ -4499,15 +4502,15 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                         </div>
                       </td>
 
-                      <td className="py-3 px-3 whitespace-nowrap">
-                        <div className="font-bold text-slate-200 uppercase text-xs">
+                      <td className="py-3 px-2.5 whitespace-normal break-words align-top">
+                        <div className="font-bold text-slate-200 uppercase text-xs leading-snug">
                           {vehicle.make}
                         </div>
-                        <div className="text-[11px] text-slate-400 uppercase">
+                        <div className="text-[11px] text-slate-400 uppercase leading-snug">
                           {vehicle.model} {vehicle.year}
                         </div>
                         {vehicle.last_location && (
-                          <div className="text-[10px] text-slate-500 font-mono mt-0.5">
+                          <div className="text-[10px] text-slate-500 font-mono mt-0.5 leading-tight">
                             {vehicle.last_location}
                           </div>
                         )}
@@ -4523,44 +4526,44 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                         )}
                       </td>
 
-                      <td className="py-3 px-3 whitespace-nowrap">
+                      <td className="py-3 px-2.5 whitespace-nowrap align-top">
                         {vehicle.compliance_status === 'OPEN' && (
                           <div>
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-bold font-mono bg-red-950/80 text-red-400 border border-red-800">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold font-mono bg-red-950/80 text-red-400 border border-red-800">
                               ! EXPOSED
                             </span>
-                            <div className="text-[10px] font-bold font-mono text-red-400 mt-1">
-                              +${(vehicle.punitive_exposure / 1000).toFixed(0)}k Exposure
+                            <div className="text-[10px] font-bold font-mono text-red-400 mt-1 whitespace-nowrap">
+                              +${(vehicle.punitive_exposure / 1000).toFixed(0)}k Exp.
                             </div>
                           </div>
                         )}
                         {vehicle.compliance_status === 'SCHEDULED' && (
                           <div>
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-bold font-mono bg-amber-950/80 text-amber-300 border border-amber-800">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold font-mono bg-amber-950/80 text-amber-300 border border-amber-800">
                               SCHEDULED
                             </span>
-                            <div className="text-[10px] font-mono text-slate-400 mt-1">
-                              In Shop Custody
+                            <div className="text-[10px] font-mono text-slate-400 mt-1 whitespace-nowrap">
+                              In Shop
                             </div>
                           </div>
                         )}
                         {vehicle.compliance_status === 'CLEARED' && (
                           <div>
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-bold font-mono bg-emerald-950/80 text-emerald-300 border border-emerald-800">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold font-mono bg-emerald-950/80 text-emerald-300 border border-emerald-800">
                               VERIFIED
                             </span>
-                            <div className="text-[10px] font-mono text-emerald-400/80 mt-1">
-                              Custody Closed
+                            <div className="text-[10px] font-mono text-emerald-400/80 mt-1 whitespace-nowrap">
+                              Closed
                             </div>
                           </div>
                         )}
                       </td>
 
                       <td
-                        className="py-3 px-3 whitespace-nowrap text-right sticky right-0 bg-slate-900/95 border-l border-slate-800/80"
+                        className="py-3 px-2.5 whitespace-nowrap text-right sticky right-0 z-10 bg-slate-900 border-l border-slate-800/90 align-top"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <div className="flex items-center justify-end gap-2">
+                        <div className="flex flex-col xl:flex-row items-end xl:items-center justify-end gap-1.5">
                           {renderFleetioRecordAction(vehicle, 'table_row')}
 
                           <button
