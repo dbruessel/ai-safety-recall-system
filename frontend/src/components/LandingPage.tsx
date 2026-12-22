@@ -1822,50 +1822,55 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 >
                   {effectiveAuditPersona === 'fleet'
                     ? 'Activate Fleet Custody ($1,450/mo)'
-                    : 'Activate Fleet Custody ($995/mo)'}
+                    : 'Activate Brokerage Practice ($995/mo)'}
                 </button>
               </div>
             </div>
 
             <CustodyChainWrapper
               compact
-              sealLabel="4-LINK DEFENSIBILITY MODEL"
+              sealLabel="RAW VIN PREVIEW · PENDING SYNC"
               completeness={{
-                score: auditSummary ? (auditSummary.openUnits === 0 ? 4 : 3) : 3,
+                score: auditSummary ? 1 : 0,
                 max: 4,
-                tier: auditSummary && auditSummary.openUnits === 0 ? 'COMPLETE' : 'PARTIAL',
-                missing: auditSummary && auditSummary.openUnits === 0 ? [] : ['closeout'],
+                tier: 'PARTIAL',
+                missing:
+                  auditSummary && auditSummary.openUnits === 0
+                    ? ['exposure', 'field_context']
+                    : ['exposure', 'field_context', 'closeout'],
                 labels: {
-                  notice: { present: true, label: 'Notice' },
-                  exposure: { present: true, label: 'Exposure' },
+                  notice: {
+                    present: Boolean(auditSummary),
+                    label: 'Notice',
+                    reason: 'Run NHTSA VIN scrub to anchor notice',
+                  },
+                  exposure: {
+                    present: false,
+                    label: 'Exposure',
+                    reason: 'Pending sync (telematics/meter)',
+                  },
                   field_context: {
-                    present: true,
+                    present: false,
                     label: 'Field Context (DVIR & Faults)',
+                    reason: 'Pending sync (DVIR/faults/attestation)',
                   },
                   closeout: {
                     present: Boolean(auditSummary && auditSummary.openUnits === 0),
                     label: 'Closeout',
-                    reason: 'Verify WO closeout for $0 exposure',
+                    reason: 'Pending Fleetio WO/closeout',
                   },
                 },
               }}
             />
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-[11px]">
-              <div className="rounded-lg bg-slate-900/80 border border-slate-800 p-2.5">
-                <div className="text-rose-300 font-bold">1. Detection</div>
-                <div className="text-slate-300 mt-0.5">Flags NHTSA campaigns &amp; unaddressed unit risk.</div>
-              </div>
-              <div className="rounded-lg bg-slate-900/80 border border-slate-800 p-2.5">
-                <div className="text-amber-300 font-bold">2. Shop Closeout</div>
-                <div className="text-slate-300 mt-0.5">Links work-order completion &amp; repair proof.</div>
-              </div>
-              <div className="rounded-lg bg-slate-900/80 border border-slate-800 p-2.5">
-                <div className="text-emerald-300 font-bold">3. Underwriter Cert</div>
-                <div className="text-slate-300 mt-0.5">
-                  Unwatermarked PDFs &amp; full rosters on {activeTierRecommendation.tierName}.
-                </div>
-              </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-slate-400">
+              <span>
+                Preview mode: NHTSA notice anchors link 01; live telemetry &amp; Fleetio closeouts unlock on{' '}
+                <strong className="text-white">{activeTierRecommendation.tierName}</strong>.
+              </span>
+              <span className="text-cyan-300 font-bold">
+                Watermarked PDF in preview · Unmasked on paid tiers
+              </span>
             </div>
           </div>
         </div>
