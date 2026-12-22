@@ -32,6 +32,7 @@ import { FleetioIntegrationModal } from "./FleetioIntegrationModal";
 import { PricingUpgradeModal } from "./PricingUpgradeModal";
 import { BrokerScheduleImportModal } from "./BrokerScheduleImportModal";
 import { StickyActivateBanner } from "./StickyActivateBanner";
+import { CustodyChainWrapper } from "./CustodyChainWrapper";
 import { useAuth } from "../context/AuthContext";
 import { trackEvent, trackAction, initEngagementFlushListeners } from "../utils/telemetry";
 import { supabase } from "../supabaseClient";
@@ -2416,6 +2417,43 @@ ${displayBrokerageName}`
               </button>
             </div>
           </div>
+
+          <CustodyChainWrapper
+            sealLabel={`RENEWAL ${inspectedAccount.renewalDays ?? 30}D`}
+            completeness={{
+              score:
+                1 +
+                (inspectedAccount.totalVins > 0 ? 1 : 0) +
+                (inspectedAccount.telematicsPenalty === 0 && inspectedAccount.totalVins > 0 ? 1 : 0) +
+                (inspectedAccount.openRecalls === 0 ? 1 : 0),
+              max: 4,
+              tier:
+                inspectedAccount.totalVins === 0
+                  ? 'UNLINKED'
+                  : inspectedAccount.openRecalls === 0
+                  ? 'COMPLETE'
+                  : 'PARTIAL',
+              missing: inspectedAccount.openRecalls > 0 ? ['closeout'] : [],
+              labels: {
+                notice: { present: true, label: 'Notice' },
+                exposure: {
+                  present: inspectedAccount.totalVins > 0,
+                  label: 'Exposure',
+                  reason: 'Missing VIN schedule',
+                },
+                field_context: {
+                  present: inspectedAccount.totalVins > 0,
+                  label: 'Field Context (DVIR & Faults)',
+                  reason: 'No DVIR/fault log or no-fault attestation',
+                },
+                closeout: {
+                  present: inspectedAccount.openRecalls === 0,
+                  label: 'Closeout',
+                  reason: `${inspectedAccount.openRecalls} open recall(s) pending closeout`,
+                },
+              },
+            }}
+          />
 
           {/* ACCOUNT CHAIN-OF-CUSTODY TIMELINE (RENEWAL & UNDERWRITER PROOF) */}
           <div className="rounded-xl bg-slate-950/75 border border-slate-800/90 p-4 space-y-3">

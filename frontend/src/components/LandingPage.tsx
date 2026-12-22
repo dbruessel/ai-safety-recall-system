@@ -14,6 +14,7 @@ import {
   scrubVinsAndExportPdf,
 } from '../utils/exportLossControlPdf';
 import { StickyActivateBanner } from './StickyActivateBanner';
+import { CustodyChainWrapper } from './CustodyChainWrapper';
 
 const CAMPAIGN_G_ID = 'campaign_g_warm_brokers_pilot';
 const BOOKING_URL =
@@ -1825,6 +1826,30 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </button>
               </div>
             </div>
+
+            <CustodyChainWrapper
+              compact
+              sealLabel="4-LINK DEFENSIBILITY MODEL"
+              completeness={{
+                score: auditSummary ? (auditSummary.openUnits === 0 ? 4 : 3) : 3,
+                max: 4,
+                tier: auditSummary && auditSummary.openUnits === 0 ? 'COMPLETE' : 'PARTIAL',
+                missing: auditSummary && auditSummary.openUnits === 0 ? [] : ['closeout'],
+                labels: {
+                  notice: { present: true, label: 'Notice' },
+                  exposure: { present: true, label: 'Exposure' },
+                  field_context: {
+                    present: true,
+                    label: 'Field Context (DVIR & Faults)',
+                  },
+                  closeout: {
+                    present: Boolean(auditSummary && auditSummary.openUnits === 0),
+                    label: 'Closeout',
+                    reason: 'Verify WO closeout for $0 exposure',
+                  },
+                },
+              }}
+            />
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-[11px]">
               <div className="rounded-lg bg-slate-900/80 border border-slate-800 p-2.5">

@@ -3,7 +3,6 @@ import { supabase } from '../supabaseClient';
 import {
   Loader2,
   Download,
-  ChevronRight,
   ChevronUp,
   ChevronDown,
   Upload,
@@ -23,6 +22,7 @@ import { trackEvent, trackAction, captureOutboundLead, getSessionAttribution, in
 import { exportLossControlPdf, PdfVehicleTask } from '../utils/exportLossControlPdf';
 import { PricingUpgradeModal } from './PricingUpgradeModal';
 import { StickyActivateBanner } from './StickyActivateBanner';
+import { CustodyChainWrapper, CustodyLinkKey, CustodyCompletenessSummary } from './CustodyChainWrapper';
 
 export interface CustodyAuditEvent {
   id: string;
@@ -1192,15 +1192,7 @@ const sortCustodyRows = <
     return String(a.id).localeCompare(String(b.id));
   });
 
-export type CustodyLinkKey = 'notice' | 'exposure' | 'field_context' | 'closeout';
-
-export interface CustodyCompleteness {
-  score: number; // 0..4
-  max: 4;
-  tier: 'COMPLETE' | 'PARTIAL' | 'GAPPED' | 'UNLINKED';
-  missing: CustodyLinkKey[];
-  labels: Record<CustodyLinkKey, { present: boolean; label: string; reason?: string }>;
-}
+export type CustodyCompleteness = CustodyCompletenessSummary;
 
 const computeCustodyCompleteness = (
   vehicle: MonitoredVehicle,
@@ -1247,8 +1239,8 @@ const computeCustodyCompleteness = (
     },
     field_context: {
       present: hasFieldContext,
-      label: 'Field Context',
-      reason: 'No DVIR/fault or window attestation',
+      label: 'Field Context (DVIR & Faults)',
+      reason: 'Missing DVIR/fault log or no-fault attestation',
     },
     closeout: {
       present: hasCloseout,
@@ -1431,7 +1423,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   const [loadingCustodyVin, setLoadingCustodyVin] = useState<string | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState<boolean>(false);
 
-  const [activeWorkflowStep, setActiveWorkflowStep] = useState<number>(1);
   const capacitySectionRef = useRef<HTMLDivElement | null>(null);
   const ingestionHubRef = useRef<HTMLDivElement | null>(null);
   const rosterTableRef = useRef<HTMLDivElement | null>(null);
@@ -2091,45 +2082,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     };
   }, [vehicles]);
 
-  const dynamicCustodySteps = useMemo(
-    () => [
-      {
-        step: 1,
-        title: 'CSV / VIN Ingest',
-        metric: `${pipelineTelemetry.totalUnits} Units • ${fleetioStatus.connected && isPaidFleet ? '2-Way Sync' : 'Sandbox Ready'}`,
-        hint: 'Drop VIN CSV or sync Fleetio; duplicate-safe lookup provisions missing assets',
-      },
-      {
-        step: 2,
-        title: 'Risk Triage',
-        metric:
-          pipelineTelemetry.openCount > 0
-            ? `${pipelineTelemetry.openCount} Exposed • ${pipelineTelemetry.postNoticeMiles.toLocaleString()} mi`
-            : '0 Open Recalls',
-        hint: 'Isolate open NHTSA recalls & highway miles logged post-notice',
-      },
-      {
-        step: 3,
-        title: 'Auto-WO Dispatch',
-        metric: `${pipelineTelemetry.activeWorkOrders} WO Active`,
-        hint: 'Auto-creates deduplicated Fleetio Safety Issues & shop Work Orders',
-      },
-      {
-        step: 4,
-        title: 'Webhook Closeout',
-        metric: `${pipelineTelemetry.scheduledCount} In Shop • ${pipelineTelemetry.clearedCount} Verified`,
-        hint: 'Completing the WO in Fleetio clears exposure to $0 automatically',
-      },
-      {
-        step: 5,
-        title: 'Audit Proof',
-        metric: `${pipelineTelemetry.certifiedPct}% Certified`,
-        hint: 'Export co-branded Custody PDF or share Evidence Locker',
-      },
-    ],
-    [pipelineTelemetry, fleetioStatus.connected, isPaidFleet]
-  );
-
   const buildCustodyLockerUrl = (companyNameValue: string, printMode = false) => {
     const encodedToken = `rl_live_${btoa(companyNameValue).replace(/=+$/, '')}`;
     const query = new URLSearchParams({
@@ -2245,7 +2197,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     }
 
     setDispatchingVin(vehicle.vin);
-    setActiveWorkflowStep(3);
     const orgId = resolveFleetioOrgId();
     const slug = getActiveFleetioSlug();
 
@@ -2349,7 +2300,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
           onClick={() =>
             trackAction('fleet', 'fleet_shop_workorder_routed', {
               persona: activePersona,
-              workflow_step: 3,
               source,
               unit_number: vehicle.unit_number,
               vin: vehicle.vin,
@@ -2660,7 +2610,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     }
 
     setStatusFilter('OPEN');
-    setActiveWorkflowStep(3);
     const openDefectVehicle = vehicles.find((v) => v.compliance_status === 'OPEN');
     if (openDefectVehicle && !openDefectVehicle.work_order_id) {
       handleDispatchWorkOrder(openDefectVehicle);
@@ -2703,13 +2652,11 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
   const handleSyncStatus = (vin: string) => {
     const targetVeh = vehicles.find((v) => v.vin === vin);
-    setActiveWorkflowStep(4);
     trackEvent({
       event: 'sync_status_clicked',
       portal: 'fleet',
       metadata: {
         persona: activePersona,
-        workflow_step: 4,
         vin,
         unit_number: targetVeh?.unit_number,
         previous_status: targetVeh?.compliance_status,
@@ -2930,7 +2877,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     const submittedVins = submittedRows.map((r) => r.vin.toUpperCase());
 
     setIsBulkScrubbingCsv(true);
-    setActiveWorkflowStep(1);
     setBulkScrubProgress(
       fleetioStatus.connected && isPaidFleet
         ? 'Sending to Fleetio & NHTSA pipeline...'
@@ -2981,7 +2927,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       const batchVinMeta = {
         is_high_intent: true,
         persona: activePersona,
-        workflow_step: 1,
         organization_id: orgId,
         file_name: uploadedCsvFileName || 'pasted_roster',
         vin_count: queuedCount,
@@ -3065,17 +3010,16 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     trackEvent({
       event: 'underwriter_link_copied',
       portal: 'fleet',
-      metadata: { persona: activePersona, workflow_step: 5, fleet_name: resolvedFleetInfo.companyName },
+      metadata: { persona: activePersona, fleet_name: resolvedFleetInfo.companyName },
     });
     setTimeout(() => setCopiedLink(false), 2500);
   };
 
   const handleShareClick = () => {
-    setActiveWorkflowStep(5);
     trackEvent({
       event: 'share_underwriter_modal_opened',
       portal: 'fleet',
-      metadata: { persona: activePersona, workflow_step: 5, fleet_name: resolvedFleetInfo.companyName },
+      metadata: { persona: activePersona, fleet_name: resolvedFleetInfo.companyName },
     });
     if (!isPaidFleet) {
       void trackAction('fleet', 'gated_feature_clicked', {
@@ -3099,7 +3043,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
   const handleExportLossControlPDF = async () => {
     setIsExportingPDF(true);
-    setActiveWorkflowStep(5);
     const attr = getSessionAttribution();
     const targetFleet = resolvedFleetInfo.companyName || 'Vanguard Freight Lines';
     const broker =
@@ -3179,43 +3122,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
           openFleetPricingModal('watermarked_pdf_preview_gate', false);
         }, 500);
       }
-    }
-  };
-
-  const handleSelectWorkflowStep = (stepNumber: number) => {
-    setActiveWorkflowStep(stepNumber);
-    trackEvent({
-      event: 'fleet_workflow_step_selected',
-      portal: 'fleet',
-      metadata: {
-        persona: activePersona,
-        workflow_step: stepNumber,
-        fleet_name: resolvedFleetInfo.companyName,
-      },
-    });
-
-    if (stepNumber === 1) {
-      setStatusFilter('ALL');
-      setIsIngestionExpanded(true);
-      ingestionHubRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      return;
-    }
-
-    if (stepNumber === 2) {
-      setStatusFilter('OPEN');
-      rosterTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      return;
-    }
-
-    if (stepNumber === 3 || stepNumber === 4) {
-      setStatusFilter('SCHEDULED');
-      rosterTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      return;
-    }
-
-    if (stepNumber === 5) {
-      setStatusFilter('CLEARED');
-      rosterTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   };
 
@@ -3401,105 +3307,106 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         </div>
       </div>
 
-      {/* LIVE TELEMETRY-TO-WRENCH 5-STAGE CUSTODY PIPELINE */}
-      <div className="rounded-xl bg-slate-900/85 border border-slate-800 p-3 font-mono text-xs">
-        <div className="flex items-center justify-between mb-2.5 px-1">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-            Custody Steps (1–2 Free Preview • 3–5 Full Custody &amp; Closeout Proof): Pick your defensibility tier → Ingest VINs/CSVs → Flag Exposure → Dispatch WO → Audit Cert
+      {/* UNIFIED 4-LINK CHAIN OF CUSTODY PORTFOLIO BAR */}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1 font-mono text-[10px] text-slate-400">
+          <span>
+            Click any link to filter the roster by custody gap (Notice → Exposure → Field Context (DVIR &amp; Faults) → Closeout).
           </span>
-          {statusFilter !== 'ALL' && (
+          {(statusFilter !== 'ALL' || priorityFilter !== 'ALL') && (
             <button
               type="button"
               onClick={() => {
                 setStatusFilter('ALL');
-                setActiveWorkflowStep(1);
-              }}
-              className="text-[10px] text-cyan-400 hover:text-cyan-300 underline cursor-pointer"
+                setPriorityFilter('ALL');
+                          }}
+              className="text-cyan-400 hover:text-cyan-300 underline cursor-pointer"
             >
               Reset Filter ({vehicles.length} total)
             </button>
           )}
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
-          {dynamicCustodySteps.map((item, idx) => {
-            const isActive = activeWorkflowStep === item.step;
-            const isAlertStage = item.step === 2 && pipelineTelemetry.openCount > 0;
-            return (
-              <div key={item.step} className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => handleSelectWorkflowStep(item.step)}
-                  title={item.hint}
-                  className={`w-full text-left px-3 py-2 rounded-lg border transition cursor-pointer ${
-                    isActive
-                      ? 'bg-cyan-950/80 border-cyan-500/70 text-cyan-200 shadow-sm'
-                      : isAlertStage
-                      ? 'bg-red-950/30 border-red-800/60 text-red-200 hover:border-red-500/70'
-                      : 'bg-slate-950/70 border-slate-800 text-slate-300 hover:border-slate-700'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="text-[11px] font-bold flex items-center gap-1.5">
-                      <span
-                        className={`w-1.5 h-1.5 rounded-full ${
-                          isActive
-                            ? 'bg-cyan-400'
-                            : isAlertStage
-                            ? 'bg-red-400 animate-pulse'
-                            : 'bg-slate-600'
-                        }`}
-                      />
-                      {item.step}. {item.title}
-                    </span>
-                  </div>
-                  <div
-                    className={`text-[10px] mt-1 font-semibold truncate ${
-                      isAlertStage
-                        ? 'text-red-400'
-                        : isActive
-                        ? 'text-cyan-300'
-                        : 'text-slate-400'
-                    }`}
-                  >
-                    {item.metric}
-                  </div>
-                </button>
-                {idx < dynamicCustodySteps.length - 1 && (
-                  <ChevronRight className="w-3.5 h-3.5 text-slate-600 hidden lg:inline shrink-0" />
-                )}
-              </div>
-            );
-          })}
-        </div>
-        <div className="mt-2.5 px-2 py-1.5 rounded bg-slate-950/70 border border-slate-800/80 text-[11px] text-slate-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <span>
-            <strong className="text-cyan-300">Stage {activeWorkflowStep} Guide:</strong>{' '}
-            {activeWorkflowStep === 1 &&
-              'Ingest VINs or CSVs immediately without waiting on telematics—up to 5 VINs in free preview, full rosters on Growth ($495/mo) or Enterprise ($1,450/mo).'}
-            {activeWorkflowStep === 2 &&
-              'Spot open NHTSA recalls and post-notice exposure; click any row or Audit to open its immutable Chain-of-Custody timeline.'}
-            {activeWorkflowStep === 3 &&
-              'Route open recalls into shop work orders—live Fleetio work-order dispatch unlocks on paid custody plans.'}
-            {activeWorkflowStep === 4 &&
-              'Track repair progress from shop dispatch to verified closeout so exposure drops cleanly to $0.'}
-            {activeWorkflowStep === 5 &&
-              'Export custody certificates and share underwriter proof (watermarked sample in free preview; unmasked on paid tiers).'}
-          </span>
-          <div className="flex items-center gap-3 shrink-0">
-            <span className="text-[10px] text-slate-400">
-              Tip: Click any vehicle row to open its Audit drawer
-            </span>
-            {!isPaidFleet && (
-              <button
-                type="button"
-                onClick={() => openFleetPricingModal('stage_guide_bar_checkout', true)}
-                className="px-2.5 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-[10px] cursor-pointer transition"
-              >
-                Activate Fleet Custody →
-              </button>
-            )}
-          </div>
-        </div>
+        <CustodyChainWrapper
+          sealLabel={`${pipelineTelemetry.totalUnits} UNITS · ${pipelineTelemetry.certifiedPct}% VERIFIED`}
+          activeLink={
+            priorityFilter === 'CRITICAL_MOVING'
+              ? 'exposure'
+              : priorityFilter === 'STALE_14D'
+              ? 'field_context'
+              : statusFilter === 'SCHEDULED'
+              ? 'closeout'
+              : null
+          }
+          onSelectLink={(link) => {
+            if (link === 'notice') {
+              setStatusFilter('ALL');
+              setPriorityFilter('ALL');
+              setIsIngestionExpanded(true);
+              ingestionHubRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            } else if (link === 'exposure') {
+              setPriorityFilter('CRITICAL_MOVING');
+              setStatusFilter('OPEN');
+              rosterTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            } else if (link === 'field_context') {
+              setPriorityFilter('STALE_14D');
+              setStatusFilter('OPEN');
+              rosterTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            } else {
+              setStatusFilter('SCHEDULED');
+              rosterTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+          }}
+          completeness={{
+            score:
+              (pipelineTelemetry.totalUnits > 0 ? 1 : 0) +
+              (pipelineTelemetry.postNoticeMiles > 0 || pipelineTelemetry.clearedCount > 0 ? 1 : 0) +
+              (vehicles.some((v) => v.telematics_provider === 'Samsara' || v.telematics_provider === 'Geotab') ? 1 : 0) +
+              (pipelineTelemetry.clearedCount > 0 || pipelineTelemetry.activeWorkOrders > 0 ? 1 : 0),
+            max: 4,
+            tier:
+              pipelineTelemetry.totalUnits === 0
+                ? 'UNLINKED'
+                : pipelineTelemetry.openCount === 0
+                ? 'COMPLETE'
+                : 'PARTIAL',
+            missing: [
+              ...(pipelineTelemetry.totalUnits === 0 ? (['notice'] as CustodyLinkKey[]) : []),
+              ...(pipelineTelemetry.postNoticeMiles === 0 && pipelineTelemetry.clearedCount === 0
+                ? (['exposure'] as CustodyLinkKey[])
+                : []),
+              ...(!vehicles.some((v) => v.telematics_provider === 'Samsara' || v.telematics_provider === 'Geotab')
+                ? (['field_context'] as CustodyLinkKey[])
+                : []),
+              ...(pipelineTelemetry.clearedCount === 0 && pipelineTelemetry.activeWorkOrders === 0
+                ? (['closeout'] as CustodyLinkKey[])
+                : []),
+            ],
+            labels: {
+              notice: {
+                present: pipelineTelemetry.totalUnits > 0,
+                label: 'Notice',
+                reason: 'No VINs ingested yet',
+              },
+              exposure: {
+                present: pipelineTelemetry.postNoticeMiles > 0 || pipelineTelemetry.clearedCount > 0,
+                label: 'Exposure',
+                reason: 'Sync telematics / Fleetio meter',
+              },
+              field_context: {
+                present: vehicles.some(
+                  (v) => v.telematics_provider === 'Samsara' || v.telematics_provider === 'Geotab'
+                ),
+                label: 'Field Context (DVIR & Faults)',
+                reason: 'Connect Samsara/Geotab or attest window',
+              },
+              closeout: {
+                present: pipelineTelemetry.clearedCount > 0 || pipelineTelemetry.activeWorkOrders > 0,
+                label: 'Closeout',
+                reason: 'Dispatch or close Fleetio WO',
+              },
+            },
+          }}
+        />
       </div>
 
       {/* Live OAuth / Manual Sync Banner */}
@@ -4294,51 +4201,10 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               </div>
             </div>
 
-            {(() => {
-              const completeness = computeCustodyCompleteness(spotlightVehicle, timeline);
-              return (
-                <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3.5 space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs">
-                    <span className="font-bold text-cyan-300 uppercase tracking-wider">
-                      4-Link Custody Completeness: {completeness.score}/{completeness.max}
-                    </span>
-                    <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
-                        completeness.tier === 'COMPLETE'
-                          ? 'bg-emerald-950/80 text-emerald-300 border-emerald-700/70'
-                          : completeness.tier === 'UNLINKED'
-                          ? 'bg-amber-950/80 text-amber-300 border-amber-700/70'
-                          : 'bg-slate-900 text-amber-200 border-amber-500/40'
-                      }`}
-                    >
-                      {completeness.tier}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono">
-                    {(Object.keys(completeness.labels) as CustodyLinkKey[]).map((key) => {
-                      const item = completeness.labels[key];
-                      return (
-                        <div
-                          key={key}
-                          className={`rounded-lg border px-2.5 py-2 ${
-                            item.present
-                              ? 'bg-emerald-950/25 border-emerald-800/60 text-emerald-200'
-                              : 'bg-amber-950/20 border-amber-700/50 text-amber-200'
-                          }`}
-                        >
-                          <div className="font-bold">
-                            {item.present ? '[✓]' : '[!]'} {item.label}
-                          </div>
-                          <div className="text-[10px] opacity-85 mt-0.5 leading-snug">
-                            {item.present ? 'Recorded' : item.reason}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })()}
+            <CustodyChainWrapper
+              completeness={computeCustodyCompleteness(spotlightVehicle, timeline)}
+              sealLabel="APPEND-ONLY LEDGER"
+            />
 
             <div>
               <div className="flex items-center justify-between mb-3">
@@ -4887,46 +4753,16 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                 </div>
               </div>
 
-              {(() => {
-                const drawerEvents = custodyEventsByVin[(selectedAuditVehicle.vin || '').toUpperCase()]?.length
-                  ? custodyEventsByVin[(selectedAuditVehicle.vin || '').toUpperCase()]
-                  : buildVehicleCustodyTimeline(selectedAuditVehicle);
-                const completeness = computeCustodyCompleteness(selectedAuditVehicle, drawerEvents);
-                return (
-                  <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3.5 mb-4 space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs">
-                      <span className="font-bold text-cyan-300 uppercase tracking-wider">
-                        4-Link Completeness: {completeness.score}/{completeness.max}
-                      </span>
-                      <span className="px-2 py-0.5 rounded text-[10px] font-bold border bg-slate-900 text-amber-200 border-amber-500/40">
-                        {completeness.tier}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2 text-[11px] font-mono">
-                      {(Object.keys(completeness.labels) as CustodyLinkKey[]).map((key) => {
-                        const item = completeness.labels[key];
-                        return (
-                          <div
-                            key={key}
-                            className={`rounded-lg border px-2.5 py-2 ${
-                              item.present
-                                ? 'bg-emerald-950/25 border-emerald-800/60 text-emerald-200'
-                                : 'bg-amber-950/20 border-amber-700/50 text-amber-200'
-                            }`}
-                          >
-                            <div className="font-bold">
-                              {item.present ? '[✓]' : '[!]'} {item.label}
-                            </div>
-                            <div className="text-[10px] opacity-85 mt-0.5 leading-snug">
-                              {item.present ? 'Recorded' : item.reason}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })()}
+              <CustodyChainWrapper
+                compact
+                sealLabel="VIN LEDGER"
+                completeness={computeCustodyCompleteness(
+                  selectedAuditVehicle,
+                  custodyEventsByVin[(selectedAuditVehicle.vin || '').toUpperCase()]?.length
+                    ? custodyEventsByVin[(selectedAuditVehicle.vin || '').toUpperCase()]
+                    : buildVehicleCustodyTimeline(selectedAuditVehicle)
+                )}
+              />
 
               <div>
                 <h4 className="text-xs font-mono uppercase tracking-wider text-slate-400 font-bold mb-3">
@@ -5112,7 +4948,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                     trackEvent({
                       event: 'live_evidence_portal_opened',
                       portal: 'fleet',
-                      metadata: { persona: activePersona, workflow_step: 5, fleet_name: resolvedFleetInfo.companyName },
+                      metadata: { persona: activePersona, fleet_name: resolvedFleetInfo.companyName },
                     });
                     window.open(buildCustodyLockerUrl(resolvedFleetInfo.companyName), '_blank');
                   }}
