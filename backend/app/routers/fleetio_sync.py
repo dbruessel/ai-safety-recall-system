@@ -515,6 +515,8 @@ def audit_and_persist_single_vehicle(
         "model": str(resolved_model).upper(),
         "year": int(resolved_year),
         "fleetio_vehicle_id": fleetio_veh_id or None,
+        "fleetio_work_order_id": fleetio_wo_external_id or None,
+        "fleetio_wo_url": fleetio_wo_url or None,
         "fleetio_meter_reading": meter_reading,
         "campaign_id": campaign_number,
         "safety_recall_details": defect_summary,
@@ -557,10 +559,6 @@ def audit_and_persist_single_vehicle(
         supabase.table("recall_tasks").upsert(
             task_data, on_conflict="vehicle_id,campaign_number"
         ).execute()
-
-    if fleetio_wo_external_id or fleetio_wo_url:
-        vehicle_data["fleetio_work_order_id"] = fleetio_wo_external_id
-        vehicle_data["fleetio_work_order_url"] = fleetio_wo_url
 
     return vehicle_data
 
@@ -850,12 +848,19 @@ async def dispatch_single_fleetio_work_order(payload: FleetioDispatchWoRequest):
         raise HTTPException(status_code=502, detail="Fleetio Work Order creation failed.")
 
     fleetio.create_safety_recall_issue(fleetio_veh_id, recall_payload)
-    wo_label = f"WO #{wo_res.get('number', wo_res.get('id'))}"
-    wo_url = wo_res.get("url") or f"https://secure.fleetio.com/{fleetio.account_token}/work_orders/{wo_res.get('id')}"
+    wo_external_id = str(wo_res.get("id") or "").strip()
+    wo_label = f"WO #{wo_res.get('number', wo_external_id)}"
+    wo_url = wo_res.get("url") or (
+        f"https://secure.fleetio.com/{fleetio.account_token}/work_orders/{wo_external_id}"
+        if wo_external_id
+        else None
+    )
 
     supabase = get_supabase_client()
     supabase.table("monitored_vehicles").update({
         "fleetio_vehicle_id": fleetio_veh_id,
+        "fleetio_work_order_id": wo_external_id or None,
+        "fleetio_wo_url": wo_url,
         "compliance_status": "SCHEDULED",
         "punitive_exposure": 0,
         "work_order_id": wo_label,
@@ -866,7 +871,7 @@ async def dispatch_single_fleetio_work_order(payload: FleetioDispatchWoRequest):
     return {
         "status": "dispatched",
         "fleetio_vehicle_id": fleetio_veh_id,
-        "fleetio_work_order_id": str(wo_res.get("id")),
+        "fleetio_work_order_id": wo_external_id,
         "work_order_id": wo_label,
         "fleetio_wo_url": wo_url,
     }
