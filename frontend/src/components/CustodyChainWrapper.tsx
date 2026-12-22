@@ -109,7 +109,11 @@ export const CustodyChainWrapper: React.FC<CustodyChainWrapperProps> = ({
                     </span>
                     <span className="text-slate-500">{ok ? '✓' : '!'}</span>
                   </div>
-                  <div className="text-xs font-bold text-white mt-1">{key === 'field_context' && link.label === 'Field Context' ? 'Field Context (DVIR & Faults)' : link.label}</div>
+                  <div className="text-xs font-bold text-white mt-1">
+                    {key === 'field_context' && link.label === 'Field Context'
+                      ? 'Field Context (DVIR & Faults)'
+                      : link.label}
+                  </div>
                   {!compact && (
                     <div className="text-[10px] text-slate-400 mt-0.5 leading-snug">
                       {ok ? LINK_SUBTITLES[key] : link.reason || LINK_SUBTITLES[key]}
@@ -128,7 +132,7 @@ export const CustodyChainWrapper: React.FC<CustodyChainWrapperProps> = ({
           })}
         </div>
 
-        <div className="mt-3 pt-2.5 border-t border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-[10px] font-mono text-slate-400">
+        <div className="mt-3 pt-2.5 border-t border-slate-800/80 flex flex-col sm:items-center sm:flex-row justify-between gap-1.5 text-[10px] font-mono text-slate-400">
           <span>
             <strong className="text-slate-200">Field Context (DVIR &amp; Faults)</strong> = telematics fault codes, DVIR defect reports, or an explicit no-fault operating window attestation.
           </span>
