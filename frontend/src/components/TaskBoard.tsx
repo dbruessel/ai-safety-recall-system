@@ -1192,6 +1192,87 @@ const sortCustodyRows = <
     return String(a.id).localeCompare(String(b.id));
   });
 
+export type CustodyLinkKey = 'notice' | 'exposure' | 'field_context' | 'closeout';
+
+export interface CustodyCompleteness {
+  score: number; // 0..4
+  max: 4;
+  tier: 'COMPLETE' | 'PARTIAL' | 'GAPPED' | 'UNLINKED';
+  missing: CustodyLinkKey[];
+  labels: Record<CustodyLinkKey, { present: boolean; label: string; reason?: string }>;
+}
+
+const computeCustodyCompleteness = (
+  vehicle: MonitoredVehicle,
+  events: CustodyAuditEvent[] = []
+): CustodyCompleteness => {
+  const isUnlinkedCsv = !vehicle.fleetio_vehicle_id && !vehicle.work_order_id && !vehicle.fleetio_issue_id;
+
+  const hasNotice =
+    Boolean(vehicle.campaign_id && vehicle.campaign_id !== 'CLEAN') ||
+    events.some((e) => e.stage === 'NHTSA_DETECTED' || e.event_type === 'nhtsa_matched');
+
+  const hasMeter =
+    typeof vehicle.odometer_miles === 'number' ||
+    events.some((e) => typeof e.meter_reading === 'number' || e.stage === 'TELEMETRY_EXPOSURE');
+  const hasExposure =
+    !isUnlinkedCsv &&
+    hasMeter &&
+    (vehicle.compliance_status === 'CLEARED' || vehicle.miles_since_detection !== undefined);
+
+  const hasFieldContext = events.some((e) =>
+    ['dvir_defect_flagged', 'fault_observed', 'no_faults_in_window'].includes(
+      String(e.event_type || '')
+    )
+  );
+
+  const hasCloseout =
+    vehicle.compliance_status !== 'CLEARED'
+      ? Boolean(vehicle.work_order_id || vehicle.fleetio_issue_id)
+      : Boolean(
+          vehicle.work_order_id ||
+            events.some((e) => e.stage === 'WEBHOOK_CLOSED' || e.event_type === 'wo_completed')
+        );
+
+  const labels: CustodyCompleteness['labels'] = {
+    notice: {
+      present: hasNotice,
+      label: 'Notice',
+      reason: hasNotice ? undefined : 'Missing NHTSA campaign/date',
+    },
+    exposure: {
+      present: hasExposure,
+      label: 'Exposure',
+      reason: isUnlinkedCsv ? 'CSV-only (unlinked)' : 'Missing baseline/telemetry meter',
+    },
+    field_context: {
+      present: hasFieldContext,
+      label: 'Field Context',
+      reason: 'No DVIR/fault or window attestation',
+    },
+    closeout: {
+      present: hasCloseout,
+      label: 'Closeout',
+      reason:
+        vehicle.compliance_status !== 'CLEARED'
+          ? 'Pending Fleetio WO/closeout'
+          : 'Missing Fleetio WO/closeout meter',
+    },
+  };
+
+  const missing = (Object.keys(labels) as CustodyLinkKey[]).filter((k) => !labels[k].present);
+  const score = 4 - missing.length;
+  const tier: CustodyCompleteness['tier'] = isUnlinkedCsv
+    ? 'UNLINKED'
+    : score === 4
+    ? 'COMPLETE'
+    : score >= 3
+    ? 'PARTIAL'
+    : 'GAPPED';
+
+  return { score, max: 4, tier, missing, labels };
+};
+
 export const TaskBoard: React.FC<TaskBoardProps> = ({
   userCompany = 'Vanguard Freight Lines',
   userTier = 'enterprise',
@@ -4213,6 +4294,52 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               </div>
             </div>
 
+            {(() => {
+              const completeness = computeCustodyCompleteness(spotlightVehicle, timeline);
+              return (
+                <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs">
+                    <span className="font-bold text-cyan-300 uppercase tracking-wider">
+                      4-Link Custody Completeness: {completeness.score}/{completeness.max}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                        completeness.tier === 'COMPLETE'
+                          ? 'bg-emerald-950/80 text-emerald-300 border-emerald-700/70'
+                          : completeness.tier === 'UNLINKED'
+                          ? 'bg-amber-950/80 text-amber-300 border-amber-700/70'
+                          : 'bg-slate-900 text-amber-200 border-amber-500/40'
+                      }`}
+                    >
+                      {completeness.tier}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono">
+                    {(Object.keys(completeness.labels) as CustodyLinkKey[]).map((key) => {
+                      const item = completeness.labels[key];
+                      return (
+                        <div
+                          key={key}
+                          className={`rounded-lg border px-2.5 py-2 ${
+                            item.present
+                              ? 'bg-emerald-950/25 border-emerald-800/60 text-emerald-200'
+                              : 'bg-amber-950/20 border-amber-700/50 text-amber-200'
+                          }`}
+                        >
+                          <div className="font-bold">
+                            {item.present ? '[✓]' : '[!]'} {item.label}
+                          </div>
+                          <div className="text-[10px] opacity-85 mt-0.5 leading-snug">
+                            {item.present ? 'Recorded' : item.reason}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
+
             <div>
               <div className="flex items-center justify-between mb-3">
                 <h4 className="text-xs font-mono uppercase tracking-wider text-slate-400 font-bold flex items-center gap-2">
@@ -4759,6 +4886,47 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                   </span>
                 </div>
               </div>
+
+              {(() => {
+                const drawerEvents = custodyEventsByVin[(selectedAuditVehicle.vin || '').toUpperCase()]?.length
+                  ? custodyEventsByVin[(selectedAuditVehicle.vin || '').toUpperCase()]
+                  : buildVehicleCustodyTimeline(selectedAuditVehicle);
+                const completeness = computeCustodyCompleteness(selectedAuditVehicle, drawerEvents);
+                return (
+                  <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3.5 mb-4 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs">
+                      <span className="font-bold text-cyan-300 uppercase tracking-wider">
+                        4-Link Completeness: {completeness.score}/{completeness.max}
+                      </span>
+                      <span className="px-2 py-0.5 rounded text-[10px] font-bold border bg-slate-900 text-amber-200 border-amber-500/40">
+                        {completeness.tier}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 text-[11px] font-mono">
+                      {(Object.keys(completeness.labels) as CustodyLinkKey[]).map((key) => {
+                        const item = completeness.labels[key];
+                        return (
+                          <div
+                            key={key}
+                            className={`rounded-lg border px-2.5 py-2 ${
+                              item.present
+                                ? 'bg-emerald-950/25 border-emerald-800/60 text-emerald-200'
+                                : 'bg-amber-950/20 border-amber-700/50 text-amber-200'
+                            }`}
+                          >
+                            <div className="font-bold">
+                              {item.present ? '[✓]' : '[!]'} {item.label}
+                            </div>
+                            <div className="text-[10px] opacity-85 mt-0.5 leading-snug">
+                              {item.present ? 'Recorded' : item.reason}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div>
                 <h4 className="text-xs font-mono uppercase tracking-wider text-slate-400 font-bold mb-3">
