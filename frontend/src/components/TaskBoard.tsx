@@ -102,6 +102,24 @@ const CAMPAIGN_G_ID = 'campaign_g_warm_brokers_pilot';
 const FLEETIO_ACCOUNT_SLUG =
   import.meta.env.VITE_FLEETIO_ACCOUNT_TOKEN || 'f4b32bc5ea';
 
+const STALE_FLEETIO_SLUGS = new Set(['0827581100']);
+
+const normalizeFleetioSlug = (raw?: string | null): string => {
+  const clean = (raw || '').trim();
+  if (!clean || STALE_FLEETIO_SLUGS.has(clean)) return '';
+  return clean;
+};
+
+const rewriteFleetioUrlSlug = (rawUrl: string, activeSlug: string): string => {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return trimmed;
+  return trimmed.replace(
+    /^(https?:\/\/secure\.fleetio\.com\/)([^/?#]+)/i,
+    (_match, prefix, existingSlug) =>
+      `${prefix}${STALE_FLEETIO_SLUGS.has(existingSlug) ? activeSlug : existingSlug}`
+  );
+};
+
 const PAGE_SIZE = 15;
 const FREE_SANDBOX_VIN_CAP = 5;
 const FLEETIO_STATUS_TTL_MS = 90_000;
@@ -823,6 +841,17 @@ const mapSupabaseVehicleRow = (
     ? String(item.fleetio_issue_id)
     : existing?.fleetio_issue_id;
 
+  const rawIssueUrl =
+    item.fleetio_issue_url ||
+    existing?.fleetio_issue_url ||
+    (issueId ? `https://secure.fleetio.com/${slug}/issues/${issueId}` : undefined);
+
+  const rawWoUrl = hasVerifiedWoUrl
+    ? explicitWoUrl
+    : woNum
+    ? `https://secure.fleetio.com/${slug}/work_orders/${woNum}`
+    : existing?.fleetio_wo_url;
+
   return {
     id: item.id || existing?.id || `veh-${idx}`,
     vin: item.vin || existing?.vin || '',
@@ -852,10 +881,7 @@ const mapSupabaseVehicleRow = (
     last_location: item.last_location || existing?.last_location,
     fleetio_vehicle_id: item.fleetio_vehicle_id || existing?.fleetio_vehicle_id,
     fleetio_issue_id: issueId,
-    fleetio_issue_url:
-      item.fleetio_issue_url ||
-      existing?.fleetio_issue_url ||
-      (issueId ? `https://secure.fleetio.com/${slug}/issues/${issueId}` : undefined),
+    fleetio_issue_url: rawIssueUrl ? rewriteFleetioUrlSlug(rawIssueUrl, slug) : undefined,
     telematics_provider: item.samsara_vehicle_id
       ? 'Samsara'
       : item.fleetio_vehicle_id
@@ -872,11 +898,7 @@ const mapSupabaseVehicleRow = (
         ? 'Exposed • Shop Work Order Needed'
         : 'Custody Verified • Audit Ready'),
     work_order_id: woRaw || undefined,
-    fleetio_wo_url: hasVerifiedWoUrl
-      ? explicitWoUrl
-      : woNum
-      ? `https://secure.fleetio.com/${slug}/work_orders/${woNum}`
-      : existing?.fleetio_wo_url,
+    fleetio_wo_url: rawWoUrl ? rewriteFleetioUrlSlug(rawWoUrl, slug) : undefined,
     audit_trail: existing?.audit_trail,
   };
 };
@@ -1320,9 +1342,10 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
   const getActiveFleetioSlug = useCallback(() => {
     return (
-      fleetioStatus.account_url_token ||
-      localStorage.getItem('fleetio_account_token') ||
-      FLEETIO_ACCOUNT_SLUG
+      normalizeFleetioSlug(fleetioStatus.account_url_token) ||
+      normalizeFleetioSlug(localStorage.getItem('fleetio_account_token')) ||
+      normalizeFleetioSlug(FLEETIO_ACCOUNT_SLUG) ||
+      'f4b32bc5ea'
     );
   }, [fleetioStatus.account_url_token]);
 
@@ -1340,7 +1363,10 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
       if (woId) {
         return {
-          href: `https://secure.fleetio.com/${slug}/work_orders/${woId}`,
+          href: rewriteFleetioUrlSlug(
+            `https://secure.fleetio.com/${slug}/work_orders/${woId}`,
+            slug
+          ),
           label: `Open WO #${woId} in Fleetio`,
           kind: 'work_order',
           hasVerifiedRecord: true,
@@ -1349,7 +1375,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
       if (vehicle?.fleetio_issue_url) {
         return {
-          href: vehicle.fleetio_issue_url,
+          href: rewriteFleetioUrlSlug(vehicle.fleetio_issue_url, slug),
           label: `Open Issue #${issueId || '33'} in Fleetio`,
           kind: 'issue',
           hasVerifiedRecord: true,
@@ -1358,7 +1384,10 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
       if (issueId) {
         return {
-          href: `https://secure.fleetio.com/${slug}/issues/${issueId}`,
+          href: rewriteFleetioUrlSlug(
+            `https://secure.fleetio.com/${slug}/issues/${issueId}`,
+            slug
+          ),
           label: `Open Issue #${issueId} in Fleetio`,
           kind: 'issue',
           hasVerifiedRecord: true,
@@ -1367,7 +1396,10 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
       if (vehicleId) {
         return {
-          href: `https://secure.fleetio.com/${slug}/vehicles/${vehicleId}`,
+          href: rewriteFleetioUrlSlug(
+            `https://secure.fleetio.com/${slug}/vehicles/${vehicleId}`,
+            slug
+          ),
           label: `Open Asset #${vehicleId} in Fleetio`,
           kind: 'vehicle',
           hasVerifiedRecord: true,
@@ -1407,10 +1439,18 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         );
         if (res.ok && isMountedRef.current) {
           const data = await res.json();
-          if (data?.account_url_token) {
-            localStorage.setItem('fleetio_account_token', String(data.account_url_token));
+          const token = normalizeFleetioSlug(data?.account_url_token);
+          if (token) {
+            localStorage.setItem('fleetio_account_token', token);
+          } else if (
+            STALE_FLEETIO_SLUGS.has(String(localStorage.getItem('fleetio_account_token') || ''))
+          ) {
+            localStorage.removeItem('fleetio_account_token');
           }
-          setFleetioStatus(data);
+          setFleetioStatus({
+            ...data,
+            account_url_token: token || undefined,
+          });
         }
       } catch (err) {
         console.warn('Could not fetch Fleetio connection status:', err);
@@ -1678,19 +1718,25 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     const params = new URLSearchParams(window.location.search);
     const fleetioParam = params.get('fleetio');
     const returnedOrg = params.get('org');
-    const returnedToken = params.get('account_url_token');
+    const returnedToken = normalizeFleetioSlug(params.get('account_url_token'));
 
     if (returnedOrg && isValidUuid(returnedOrg)) {
       localStorage.setItem('fleetio_org_id', returnedOrg);
     }
     if (returnedToken) {
       localStorage.setItem('fleetio_account_token', returnedToken);
+    } else if (
+      STALE_FLEETIO_SLUGS.has(String(localStorage.getItem('fleetio_account_token') || ''))
+    ) {
+      localStorage.removeItem('fleetio_account_token');
     }
 
     let timer: number | undefined;
 
     if (fleetioParam === 'connected') {
       const orgId = resolveFleetioOrgId();
+      const resolvedToken =
+        returnedToken || normalizeFleetioSlug(localStorage.getItem('fleetio_account_token'));
       setScanFeedbackBanner(
         'Fleetio Connected: OAuth authorization verified. Syncing active fleet VINs and work orders now...'
       );
@@ -1699,7 +1745,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         connected: true,
         mode: 'oauth',
         organization_id: orgId,
-        account_url_token: returnedToken || localStorage.getItem('fleetio_account_token') || undefined,
+        account_url_token: resolvedToken || undefined,
       });
       lastStatusCheckRef.current = { orgId, checkedAt: Date.now() };
       trackAction('fleet', 'fleetio_oauth_connected', {
@@ -2001,7 +2047,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         const data = await res.json().catch(() => ({}));
         if (data.work_order_id) assignedWoId = formatWorkOrderBadge(data.work_order_id);
         if (data.fleetio_wo_url && /\/work_orders\/\d+/i.test(String(data.fleetio_wo_url))) {
-          assignedWoUrl = String(data.fleetio_wo_url);
+          assignedWoUrl = rewriteFleetioUrlSlug(String(data.fleetio_wo_url), slug);
         }
       }
 
