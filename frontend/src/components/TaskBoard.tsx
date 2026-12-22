@@ -2258,7 +2258,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
           ? `${target.label.replace('Open ', '').replace(' in Fleetio', '')} ↗`
           : target.kind === 'issue'
           ? `Issue #${vehicle.fleetio_issue_id || '33'} ↗`
-          : `Asset #${vehicle.fleetio_vehicle_id || ''} ↗`;
+          : `Asset ↗`;
 
       return (
         <a
@@ -2278,7 +2278,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
           }
           className={
             source === 'table_row'
-              ? 'px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-cyan-300 rounded text-[11px] font-mono border border-slate-700 transition'
+              ? 'px-2 py-1 bg-slate-800 hover:bg-slate-700 text-cyan-300 rounded text-[10px] font-mono border border-slate-700 transition whitespace-nowrap shrink-0'
               : 'inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-cyan-300 rounded-lg text-xs font-mono border border-slate-700 transition'
           }
           title={
@@ -2342,8 +2342,8 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
           className={
             source === 'table_row'
               ? canAutoDispatch
-                ? 'px-2.5 py-1 bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 font-bold rounded text-[11px] font-mono transition cursor-pointer flex items-center gap-1'
-                : 'px-2.5 py-1 bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 font-bold rounded text-[11px] font-mono border border-sky-500/50 transition cursor-pointer flex items-center gap-1'
+                ? 'px-2 py-1 bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 font-bold rounded text-[10px] font-mono transition cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0'
+                : 'px-2 py-1 bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 font-bold rounded text-[10px] font-mono border border-sky-500/50 transition cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0'
               : 'inline-flex items-center gap-1.5 px-3.5 py-2 bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold rounded-lg text-xs font-mono cursor-pointer transition'
           }
         >
@@ -4308,14 +4308,14 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               <tr className="bg-slate-950/80 border-b border-slate-800 text-[10px] uppercase font-mono tracking-wider text-slate-400">
                 {(
                   [
-                    { key: 'unit', label: 'Unit / VIN', align: 'left', widthClass: 'w-[14%]' },
-                    { key: 'priority', label: 'Priority', align: 'left', widthClass: 'w-[11%]' },
-                    { key: null, label: 'Custody Audit', align: 'left', widthClass: 'w-[13%]' },
-                    { key: 'campaign', label: 'Recall Campaign', align: 'left', widthClass: 'w-[18%]' },
-                    { key: 'vehicle', label: 'Vehicle', align: 'left', widthClass: 'w-[11%]' },
-                    { key: 'remedy', label: 'Remedy & WO', align: 'left', widthClass: 'w-[13%]' },
-                    { key: 'state', label: 'State', align: 'left', widthClass: 'w-[9%]' },
-                    { key: null, label: 'Actions', align: 'right', widthClass: 'w-[11%]' },
+                    { key: 'unit', label: 'Unit / VIN', align: 'left', widthClass: 'w-[13%] min-w-[135px]' },
+                    { key: 'priority', label: 'Priority', align: 'left', widthClass: 'w-[10%] min-w-[115px]' },
+                    { key: null, label: 'Custody Audit', align: 'left', widthClass: 'w-[12%] min-w-[125px]' },
+                    { key: 'campaign', label: 'Recall Campaign', align: 'left', widthClass: 'w-[17%] min-w-[170px]' },
+                    { key: 'vehicle', label: 'Vehicle', align: 'left', widthClass: 'w-[10%] min-w-[110px]' },
+                    { key: 'remedy', label: 'Remedy & WO', align: 'left', widthClass: 'w-[12%] min-w-[130px]' },
+                    { key: 'state', label: 'State', align: 'left', widthClass: 'w-[10%] min-w-[105px]' },
+                    { key: null, label: 'Actions', align: 'right', widthClass: 'w-[16%] min-w-[175px]' },
                   ] as const
                 ).map((col) => {
                   const isSorted = col.key && sortColumn === col.key;
@@ -4563,14 +4563,14 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                         className="py-3 px-2.5 whitespace-nowrap text-right sticky right-0 z-10 bg-slate-900 border-l border-slate-800/90 align-top"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <div className="flex flex-col xl:flex-row items-end xl:items-center justify-end gap-1.5">
+                        <div className="flex items-center justify-end gap-1.5">
                           {renderFleetioRecordAction(vehicle, 'table_row')}
 
                           <button
                             type="button"
                             disabled={isSyncing || vehicle.compliance_status === 'CLEARED'}
                             onClick={() => handleSyncStatus(vehicle.vin)}
-                            className={`px-2.5 py-1 rounded text-[11px] font-mono transition flex items-center gap-1 cursor-pointer ${
+                            className={`px-2 py-1 rounded text-[10px] font-mono transition flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
                               vehicle.compliance_status === 'CLEARED'
                                 ? 'bg-slate-900 text-slate-600 border border-slate-800 cursor-not-allowed'
                                 : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700'
