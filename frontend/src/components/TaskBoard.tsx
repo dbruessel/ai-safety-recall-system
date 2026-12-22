@@ -4225,9 +4225,10 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             <thead>
               <tr className="bg-slate-950/80 border-b border-slate-800 text-[10px] uppercase font-mono tracking-wider text-slate-400">
                 <th className="py-3.5 px-4 font-bold">Unit / VIN / Telemetry</th>
+                <th className="py-3.5 px-4 font-bold">Priority</th>
                 <th className="py-3.5 px-4 font-bold">Custody Audit</th>
+                <th className="py-3.5 px-4 font-bold">Recall Campaign</th>
                 <th className="py-3.5 px-4 font-bold">Vehicle</th>
-                <th className="py-3.5 px-4 font-bold">Recall &amp; Priority</th>
                 <th className="py-3.5 px-4 font-bold">Remedy &amp; WO Trail</th>
                 <th className="py-3.5 px-4 font-bold">State &amp; Exposure</th>
                 <th className="py-3.5 px-4 font-bold text-right">Dispatch</th>
@@ -4236,7 +4237,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             <tbody className="divide-y divide-slate-800/60 font-sans">
               {paginatedVehicles.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-slate-500 font-mono text-xs">
+                  <td colSpan={8} className="py-12 text-center text-slate-500 font-mono text-xs">
                     No vehicles found matching current search and terminal filters.
                   </td>
                 </tr>
@@ -4250,6 +4251,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                   const hasExposureMetrics =
                     vehicle.compliance_status !== 'CLEARED' &&
                     ((vehicle.miles_since_detection ?? 0) > 0 || (vehicle.days_open ?? 0) > 0);
+                  const pMeta = computeVehiclePriority(vehicle);
 
                   return (
                     <tr
@@ -4309,6 +4311,25 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                         </div>
                       </td>
 
+                      <td className="py-4 px-4 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded text-[9px] font-mono font-bold border ${
+                            vehicle.compliance_status !== 'OPEN'
+                              ? 'bg-slate-800/80 text-slate-300 border-slate-700'
+                              : pMeta.isCriticalMoving
+                              ? 'bg-red-950 text-red-300 border-red-600/80'
+                              : pMeta.isStale14d
+                              ? 'bg-amber-950 text-amber-300 border-amber-600/80'
+                              : 'bg-orange-950/80 text-orange-300 border-orange-700/70'
+                          }`}
+                        >
+                          {pMeta.badgeLabel}
+                        </span>
+                        <div className="text-[10px] font-mono text-slate-400 mt-1 max-w-[140px] whitespace-normal leading-snug">
+                          {pMeta.reasonLine}
+                        </div>
+                      </td>
+
                       <td
                         className="py-4 px-4 whitespace-nowrap"
                         onClick={(e) => e.stopPropagation()}
@@ -4343,7 +4364,28 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                         </div>
                       </td>
 
-                                            <td className="py-4 px-4 whitespace-nowrap">
+                      <td className="py-4 px-4 max-w-xs">
+                        <div
+                          className={`font-bold font-mono text-xs leading-snug ${
+                            vehicle.compliance_status === 'OPEN'
+                              ? 'text-red-400'
+                              : vehicle.compliance_status === 'SCHEDULED'
+                              ? 'text-amber-400'
+                              : 'text-slate-300'
+                          }`}
+                        >
+                          {vehicle.safety_recall_details}
+                        </div>
+                        <div className="text-[10px] text-slate-500 mt-1">
+                          {vehicle.compliance_status === 'OPEN'
+                            ? 'Open Custody • Remediation Required'
+                            : vehicle.compliance_status === 'SCHEDULED'
+                            ? 'Maintenance Handoff Active'
+                            : 'Custody Verified • No Open Defect'}
+                        </div>
+                      </td>
+
+                      <td className="py-4 px-4 whitespace-nowrap">
                         <div className="font-bold text-slate-200 uppercase text-xs">
                           {vehicle.make}
                         </div>
@@ -4355,48 +4397,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                             {vehicle.last_location}
                           </div>
                         )}
-                      </td>
-
-                      <td className="py-4 px-4 max-w-xs">
-                        {vehicle.compliance_status === 'OPEN' && (() => {
-                          const pMeta = computeVehiclePriority(vehicle);
-                          return (
-                            <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
-                              <span
-                                className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold border ${
-                                  pMeta.isCriticalMoving
-                                    ? 'bg-red-950 text-red-300 border-red-600/80'
-                                    : pMeta.isStale14d
-                                    ? 'bg-amber-950 text-amber-300 border-amber-600/80'
-                                    : 'bg-orange-950/80 text-orange-300 border-orange-700/70'
-                                }`}
-                              >
-                                {pMeta.badgeLabel}
-                              </span>
-                              <span className="text-[10px] font-mono text-slate-300">
-                                {pMeta.reasonLine}
-                              </span>
-                            </div>
-                          );
-                        })()}
-                        <div
-                          className={`font-bold font-mono text-xs ${
-                            vehicle.compliance_status === 'OPEN'
-                              ? 'text-red-400'
-                              : vehicle.compliance_status === 'SCHEDULED'
-                              ? 'text-amber-400'
-                              : 'text-slate-300'
-                          }`}
-                        >
-                          {vehicle.safety_recall_details}
-                        </div>
-                        <div className="text-[10px] text-slate-500 mt-0.5">
-                          {vehicle.compliance_status === 'OPEN'
-                            ? 'Open Custody • Remediation Required'
-                            : vehicle.compliance_status === 'SCHEDULED'
-                            ? 'Maintenance Handoff Active'
-                            : 'Custody Verified • No Open Defect'}
-                        </div>
                       </td>
 
                       <td className="py-4 px-4 whitespace-nowrap text-xs text-slate-300">
@@ -4461,7 +4461,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                           >
                             <span>{isSyncing ? 'Syncing...' : 'Advance'}</span>
                           </button>
-
                         </div>
                       </td>
                     </tr>
