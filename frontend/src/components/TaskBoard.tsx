@@ -1482,6 +1482,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   );
 
   const [isExportingPDF, setIsExportingPDF] = useState(false);
+  const [simulatedCloseoutIds, setSimulatedCloseoutIds] = useState<Set<string>>(() => new Set());
 
   const [fleetioStatus, setFleetioStatus] = useState<{
     connected: boolean;
@@ -4093,14 +4094,35 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
         if (!spotlightVehicle) return null;
 
-        const liveSpotEvents = custodyEventsByVin[(spotlightVehicle.vin || '').toUpperCase()];
+        const navPool = filteredVehicles.length > 0 ? filteredVehicles : vehicles;
+        const woQuickList = navPool.filter((v) => Boolean(v.work_order_id));
+        const isSimulatedClosed = simulatedCloseoutIds.has(spotlightVehicle.id);
+        const baseTimeline = buildVehicleCustodyTimeline(spotlightVehicle);
+        const effectiveSpotlight: MonitoredVehicle = isSimulatedClosed
+          ? {
+              ...spotlightVehicle,
+              compliance_status: 'CLEARED',
+              punitive_exposure: 0,
+              remedy_logistics: 'Simulated Fleetio WO Closeout • Verified Meter Proof (Preview)',
+              audit_trail: [
+                ...baseTimeline,
+                {
+                  id: `${spotlightVehicle.id}-sim-closeout`,
+                  timestamp: 'Preview Simulation',
+                  stage: 'WEBHOOK_CLOSED',
+                  title: 'Simulated Fleetio WO Completed & Meter Verified',
+                  detail: 'Preview toggle: shows how 4-link custody resolves to $0 open exposure once Fleetio WO closes.',
+                  source: 'Before/After Simulator (Preview)',
+                },
+              ],
+            }
+          : spotlightVehicle;
+        const liveSpotEvents = custodyEventsByVin[(effectiveSpotlight.vin || '').toUpperCase()];
         const timeline =
           liveSpotEvents && liveSpotEvents.length > 0
             ? liveSpotEvents
-            : buildVehicleCustodyTimeline(spotlightVehicle);
-        const formattedWo = formatWorkOrderBadge(spotlightVehicle.work_order_id);
-        const navPool = filteredVehicles.length > 0 ? filteredVehicles : vehicles;
-        const woQuickList = navPool.filter((v) => Boolean(v.work_order_id));
+            : buildVehicleCustodyTimeline(effectiveSpotlight);
+        const formattedWo = formatWorkOrderBadge(effectiveSpotlight.work_order_id);
 
         return (
           <div className="bg-[#0A101D] border border-cyan-500/40 rounded-2xl p-5 shadow-2xl space-y-4">
@@ -4116,7 +4138,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                         type="button"
                         onClick={() => {
                           setIsDrawerOpen(false);
-                          setSelectedAuditVehicleId(getAdjacentVehicleId(navPool, spotlightVehicle.id, -1));
+                          setSelectedAuditVehicleId(getAdjacentVehicleId(navPool, effectiveSpotlight.id, -1));
                         }}
                         className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-700 font-bold transition cursor-pointer"
                       >
@@ -4126,7 +4148,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                         type="button"
                         onClick={() => {
                           setIsDrawerOpen(false);
-                          setSelectedAuditVehicleId(getAdjacentVehicleId(navPool, spotlightVehicle.id, 1));
+                          setSelectedAuditVehicleId(getAdjacentVehicleId(navPool, effectiveSpotlight.id, 1));
                         }}
                         className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-700 font-bold transition cursor-pointer"
                       >
@@ -4137,9 +4159,33 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                 </div>
                 <div className="flex flex-wrap items-center gap-2.5">
                   <h3 className="text-lg sm:text-xl font-extrabold text-white font-mono">
-                    {spotlightVehicle.unit_number || 'UNIT'} • {spotlightVehicle.year}{' '}
-                    {spotlightVehicle.make} {spotlightVehicle.model}
+                    {effectiveSpotlight.unit_number || 'UNIT'} • {effectiveSpotlight.year}{' '}
+                    {effectiveSpotlight.make} {effectiveSpotlight.model}
                   </h3>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextClosed = !simulatedCloseoutIds.has(spotlightVehicle.id);
+                      setSimulatedCloseoutIds((prev) => {
+                        const next = new Set(prev);
+                        if (nextClosed) next.add(spotlightVehicle.id);
+                        else next.delete(spotlightVehicle.id);
+                        return next;
+                      });
+                      void trackAction('fleet', 'fleet_wo_closeout_simulated', {
+                        vin: spotlightVehicle.vin,
+                        unit_number: spotlightVehicle.unit_number,
+                        simulated_closed: nextClosed,
+                      });
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border transition cursor-pointer ${
+                      isSimulatedClosed
+                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/60'
+                        : 'bg-slate-900 hover:bg-slate-800 text-amber-300 border-amber-500/50'
+                    }`}
+                  >
+                    {isSimulatedClosed ? '✓ Simulated Closeout (Reset)' : 'Simulate Fleetio WO Closeout'}
+                  </button>
                   {formattedWo && (
                     <span className="px-2.5 py-0.5 rounded bg-sky-950/90 text-sky-300 border border-sky-600/60 text-[11px] font-mono font-bold">
                       {formattedWo}
@@ -4147,7 +4193,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                   )}
                 </div>
                 <p className="text-xs text-slate-400 font-mono">
-                  VIN: {formatDisplayVin(spotlightVehicle.vin, isPaidFleet)}
+                  VIN: {formatDisplayVin(effectiveSpotlight.vin, isPaidFleet)}
                 </p>
 
                 {woQuickList.length > 0 && (
@@ -4187,11 +4233,11 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                   </span>
                   <span className="text-slate-100 font-bold mt-1 flex items-center gap-1.5">
                     <Activity className="w-3.5 h-3.5 text-cyan-400" />
-                    {spotlightVehicle.engine_state || 'MONITORED'}
+                    {effectiveSpotlight.engine_state || 'MONITORED'}
                   </span>
-                  {typeof spotlightVehicle.odometer_miles === 'number' && (
+                  {typeof effectiveSpotlight.odometer_miles === 'number' && (
                     <span className="text-[10px] text-slate-400 block mt-0.5">
-                      Odometer: {spotlightVehicle.odometer_miles.toLocaleString()} mi
+                      Odometer: {effectiveSpotlight.odometer_miles.toLocaleString()} mi
                     </span>
                   )}
                 </div>
@@ -4202,22 +4248,22 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                   </span>
                   <span
                     className={`font-bold mt-1 block ${
-                      spotlightVehicle.punitive_exposure > 0
+                      effectiveSpotlight.punitive_exposure > 0
                         ? 'text-red-400'
                         : 'text-emerald-400'
                     }`}
                   >
-                    ${spotlightVehicle.punitive_exposure.toLocaleString()}
+                    ${effectiveSpotlight.punitive_exposure.toLocaleString()}
                   </span>
                   <span className="text-[10px] text-slate-400 block mt-0.5">
-                    Status: {spotlightVehicle.compliance_status}
+                    Status: {effectiveSpotlight.compliance_status}
                   </span>
                 </div>
               </div>
             </div>
 
             <CustodyChainWrapper
-              completeness={computeCustodyCompleteness(spotlightVehicle, timeline)}
+              completeness={computeCustodyCompleteness(effectiveSpotlight, timeline)}
               sealLabel="APPEND-ONLY LEDGER"
             />
 
@@ -4288,12 +4334,12 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             </div>
 
             <div className="pt-3 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2">
-              {renderFleetioRecordAction(spotlightVehicle, 'spotlight')}
+              {renderFleetioRecordAction(effectiveSpotlight, 'spotlight')}
 
               <button
                 type="button"
                 onClick={() => {
-                  setSelectedAuditVehicleId(spotlightVehicle.id);
+                  setSelectedAuditVehicleId(effectiveSpotlight.id);
                   setIsDrawerOpen(true);
                 }}
                 className="px-4 py-2 bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/40 font-bold rounded-lg text-xs font-mono cursor-pointer transition"
