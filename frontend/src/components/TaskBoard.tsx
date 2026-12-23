@@ -1075,7 +1075,7 @@ const buildVehicleCustodyTimeline = (vehicle: MonitoredVehicle): CustodyAuditEve
       id: `${vehicle.id}-ev-4`,
       timestamp: 'Timestamped & Locked',
       stage: 'WEBHOOK_CLOSED',
-      title: 'Custody Verified • $0 Punitive Exposure',
+      title: 'Custody Verified • $0 Open Recall Benchmark',
       detail: 'Certified defect-free for commercial auto underwriter rate-credit defense.',
       source: 'RecallLogic Custody Ledger',
     });
@@ -1198,33 +1198,49 @@ const computeCustodyCompleteness = (
   vehicle: MonitoredVehicle,
   events: CustodyAuditEvent[] = []
 ): CustodyCompleteness => {
-  const isUnlinkedCsv = !vehicle.fleetio_vehicle_id && !vehicle.work_order_id && !vehicle.fleetio_issue_id;
+  const isUnlinkedCsv =
+    !vehicle.fleetio_vehicle_id && !vehicle.work_order_id && !vehicle.fleetio_issue_id;
 
   const hasNotice =
-    Boolean(vehicle.campaign_id && vehicle.campaign_id !== 'CLEAN') ||
-    events.some((e) => e.stage === 'NHTSA_DETECTED' || e.event_type === 'nhtsa_matched');
+    Boolean(vehicle.campaign_id) ||
+    events.some(
+      (e) =>
+        e.stage === 'NHTSA_DETECTED' ||
+        e.stage === 'CERTIFICATE_STAMPED' ||
+        e.event_type === 'nhtsa_matched'
+    );
 
-  const hasMeter =
-    typeof vehicle.odometer_miles === 'number' ||
-    events.some((e) => typeof e.meter_reading === 'number' || e.stage === 'TELEMETRY_EXPOSURE');
-  const hasExposure =
-    !isUnlinkedCsv &&
-    hasMeter &&
-    (vehicle.compliance_status === 'CLEARED' || vehicle.miles_since_detection !== undefined);
+  const hasValidMeter =
+    (typeof vehicle.odometer_miles === 'number' && vehicle.odometer_miles > 0) ||
+    events.some(
+      (e) =>
+        (typeof e.meter_reading === 'number' && e.meter_reading > 0) ||
+        e.stage === 'TELEMETRY_EXPOSURE'
+    );
 
-  const hasFieldContext = events.some((e) =>
-    ['dvir_defect_flagged', 'fault_observed', 'no_faults_in_window'].includes(
-      String(e.event_type || '')
-    )
-  );
+  const hasExposure = !isUnlinkedCsv && hasValidMeter;
+
+  const hasFieldContext =
+    events.some((e) =>
+      ['dvir_defect_flagged', 'fault_observed', 'no_faults_in_window'].includes(
+        String(e.event_type || '')
+      )
+    ) ||
+    (vehicle.compliance_status === 'CLEARED' &&
+      (vehicle.telematics_provider === 'Samsara' || vehicle.telematics_provider === 'Geotab'));
 
   const hasCloseout =
-    vehicle.compliance_status !== 'CLEARED'
-      ? Boolean(vehicle.work_order_id || vehicle.fleetio_issue_id)
-      : Boolean(
-          vehicle.work_order_id ||
-            events.some((e) => e.stage === 'WEBHOOK_CLOSED' || e.event_type === 'wo_completed')
-        );
+    vehicle.compliance_status === 'CLEARED' &&
+    (vehicle.campaign_id === 'CLEAN' ||
+      Boolean(vehicle.work_order_id) ||
+      events.some(
+        (e) =>
+          e.stage === 'WEBHOOK_CLOSED' ||
+          e.stage === 'CERTIFICATE_STAMPED' ||
+          e.event_type === 'wo_completed'
+      ));
+
+  const formattedWo = formatWorkOrderBadge(vehicle.work_order_id);
 
   const labels: CustodyCompleteness['labels'] = {
     notice: {
@@ -1235,20 +1251,28 @@ const computeCustodyCompleteness = (
     exposure: {
       present: hasExposure,
       label: 'Exposure',
-      reason: isUnlinkedCsv ? 'CSV-only (unlinked)' : 'Missing baseline/telemetry meter',
+      reason: isUnlinkedCsv
+        ? 'CSV-only (unlinked — connect Fleetio or add meter)'
+        : vehicle.odometer_miles === 0
+        ? 'Odometer reads 0 mi — sync Fleetio meter or Samsara/Geotab'
+        : 'Pending baseline meter or Samsara/Geotab sync',
     },
     field_context: {
       present: hasFieldContext,
       label: 'Field Context (DVIR & Faults)',
-      reason: 'Missing DVIR/fault log or no-fault attestation',
+      reason: 'Pending Samsara/Geotab DVIR & fault sync or no-fault attestation',
     },
     closeout: {
       present: hasCloseout,
       label: 'Closeout',
       reason:
         vehicle.compliance_status !== 'CLEARED'
-          ? 'Pending Fleetio WO/closeout'
-          : 'Missing Fleetio WO/closeout meter',
+          ? formattedWo
+            ? `${formattedWo} issued — awaiting shop completion & closeout meter`
+            : vehicle.fleetio_issue_id
+            ? `Fleetio Issue #${vehicle.fleetio_issue_id} open — complete WO to close`
+            : 'Open recall — dispatch Fleetio WO & verify completion'
+          : 'Missing Fleetio WO or verified closeout meter',
     },
   };
 
@@ -1262,7 +1286,7 @@ const computeCustodyCompleteness = (
     ? 'PARTIAL'
     : 'GAPPED';
 
-  return { score, max: 4, tier, missing, labels };
+  return { score, max: 4 as const, tier, missing, labels };
 };
 
 export const TaskBoard: React.FC<TaskBoardProps> = ({
@@ -2069,6 +2093,17 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     const clearedCount = vehicles.filter((v) => v.compliance_status === 'CLEARED').length;
     const certifiedPct = totalUnits > 0 ? Math.round((clearedCount / totalUnits) * 100) : 100;
 
+    const fleetioLinkedCount = vehicles.filter(
+      (v) =>
+        Boolean(v.fleetio_vehicle_id || v.work_order_id || v.fleetio_issue_id) ||
+        (v.ecosystem_feeds || []).some((f) => f.toUpperCase().includes('FLEETIO'))
+    ).length;
+    const unlinkedCsvCount = Math.max(0, totalUnits - fleetioLinkedCount);
+    const validMeterCount = vehicles.filter(
+      (v) => typeof v.odometer_miles === 'number' && v.odometer_miles > 0
+    ).length;
+    const missingMeterCount = Math.max(0, totalUnits - validMeterCount);
+
     return {
       totalUnits,
       inTransitUnits,
@@ -2079,6 +2114,10 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       activeWorkOrders,
       clearedCount,
       certifiedPct,
+      fleetioLinkedCount,
+      unlinkedCsvCount,
+      validMeterCount,
+      missingMeterCount,
     };
   }, [vehicles]);
 
@@ -2329,10 +2368,10 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     if (hasFleetioRecord || formattedWo) {
       const unlockLabel =
         target.kind === 'work_order'
-          ? `Unlock ${target.label.replace('Open ', '').replace(' in Fleetio', '')} →`
+          ? `View Live Fleetio ${target.label.replace('Open ', '').replace(' in Fleetio', '')} ↗`
           : target.kind === 'issue'
-          ? 'Unlock Fleetio Issue →'
-          : 'Unlock Fleetio Record →';
+          ? 'View Live Fleetio Issue ↗'
+          : 'View Live Fleetio Asset ↗';
 
       return (
         <button
@@ -2575,16 +2614,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       .reduce((sum, v) => sum + (v.punitive_exposure || 0), 0);
   }, [filteredVehicles]);
 
-  const normalizedTier = resolvedFleetInfo.tierName.toLowerCase();
-  const vehicleLimit =
-    resolvedFleetInfo.vehicleLimitOverride ||
-    (normalizedTier === 'enterprise'
-      ? 10000
-      : normalizedTier === 'professional'
-      ? 250
-      : 50);
-  const availableSlots = Math.max(0, vehicleLimit - vehicles.length);
-  const capacityPercent = Math.min(100, Math.round((vehicles.length / vehicleLimit) * 100));
+  const isSampleFleetView = !isPaidFleet && !fleetioStatus.connected;
 
   const parsedRosterRows = useMemo(
     () => parseSmartRosterText(csvRawText),
@@ -2692,7 +2722,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                     timestamp: `Today • ${nowStamp}`,
                     stage: 'SHOP_DISPATCHED',
                     title: 'Service Bay Scheduled & Parts Reserved',
-                    detail: 'Unit routed into active shop custody; punitive exposure paused.',
+                    detail: 'Unit routed into active shop custody; open recall risk benchmark paused.',
                     source: 'Fleet Custody Manager',
                   },
                 ],
@@ -3149,264 +3179,120 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         isPilotOffer={isPilotOffer}
         exposedCount={filteredCriticalCount}
         onActivateClick={() => openFleetPricingModal('sticky_activate_banner', true)}
-        className="rounded-xl border border-cyan-500/40 top-14 z-30"
+        className="rounded-xl border border-cyan-500/40 top-12 z-30 shadow-lg"
       />
 
-      {/* STREAMLINED HEADER & BREADCRUMBS */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-800/90 pb-4">
-        <div>
-          <div className="flex flex-wrap items-center gap-2 text-xs font-mono tracking-wider uppercase mb-1.5">
-            {resolvedFleetInfo.showBrokerBackLink && (
-              <>
-                <button
-                  type="button"
-                  onClick={handleBackToPortfolio}
-                  className="text-cyan-400 hover:text-cyan-300 transition cursor-pointer font-bold"
+      {/* SECTION 1: STREAMLINED HEADER & LIVE VS. UPCOMING INTEGRATION STRIP */}
+      <div className="border-b border-slate-800/90 pb-4 space-y-3.5">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div>
+            <div className="flex flex-wrap items-center gap-2 text-xs font-mono tracking-wider uppercase mb-1.5">
+              {resolvedFleetInfo.showBrokerBackLink && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleBackToPortfolio}
+                    className="text-cyan-400 hover:text-cyan-300 transition cursor-pointer font-bold"
+                  >
+                    ← PORTFOLIO COMMAND
+                  </button>
+                  <span className="text-slate-600">›</span>
+                </>
+              )}
+              <span className="inline-flex items-center gap-1.5 text-emerald-400 text-[11px] font-mono bg-emerald-950/50 border border-emerald-800/60 px-2.5 py-0.5 rounded-full">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                NHTSA Custody Active
+              </span>
+              {fleetioStatus.connected ? (
+                <span
+                  className="inline-flex items-center gap-1.5 text-sky-300 text-[11px] font-mono bg-sky-950/60 border border-sky-700/70 px-2.5 py-0.5 rounded-full"
+                  title="Fleetio 2-Way Work-Order & Asset Sync Connected"
                 >
-                  ← PORTFOLIO COMMAND
-                </button>
-                <span className="text-slate-600">›</span>
-              </>
-            )}
-            <span className="inline-flex items-center gap-1.5 text-emerald-400 text-[11px] font-mono bg-emerald-950/50 border border-emerald-800/60 px-2.5 py-0.5 rounded-full">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              NHTSA Custody Active
-            </span>
-            {(fleetioStatus.connected && isPaidFleet) && (
-              <span
-                className="inline-flex items-center gap-1.5 text-sky-300 text-[11px] font-mono bg-sky-950/60 border border-sky-700/70 px-2.5 py-0.5 rounded-full"
-                title="CSV uploads auto-provision missing Fleetio vehicles, dispatch Work Orders, and close exposure via webhook"
-              >
-                <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
-                Fleetio 2-Way Sync Active
-              </span>
-            )}
-            {resolvedFleetInfo.referringBroker && (
-              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-sky-950/90 text-sky-300 border border-sky-500/60 uppercase">
-                Prepared by {resolvedFleetInfo.referringBroker}
-                {resolvedFleetInfo.usdotNumber ? ` • USDOT #${resolvedFleetInfo.usdotNumber}` : ''}
-              </span>
-            )}
-          </div>
-          <h1 className="text-2xl md:text-3xl font-extrabold text-white tracking-tight">
-            {resolvedFleetInfo.companyName}
-          </h1>
-          <p className="text-cyan-200 font-semibold text-xs sm:text-sm mt-1.5">
-            RecallLogic proves whether your fleet can survive a claim, renewal, or audit—so you can focus on renewals and clean operations.
-          </p>
-          <p className="text-slate-400 text-xs mt-0.5">
-            VIN-level recall custody and certified closeout packets—built to bridge Fleetio, Geotab, and Samsara as integrations roll out (Growth $495/mo · Enterprise $1,450/mo).
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={handleShareClick}
-            className="flex items-center gap-2 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-slate-600 rounded-lg text-xs font-semibold text-slate-200 transition cursor-pointer"
-          >
-            <span>Share Custody Link</span>
-          </button>
-
-          <button
-            onClick={handleExportLossControlPDF}
-            disabled={isExportingPDF}
-            className="flex items-center gap-2 px-4 py-2 bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 text-slate-950 font-bold rounded-lg text-xs font-mono transition cursor-pointer shadow-md shadow-cyan-950/50"
-          >
-            {isExportingPDF ? (
-              <>
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>Generating PDF...</span>
-              </>
-            ) : (
-              <>
-                <Download className="w-3.5 h-3.5" />
-                <span>{isPaidFleet ? 'Export Custody PDF' : 'Preview Custody PDF (Sample)'}</span>
-              </>
-            )}
-          </button>
-        </div>
-      </div>
-
-      {/* COMPACT COLLAPSIBLE FLEET FRICTION & VALUE STRIP */}
-      <details className="rounded-xl border border-slate-800/90 bg-slate-900/75 px-4 py-3 font-mono text-xs">
-        <summary className="cursor-pointer flex flex-wrap items-center justify-between gap-2 text-emerald-400 font-bold uppercase tracking-wider text-[11px] list-none">
-          <span>/fleet Shift: Survive a Claim, Renewal, or Audit (Without vs. With RecallLogic)</span>
-          <span className="text-slate-400 font-normal">Expand contrast ▾</span>
-        </summary>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3 pt-3 border-t border-slate-800/80">
-          <div className="rounded-lg border border-rose-500/25 bg-rose-950/15 p-3 space-y-1">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-rose-300">
-              Without RecallLogic
+                  <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
+                  Fleetio 2-Way Sync Connected
+                </span>
+              ) : (
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-amber-500/15 text-amber-300 border border-amber-500/40">
+                  SAMPLE DEMO FLEET · {vehicles.length} PRE-LOADED UNITS
+                </span>
+              )}
+              {resolvedFleetInfo.referringBroker && (
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-sky-950/90 text-sky-300 border border-sky-500/60 uppercase">
+                  Prepared by {resolvedFleetInfo.referringBroker}
+                  {resolvedFleetInfo.usdotNumber ? ` • USDOT #${resolvedFleetInfo.usdotNumber}` : ''}
+                </span>
+              )}
             </div>
-            <p className="text-slate-300 text-[11px] leading-snug">
-              • Bulletins &amp; VIN checks scattered across systems
+            <h1 className="text-2xl md:text-3xl font-extrabold text-white tracking-tight">
+              {resolvedFleetInfo.companyName}
+            </h1>
+            <p className="text-cyan-200 font-semibold text-xs sm:text-sm mt-1.5">
+              RecallLogic proves whether your fleet can survive a claim, renewal, or audit—bridging federal recall notices to verified shop closeout proof.
             </p>
-            <p className="text-slate-300 text-[11px] leading-snug">
-              • Units roll miles with open items untracked
-            </p>
-            <p className="text-slate-300 text-[11px] leading-snug">
-              • Slow closeout history reconstruction at audit time
-            </p>
-          </div>
-          <div className="rounded-lg border border-emerald-400/30 bg-emerald-950/15 p-3 space-y-1">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
-              With RecallLogic
-            </div>
-            <p className="text-slate-100 text-[11px] leading-snug">
-              • Fast NHTSA recall matching across active VINs
-            </p>
-            <p className="text-slate-100 text-[11px] leading-snug">
-              • High-risk units flagged early for fast action
-            </p>
-            <p className="text-slate-100 text-[11px] leading-snug">
-              • Work orders tied to verified closeout proof
+            <p className="text-slate-400 text-xs mt-0.5">
+              Start from CSV/VIN rosters or Fleetio work orders today, with automated Samsara &amp; Geotab odometer, DVIR, and fault-code sync rolling out next (Growth $495/mo · Enterprise $1,450/mo).
             </p>
           </div>
-        </div>
-      </details>
 
-      {/* INLINE BUYER FIT & TELEMETRY IMPACT BAR */}
-      <div className="rounded-2xl bg-[#0B101D] border border-emerald-500/35 p-4 font-mono text-xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="space-y-0.5">
-          <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">
-            Buyer Fit &amp; Sandbox Ceiling · 3-VIN Demo / 5-VIN Free Preview
-          </span>
-          <div className="text-slate-200 font-bold">
-            {pipelineTelemetry.totalUnits <= 100
-              ? 'Recommended: Growth Fleet ($495/mo · ≤100 units)'
-              : pipelineTelemetry.totalUnits <= 250
-              ? 'Recommended: Enterprise Fleet ($1,450/mo · ≤250 units)'
-              : 'Recommended: National Enterprise (Custom SLA · 500+ units)'}
-            <span className="text-slate-400 font-normal">
-              {' '}
-              · CSV baseline → Fleetio WO closeout (phased) → Geotab &amp; Samsara telemetry (phased)
-            </span>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {!isPaidFleet && (
-            <button
-              type="button"
-              onClick={() => openFleetPricingModal('fleet_fit_bar_checkout', true)}
-              className="px-4 py-2 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold text-[11px] cursor-pointer transition whitespace-nowrap"
-            >
-              Activate Fit Plan →
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              setIsIngestionExpanded(true);
-              ingestionHubRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }}
-            className="px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-cyan-500/40 font-bold text-[11px] cursor-pointer transition whitespace-nowrap"
-          >
-            Ingest Roster ↓
-          </button>
-        </div>
-      </div>
-
-      {/* UNIFIED 4-LINK CHAIN OF CUSTODY PORTFOLIO BAR */}
-      <div className="space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2 px-1 font-mono text-[10px] text-slate-400">
-          <span>
-            Click any link to filter the roster by custody gap (Notice → Exposure → Field Context (DVIR &amp; Faults) → Closeout).
-          </span>
-          {(statusFilter !== 'ALL' || priorityFilter !== 'ALL') && (
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <button
               type="button"
               onClick={() => {
-                setStatusFilter('ALL');
-                setPriorityFilter('ALL');
-                          }}
-              className="text-cyan-400 hover:text-cyan-300 underline cursor-pointer"
+                setIsIngestionExpanded(true);
+                ingestionHubRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }}
+              className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 border border-emerald-500/40 rounded-lg text-xs font-mono font-bold text-emerald-300 transition cursor-pointer"
             >
-              Reset Filter ({vehicles.length} total)
+              + Ingest VINs / CSV ↓
             </button>
-          )}
+
+            <button
+              type="button"
+              onClick={handleShareClick}
+              className="flex items-center gap-2 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-slate-600 rounded-lg text-xs font-semibold text-slate-200 transition cursor-pointer"
+            >
+              <span>Share Custody Link</span>
+            </button>
+
+            <button
+              onClick={handleExportLossControlPDF}
+              disabled={isExportingPDF}
+              className="flex items-center gap-2 px-4 py-2 bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 text-slate-950 font-bold rounded-lg text-xs font-mono transition cursor-pointer shadow-md shadow-cyan-950/50"
+            >
+              {isExportingPDF ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Generating PDF...</span>
+                </>
+              ) : (
+                <>
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{isPaidFleet ? 'Export Custody PDF' : 'Preview Custody PDF (Sample)'}</span>
+                </>
+              )}
+            </button>
+          </div>
         </div>
-        <CustodyChainWrapper
-          sealLabel={`${pipelineTelemetry.totalUnits} UNITS · ${pipelineTelemetry.certifiedPct}% VERIFIED`}
-          activeLink={
-            priorityFilter === 'CRITICAL_MOVING'
-              ? 'exposure'
-              : priorityFilter === 'STALE_14D'
-              ? 'field_context'
-              : statusFilter === 'SCHEDULED'
-              ? 'closeout'
-              : null
-          }
-          onSelectLink={(link) => {
-            if (link === 'notice') {
-              setStatusFilter('ALL');
-              setPriorityFilter('ALL');
-              setIsIngestionExpanded(true);
-              ingestionHubRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            } else if (link === 'exposure') {
-              setPriorityFilter('CRITICAL_MOVING');
-              setStatusFilter('OPEN');
-              rosterTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            } else if (link === 'field_context') {
-              setPriorityFilter('STALE_14D');
-              setStatusFilter('OPEN');
-              rosterTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            } else {
-              setStatusFilter('SCHEDULED');
-              rosterTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }
-          }}
-          completeness={{
-            score:
-              (pipelineTelemetry.totalUnits > 0 ? 1 : 0) +
-              (pipelineTelemetry.postNoticeMiles > 0 || pipelineTelemetry.clearedCount > 0 ? 1 : 0) +
-              (vehicles.some((v) => v.telematics_provider === 'Samsara' || v.telematics_provider === 'Geotab') ? 1 : 0) +
-              (pipelineTelemetry.clearedCount > 0 || pipelineTelemetry.activeWorkOrders > 0 ? 1 : 0),
-            max: 4,
-            tier:
-              pipelineTelemetry.totalUnits === 0
-                ? 'UNLINKED'
-                : pipelineTelemetry.openCount === 0
-                ? 'COMPLETE'
-                : 'PARTIAL',
-            missing: [
-              ...(pipelineTelemetry.totalUnits === 0 ? (['notice'] as CustodyLinkKey[]) : []),
-              ...(pipelineTelemetry.postNoticeMiles === 0 && pipelineTelemetry.clearedCount === 0
-                ? (['exposure'] as CustodyLinkKey[])
-                : []),
-              ...(!vehicles.some((v) => v.telematics_provider === 'Samsara' || v.telematics_provider === 'Geotab')
-                ? (['field_context'] as CustodyLinkKey[])
-                : []),
-              ...(pipelineTelemetry.clearedCount === 0 && pipelineTelemetry.activeWorkOrders === 0
-                ? (['closeout'] as CustodyLinkKey[])
-                : []),
-            ],
-            labels: {
-              notice: {
-                present: pipelineTelemetry.totalUnits > 0,
-                label: 'Notice',
-                reason: 'No VINs ingested yet',
-              },
-              exposure: {
-                present: pipelineTelemetry.postNoticeMiles > 0 || pipelineTelemetry.clearedCount > 0,
-                label: 'Exposure',
-                reason: 'Sync telematics / Fleetio meter',
-              },
-              field_context: {
-                present: vehicles.some(
-                  (v) => v.telematics_provider === 'Samsara' || v.telematics_provider === 'Geotab'
-                ),
-                label: 'Field Context (DVIR & Faults)',
-                reason: 'Connect Samsara/Geotab or attest window',
-              },
-              closeout: {
-                present: pipelineTelemetry.clearedCount > 0 || pipelineTelemetry.activeWorkOrders > 0,
-                label: 'Closeout',
-                reason: 'Dispatch or close Fleetio WO',
-              },
-            },
-          }}
-        />
+
+        {/* CLEAR TODAY VS. UPCOMING INTEGRATION ROADMAP STRIP */}
+        <div className="rounded-xl bg-slate-900/85 border border-slate-800 px-3.5 py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2 font-mono text-[11px]">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 font-bold text-[10px] uppercase">
+              Live Today
+            </span>
+            <span className="text-slate-200">
+              NHTSA VIN Watchdog + CSV/Roster Ingest + <strong className="text-sky-300">Fleetio 2-Way Work-Order Sync</strong>
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/40 font-bold text-[10px] uppercase">
+              Upcoming Integrations
+            </span>
+            <span className="text-slate-300">
+              <strong className="text-white">Samsara &amp; Geotab</strong> Automated Odometer, DVIR &amp; Fault-Code Sync
+            </span>
+          </div>
+        </div>
       </div>
 
       {/* Live OAuth / Manual Sync Banner */}
@@ -3436,158 +3322,287 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         </div>
       )}
 
-      {/* Critical Defect Exposure & Active-Motion Highway Alert Banner */}
-      {filteredCriticalCount > 0 && (
-        <div className="p-4 rounded-xl bg-gradient-to-r from-red-950/60 via-red-900/30 to-slate-900/80 border border-red-800/70 shadow-lg flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <span className="text-xl mt-0.5 font-mono font-bold text-red-400">!</span>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-bold text-sm text-red-200 font-mono tracking-wide">
-                  {filteredCriticalCount} OPEN RECALL EXPOSURE ALERT(S)
-                </span>
-                {pipelineTelemetry.movingOpenRecallCount > 0 && (
-                  <span className="px-2 py-0.5 text-[10px] font-bold uppercase bg-amber-950 text-amber-300 border border-amber-600/80 rounded font-mono flex items-center gap-1">
-                    <Navigation className="w-2.5 h-2.5" />
-                    {pipelineTelemetry.movingOpenRecallCount} Active Highway Exposure
-                  </span>
-                )}
-                <span className="px-2 py-0.5 text-[10px] font-bold uppercase bg-red-950 text-red-300 border border-red-700/80 rounded font-mono">
-                  ${filteredExposure.toLocaleString()} Open Exposure Flagged
-                </span>
-              </div>
-              <p className="text-xs text-slate-300 mt-1">
-                Units operating with open federal NHTSA safety recalls accrue post-notice mileage exposure until routed to a Fleetio shop work order and verified closed.
-              </p>
-            </div>
+      {/* SECTION 2: FRONT-AND-CENTER 4-LINK CHAIN OF CUSTODY & INTEGRATION VALUE */}
+      <div className="rounded-2xl bg-[#070D19] border border-cyan-500/40 p-5 space-y-4 shadow-xl">
+        <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3 border-b border-slate-800/90 pb-3.5">
+          <div className="space-y-1 max-w-3xl">
+            <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-cyan-400">
+              4-Link Chain of Custody · How Fleetio, Samsara &amp; Geotab Close the Loop
+            </span>
+            <h2 className="text-base sm:text-lg font-extrabold text-white font-mono">
+              From Federal Recall Notice to Verified Shop Closeout (Click Any Link to Filter)
+            </h2>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Issuing a work order is not closeout. RecallLogic tracks every VIN across four audit links so an open defect stays flagged until the Fleetio work order is completed and stamped with a closeout meter reading.
+            </p>
           </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={handleRemediateInFleetio}
-              className="whitespace-nowrap px-4 py-2 bg-red-600 hover:bg-red-500 text-white rounded-lg text-xs font-bold transition shadow cursor-pointer font-mono"
-              title="Dispatch or open shop work order in Fleetio"
-            >
-              Dispatch Shop Work Order ↗
-            </button>
+          <div className="font-mono text-[11px] text-slate-300 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 shrink-0 space-y-0.5">
+            <div className="text-[10px] text-slate-400 uppercase">
+              {isSampleFleetView ? 'Sample Fleet Rollup' : 'Active Fleet Rollup'}
+            </div>
+            <div className="font-bold text-cyan-300">
+              {pipelineTelemetry.totalUnits} Units · {pipelineTelemetry.clearedCount} Verified · {pipelineTelemetry.openCount + pipelineTelemetry.scheduledCount} Pending Closeout
+            </div>
+            {(statusFilter !== 'ALL' || priorityFilter !== 'ALL') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setStatusFilter('ALL');
+                  setPriorityFilter('ALL');
+                }}
+                className="text-[10px] text-amber-300 hover:text-amber-200 underline cursor-pointer"
+              >
+                Reset active table filter ({vehicles.length} total)
+              </button>
+            )}
           </div>
         </div>
-      )}
 
-      {/* Top Metric Cards */}
-      <div ref={capacitySectionRef} className="grid grid-cols-1 lg:grid-cols-2 gap-6 scroll-mt-36">
-        <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 shadow-lg relative overflow-hidden flex flex-col justify-between">
+        <CustodyChainWrapper
+          sealLabel={`${pipelineTelemetry.totalUnits} UNITS · ${pipelineTelemetry.certifiedPct}% VERIFIED CLEAR`}
+          activeLink={
+            priorityFilter === 'CRITICAL_MOVING'
+              ? 'exposure'
+              : priorityFilter === 'STALE_14D'
+              ? 'field_context'
+              : statusFilter === 'SCHEDULED'
+              ? 'closeout'
+              : null
+          }
+          onSelectLink={(link) => {
+            if (link === 'notice') {
+              setStatusFilter('ALL');
+              setPriorityFilter('ALL');
+              setIsIngestionExpanded(true);
+              ingestionHubRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            } else if (link === 'exposure') {
+              setPriorityFilter('CRITICAL_MOVING');
+              setStatusFilter('OPEN');
+              rosterTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            } else if (link === 'field_context') {
+              setPriorityFilter('STALE_14D');
+              setStatusFilter('OPEN');
+              rosterTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            } else {
+              setPriorityFilter('ALL');
+              setStatusFilter(pipelineTelemetry.scheduledCount > 0 ? 'SCHEDULED' : 'OPEN');
+              rosterTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+          }}
+          completeness={{
+            score:
+              (pipelineTelemetry.totalUnits > 0 ? 1 : 0) +
+              (pipelineTelemetry.totalUnits > 0 && pipelineTelemetry.missingMeterCount === 0 && pipelineTelemetry.unlinkedCsvCount === 0
+                ? 1
+                : 0) +
+              0 +
+              (pipelineTelemetry.totalUnits > 0 &&
+              pipelineTelemetry.openCount === 0 &&
+              pipelineTelemetry.scheduledCount === 0
+                ? 1
+                : 0),
+            max: 4,
+            tier:
+              pipelineTelemetry.totalUnits === 0
+                ? 'UNLINKED'
+                : pipelineTelemetry.openCount === 0 && pipelineTelemetry.scheduledCount === 0
+                ? 'PARTIAL'
+                : 'PARTIAL',
+            missing: [
+              ...(pipelineTelemetry.totalUnits === 0 ? (['notice'] as CustodyLinkKey[]) : []),
+              ...(pipelineTelemetry.totalUnits === 0 ||
+              pipelineTelemetry.missingMeterCount > 0 ||
+              pipelineTelemetry.unlinkedCsvCount > 0
+                ? (['exposure'] as CustodyLinkKey[])
+                : []),
+              'field_context' as CustodyLinkKey,
+              ...(pipelineTelemetry.totalUnits === 0 ||
+              pipelineTelemetry.openCount > 0 ||
+              pipelineTelemetry.scheduledCount > 0
+                ? (['closeout'] as CustodyLinkKey[])
+                : []),
+            ],
+            labels: {
+              notice: {
+                present: pipelineTelemetry.totalUnits > 0,
+                label: 'Notice',
+                reason: 'No VINs ingested yet',
+              },
+              exposure: {
+                present:
+                  pipelineTelemetry.totalUnits > 0 &&
+                  pipelineTelemetry.missingMeterCount === 0 &&
+                  pipelineTelemetry.unlinkedCsvCount === 0,
+                label: 'Exposure',
+                reason:
+                  pipelineTelemetry.unlinkedCsvCount > 0
+                    ? `${pipelineTelemetry.unlinkedCsvCount} CSV-only unit(s) unlinked or missing meter`
+                    : `${pipelineTelemetry.missingMeterCount} unit(s) reading 0 mi — sync meter`,
+              },
+              field_context: {
+                present: false,
+                label: 'Field Context (DVIR & Faults)',
+                reason: 'Samsara & Geotab DVIR/fault sync upcoming (or attest window)',
+              },
+              closeout: {
+                present:
+                  pipelineTelemetry.totalUnits > 0 &&
+                  pipelineTelemetry.openCount === 0 &&
+                  pipelineTelemetry.scheduledCount === 0,
+                label: 'Closeout',
+                reason: `${pipelineTelemetry.openCount + pipelineTelemetry.scheduledCount} unit(s) pending Fleetio WO completion & closeout meter`,
+              },
+            },
+          }}
+        />
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-[11px] font-mono">
+          <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3">
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-cyan-300 font-bold">01 · Notice</span>
+              <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800">LIVE</span>
+            </div>
+            <div className="text-slate-400 mt-1 leading-snug">
+              Matches active federal NHTSA safety campaigns against every roster or Fleetio VIN.
+            </div>
+          </div>
+          <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3">
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-cyan-300 font-bold">02 · Exposure</span>
+              <span className="text-[9px] px-1.5 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800">CSV / UPCOMING</span>
+            </div>
+            <div className="text-slate-400 mt-1 leading-snug">
+              Logs baseline meter readings today; automated Samsara &amp; Geotab odometer sync upcoming.
+            </div>
+          </div>
+          <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3">
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-cyan-300 font-bold">03 · Field Context</span>
+              <span className="text-[9px] px-1.5 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-800">UPCOMING</span>
+            </div>
+            <div className="text-slate-400 mt-1 leading-snug">
+              Pairs Samsara &amp; Geotab DVIR defect logs and engine fault codes (or no-fault attestations).
+            </div>
+          </div>
+          <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3">
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-emerald-300 font-bold">04 · Closeout</span>
+              <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800">FLEETIO LIVE</span>
+            </div>
+            <div className="text-slate-400 mt-1 leading-snug">
+              Dispatches repair work orders to Fleetio; marks closed only when repair &amp; meter proof complete.
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* SECTION 3: PROMINENT OPERATIONAL & INTEGRATION KPI CARDS */}
+      <div ref={capacitySectionRef} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 scroll-mt-28">
+        <div className="bg-slate-900/95 border border-cyan-500/40 rounded-xl p-5 shadow-lg flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2 text-xs font-mono font-bold text-slate-400 uppercase tracking-wider">
-                <span>OPEN RECALL EXPOSURE</span>
-              </div>
-              {filteredCriticalCount > 0 ? (
-                <span className="px-2 py-0.5 text-[10px] font-bold uppercase bg-red-950/80 text-red-400 border border-red-800 rounded">
-                  {filteredCriticalCount} Open Unit(s)
-                </span>
-              ) : (
-                <span className="px-2 py-0.5 text-[10px] font-bold uppercase bg-emerald-950/80 text-emerald-400 border border-emerald-800 rounded">
-                  Custody Clear
+            <span className="text-slate-400 text-xs font-mono uppercase tracking-wider">MONITORED UNITS</span>
+            <p className="text-3xl font-extrabold font-mono text-white mt-2">{vehicles.length}</p>
+          </div>
+          <p className="text-[11px] text-slate-400 font-mono mt-2">
+            {isSampleFleetView
+              ? `Pre-loaded demo roster (${FREE_SANDBOX_VIN_CAP}-VIN free scrub)`
+              : `${pipelineTelemetry.clearedCount} verified clear · ${pipelineTelemetry.inTransitUnits} in transit`}
+          </p>
+        </div>
+
+        <div className="bg-slate-900/95 border border-cyan-500/40 rounded-xl p-5 shadow-lg flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-400 text-xs font-mono uppercase tracking-wider">OPEN SAFETY RECALLS</span>
+              {pipelineTelemetry.movingOpenRecallCount > 0 && (
+                <span className="px-1.5 py-0.5 text-[9px] font-mono font-bold uppercase bg-amber-950 text-amber-300 border border-amber-700 rounded flex items-center gap-1">
+                  <Navigation className="w-2.5 h-2.5" />
+                  {pipelineTelemetry.movingOpenRecallCount} Moving
                 </span>
               )}
             </div>
-
-            <h3 className="text-sm font-semibold text-slate-200">
-              {filteredCriticalCount > 0
-                ? 'Unremediated Recall Exposure'
-                : 'Verified Fleet Custody Posture'}
-            </h3>
-
-            <div className="mt-3 flex items-baseline gap-2">
-              <span
-                className={`text-3xl md:text-4xl font-extrabold font-mono tracking-tight ${
-                  filteredExposure > 0 ? 'text-red-500' : 'text-emerald-400'
-                }`}
-              >
-                ${filteredExposure.toLocaleString()}
-              </span>
-              <span className="text-xs text-slate-500 uppercase font-mono">
-                {filteredExposure > 0 ? 'Active Recall Liability' : 'No Open Recall Exposure'}
-              </span>
-            </div>
-          </div>
-
-          <div className="mt-4 pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs">
-            <span className="text-slate-400">
-              {selectedTerminal === 'ALL'
-                ? 'Scoped Fleet Custody View'
-                : `Filtered Hub: ${selectedTerminal}`}
-            </span>
-            <button
-              type="button"
-              onClick={handleRemediateInFleetio}
-              className="text-cyan-400 hover:text-cyan-300 font-medium cursor-pointer transition bg-transparent border-0 p-0 text-xs"
+            <p
+              className={`text-3xl font-extrabold font-mono mt-2 ${
+                filteredCriticalCount > 0 ? 'text-red-400' : 'text-emerald-400'
+              }`}
             >
-              {filteredExposure > 0
-                ? 'Dispatch Fleetio shop work order ↗'
-                : 'Audit trail up to date ✓'}
-            </button>
+              {filteredCriticalCount}
+            </p>
           </div>
+          <p className="text-[11px] text-slate-400 font-mono mt-2">
+            {pipelineTelemetry.postNoticeMiles > 0
+              ? `+${pipelineTelemetry.postNoticeMiles.toLocaleString()} post-notice miles logged`
+              : filteredCriticalCount > 0
+              ? 'Awaiting Fleetio shop completion'
+              : 'Zero open federal safety campaigns'}
+          </p>
         </div>
 
-        <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 shadow-lg relative overflow-hidden flex flex-col justify-between">
+        <div className="bg-slate-900/95 border border-cyan-500/40 rounded-xl p-5 shadow-lg flex flex-col justify-between">
           <div>
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-              <div className="flex items-center gap-2 text-xs font-mono font-bold text-slate-400 uppercase tracking-wider">
-                <span>MONITORED VIN CUSTODY POOL</span>
-              </div>
-              <div className="flex items-center gap-2">
-                {(fleetioStatus.connected && isPaidFleet) ? (
-                  <button
-                    type="button"
-                    disabled={isSyncingFleetio}
-                    onClick={handleTriggerFleetioSync}
-                    className="inline-flex items-center gap-1.5 px-3 py-1 bg-sky-500/20 hover:bg-sky-500/30 disabled:opacity-50 text-sky-300 text-xs font-bold font-mono rounded border border-sky-500/50 transition cursor-pointer"
-                    title="Pull latest vehicles & work order statuses from Fleetio"
-                  >
-                    <RefreshCw className={`w-3 h-3 ${isSyncingFleetio ? 'animate-spin' : ''}`} />
-                    <span>{isSyncingFleetio ? 'Syncing Fleetio...' : 'Sync Fleetio'}</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleConnectFleetio}
-                    className="px-3 py-1 bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-bold font-mono rounded transition cursor-pointer"
-                  >
-                    Connect Fleetio
-                  </button>
-                )}
-              </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-400 text-xs font-mono uppercase tracking-wider">FLEETIO SHOP SYNC</span>
+              {fleetioStatus.connected && isPaidFleet ? (
+                <button
+                  type="button"
+                  disabled={isSyncingFleetio}
+                  onClick={handleTriggerFleetioSync}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 bg-sky-500/20 hover:bg-sky-500/30 disabled:opacity-50 text-sky-300 text-[10px] font-bold font-mono rounded border border-sky-500/50 transition cursor-pointer"
+                >
+                  <RefreshCw className={`w-2.5 h-2.5 ${isSyncingFleetio ? 'animate-spin' : ''}`} />
+                  <span>{isSyncingFleetio ? 'Syncing' : 'Sync'}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleConnectFleetio}
+                  className="px-2 py-0.5 bg-sky-500 hover:bg-sky-400 text-slate-950 text-[10px] font-bold font-mono rounded transition cursor-pointer"
+                >
+                  Connect
+                </button>
+              )}
             </div>
-
-            <div className="flex items-baseline gap-2">
-              <span className="text-2xl md:text-3xl font-extrabold font-mono text-white">
-                {vehicles.length} / {vehicleLimit.toLocaleString()} Units
-              </span>
-              <span className="text-xs font-mono text-cyan-400 font-bold uppercase">
-                ({resolvedFleetInfo.tierName.toUpperCase()})
-              </span>
-            </div>
-
-            <div className="w-full bg-slate-800 rounded-full h-2 mt-3 overflow-hidden">
-              <div
-                className="bg-cyan-500 h-2 rounded-full transition-all duration-500"
-                style={{ width: `${Math.max(2, capacityPercent)}%` }}
-              />
-            </div>
+            <p className="text-3xl font-extrabold font-mono text-sky-300 mt-2">
+              {pipelineTelemetry.fleetioLinkedCount} / {vehicles.length}
+            </p>
           </div>
+          <p className="text-[11px] text-slate-400 font-mono mt-2">
+            {pipelineTelemetry.unlinkedCsvCount > 0
+              ? `${pipelineTelemetry.unlinkedCsvCount} CSV-only unit(s) unlinked from shop`
+              : `${pipelineTelemetry.activeWorkOrders} active WO(s) · Samsara/Geotab next`}
+          </p>
+        </div>
 
-          <div className="mt-4 pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400 font-mono">
-            <span>{availableSlots.toLocaleString()} available custody slots</span>
-            <button
-              type="button"
-              onClick={() => openFleetPricingModal('capacity_card_upgrade', false)}
-              className="text-emerald-400 hover:text-emerald-300 font-semibold cursor-pointer bg-transparent border-0 p-0 text-xs"
+        <div className="bg-slate-900/95 border border-cyan-500/40 rounded-xl p-5 shadow-lg flex flex-col justify-between">
+          <div>
+            <span className="text-slate-400 text-xs font-mono uppercase tracking-wider">EST. RISK BENCHMARK</span>
+            <p
+              className={`text-3xl font-extrabold font-mono mt-2 ${
+                filteredExposure > 0 ? 'text-amber-300' : 'text-emerald-400'
+              }`}
             >
-              Compare Plans ($495+) ↗
-            </button>
+              ${filteredExposure.toLocaleString()}
+            </p>
+          </div>
+          <div className="flex items-center justify-between gap-2 text-[11px] font-mono mt-2">
+            <span className="text-slate-400">$250k/open unit model</span>
+            {filteredExposure > 0 ? (
+              <button
+                type="button"
+                onClick={handleRemediateInFleetio}
+                className="text-cyan-300 hover:text-cyan-200 font-bold cursor-pointer bg-transparent border-0 p-0 text-[11px]"
+              >
+                Dispatch WO ↗
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => openFleetPricingModal('kpi_benchmark_compare', false)}
+                className="text-emerald-400 hover:text-emerald-300 font-bold cursor-pointer bg-transparent border-0 p-0 text-[11px]"
+              >
+                Plans ($495+) ↗
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -3595,7 +3610,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       {/* FRONT-AND-CENTER ZERO-ENTRY TWO-WAY ROSTER INGESTION HUB */}
       <div
         ref={ingestionHubRef}
-        className="bg-gradient-to-br from-slate-900 via-slate-900/95 to-emerald-950/20 border border-emerald-500/35 rounded-2xl p-5 shadow-xl scroll-mt-36"
+        className="bg-gradient-to-br from-slate-900 via-slate-900/95 to-emerald-950/20 border border-emerald-500/35 rounded-2xl p-5 shadow-xl scroll-mt-28"
       >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
@@ -3617,7 +3632,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               )}
             </div>
             <h2 className="text-base sm:text-lg font-extrabold text-white mt-1">
-              Step 1–2: Start From VINs or CSVs Immediately — Step 3–5: Upgrade for Full Custody &amp; Closeout Proof
+              Ingest VINs or CSV Rosters Immediately — Connect Fleetio to Automate Shop Work Orders &amp; Closeouts
             </h2>
           </div>
 
@@ -3822,7 +3837,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                       <span className="text-slate-400">
                         {fleetioStatus.connected && isPaidFleet
                           ? 'Creates Fleetio vehicle + Audits NHTSA + Dispatches WO'
-                          : 'Audits NHTSA recalls + Flags punitive exposure'}
+                          : 'Audits NHTSA recalls + Flags open safety recall exposure'}
                       </span>
                     </div>
                     <div className="flex flex-wrap gap-1.5">
@@ -4183,7 +4198,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
                 <div className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2.5 min-w-[148px]">
                   <span className="text-[10px] text-slate-500 uppercase block">
-                    Punitive Exposure
+                    Est. Risk Benchmark
                   </span>
                   <span
                     className={`font-bold mt-1 block ${
@@ -4293,7 +4308,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       {/* Custody & Roster Evidence Locker Table */}
       <div
         ref={rosterTableRef}
-        className="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden shadow-2xl scroll-mt-36"
+        className="bg-slate-900/90 border border-slate-800 rounded-xl overflow-hidden shadow-2xl scroll-mt-28"
       >
         <div className="overflow-x-auto">
           <table className="w-full table-fixed text-left text-xs border-collapse">
@@ -4653,7 +4668,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                       </div>
                       <button
                         type="button"
-                        onClick={() => setSelectedAuditVehicleId(null)}
+                        onClick={() => setIsDrawerOpen(false)}
                         className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
                       >
                         <X className="w-4 h-4" />
@@ -4736,7 +4751,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
                 <div className="bg-slate-950 border border-slate-800 rounded-lg p-3">
                   <span className="text-[10px] text-slate-500 uppercase block">
-                    Punitive Exposure
+                    Est. Risk Benchmark
                   </span>
                   <span
                     className={`font-bold mt-1 block ${
@@ -4811,7 +4826,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
               <button
                 type="button"
-                onClick={() => setSelectedAuditVehicleId(null)}
+                onClick={() => setIsDrawerOpen(false)}
                 className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-slate-300 rounded-lg text-xs font-mono border border-slate-700 cursor-pointer"
               >
                 Close Drawer
