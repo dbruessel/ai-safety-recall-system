@@ -441,7 +441,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
   });
 
   // Top 3-step workflow bar state
-const radarSectionRef = useRef<HTMLDivElement | null>(null);
+  const radarSectionRef = useRef<HTMLDivElement | null>(null);
   const workflowWorkspaceRef = useRef<HTMLDivElement | null>(null);
   const triageSectionRef = useRef<HTMLDivElement | null>(null);
   const quickVinInputRef = useRef<HTMLInputElement | null>(null);
@@ -982,7 +982,7 @@ const radarSectionRef = useRef<HTMLDivElement | null>(null);
       }, 600);
     }
   };
-const totalManagedVins = clientAccounts.reduce((acc, curr) => acc + curr.totalVins, 0);
+  const totalManagedVins = clientAccounts.reduce((acc, curr) => acc + curr.totalVins, 0);
   const totalFinancialExposure = clientAccounts.reduce((acc, curr) => acc + (curr.financialExposureUsd || 0), 0);
   const nuclearAlerts = clientAccounts.filter(a => a.hasNuclearRecall);
   const actionNeededCount = clientAccounts.filter(a => a.openRecalls > 0 || a.hasNuclearRecall).length;
@@ -1865,73 +1865,31 @@ ${displayBrokerageName}`
           </div>
         </div>
 
-        {/* ROW 2: Unified Schedule Ingest & Export Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-800/60">
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                trackEvent({
-                  event: "schedule_import_modal_opened",
-                  portal: "broker",
-                  metadata: { source: "header_button" },
-                });
-                setIsScheduleImportOpen(true);
-              }}
-              className="flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 border border-sky-500/40 text-sky-300 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap"
-            >
-              <Upload className="w-3.5 h-3.5 text-sky-400 shrink-0" /> Import ACORD 127
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                trackEvent({
-                  event: "vin_scrub_modal_opened",
-                  portal: "broker",
-                  metadata: { source: "header_button" },
-                });
-                setIsVinScrubModalOpen(true);
-              }}
-              className="flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 border border-emerald-500/40 text-emerald-300 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap"
-            >
-              <Search className="w-3.5 h-3.5 text-emerald-400 shrink-0" /> Scrub 25 VINs
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleOpenIntegrationModal("vanguard-freight", "Vanguard Freight Lines")}
-              className="flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-white px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer whitespace-nowrap"
-            >
-              <Plug className="w-3.5 h-3.5 text-cyan-400 shrink-0" /> Upload CSV / API
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              trackEvent({
-                event: "portfolio_pdf_exported",
-                portal: "broker",
-              });
-              void trackAction("broker", "pricing_modal_opened", {
-                is_high_intent: true,
-                source: "export_portfolio_pdf_cta",
-                brokerage_name: displayBrokerageName,
-              });
-              setIsLeadModalOpen(true);
-            }}
-            className="flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 border border-cyan-500/50 text-cyan-300 hover:text-cyan-200 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap"
-          >
-            <FileText className="w-3.5 h-3.5 text-cyan-400 shrink-0" /> Export Portfolio PDF
-          </button>
-        </div>
       </div>
 
-      {/* FRONT-AND-CENTER 4-LINK CHAIN OF CUSTODY */}
-      <div className="mb-5 space-y-1.5">
+      {/* SECTION 2: 4-LINK CHAIN OF CUSTODY & WHY IT MATTERS */}
+      <div className="mb-6 rounded-2xl bg-[#070D19] border border-cyan-500/40 p-5 space-y-4 shadow-xl">
+        <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3 border-b border-slate-800/90 pb-3.5">
+          <div className="space-y-1 max-w-3xl">
+            <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-cyan-400">
+              Chain of Custody · What It Is &amp; Why It Wins Renewals
+            </span>
+            <h2 className="text-base sm:text-lg font-extrabold text-white font-mono">
+              4-Link Defensibility Chain (Notice → Exposure → Field Context → Closeout)
+            </h2>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              RecallLogic links federal NHTSA recall notices to post-notice mileage exposure, DVIR/fault context, and verified shop closeouts in one append-only record—replacing renewal blind spots, manual ACORD 127 sorting, and last-minute closeout scrambles with underwriter-ready proof.
+            </p>
+          </div>
+          <div className="font-mono text-[11px] text-slate-300 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 shrink-0">
+            <div className="text-[10px] text-slate-400 uppercase">Portfolio Evidence Rollup</div>
+            <div className="font-bold text-cyan-300">
+              {clientAccounts.length} Accounts · {totalManagedVins} VINs · {actionNeededCount} Pending Closeout
+            </div>
+          </div>
+        </div>
+
         <CustodyChainWrapper
-          compact
           sealLabel={`${clientAccounts.length} ACCOUNTS · ${totalManagedVins} VINS · ${actionNeededCount} OPEN`}
           onSelectLink={(link) => {
             if (link === "notice" || link === "exposure") {
@@ -1968,97 +1926,108 @@ ${displayBrokerageName}`
             },
           }}
         />
-        <div className="flex flex-wrap items-center justify-between gap-2 px-1 font-mono text-[10px] text-slate-400">
-          <span>
-            Portfolio evidence-link rollup across <strong className="text-white">{clientAccounts.length}</strong> accounts (<strong className="text-white">{totalManagedVins}</strong> VINs) — click any link to triage.
-          </span>
-          <span className="text-cyan-300">Notice → Exposure → Field Context (DVIR &amp; Faults) → Closeout</span>
-        </div>
-      </div>
 
-      {/* TOP-PLACED CONTAINED BROKER CURRENT FRICTION + WITHOUT VS. WITH RECALLLOGIC */}
-      <div className="mb-6 rounded-xl border border-slate-800/90 bg-slate-900/75 p-4 font-mono text-xs space-y-3">
-        <div>
-          <span className="text-[10px] font-bold uppercase tracking-widest text-amber-300">
-            /broker Current Friction • Renewals, BORs &amp; Underwriting
-          </span>
-          <p className="text-slate-300 mt-1 leading-relaxed">
-            Unchecked recall exposure and missing repair closeout proof surface late during renewals and BOR reviews—testing whether your accounts can survive a claim, renewal, or audit.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <div className="rounded-lg border border-rose-500/25 bg-rose-950/15 p-3 space-y-1">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-rose-300">
-              Without RecallLogic
-            </div>
-            <p className="text-slate-300 text-[11px] leading-snug">
-              • Blind spots until renewal or BOR pushback
-            </p>
-            <p className="text-slate-300 text-[11px] leading-snug">
-              • Manual VIN &amp; ACORD 127 schedule sorting
-            </p>
-            <p className="text-slate-300 text-[11px] leading-snug">
-              • Scrambling for closeout dates under pressure
-            </p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-[11px] font-mono">
+          <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3">
+            <div className="text-cyan-300 font-bold">01 · Notice</div>
+            <div className="text-slate-400 mt-1 leading-snug">Anchors the federal NHTSA campaign, component, and issue date against every schedule VIN.</div>
           </div>
-
-          <div className="rounded-lg border border-emerald-400/30 bg-emerald-950/15 p-3 space-y-1">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
-              With RecallLogic
-            </div>
-            <p className="text-slate-100 text-[11px] leading-snug">
-              • Early visibility into open recall risk before renewal
-            </p>
-            <p className="text-slate-100 text-[11px] leading-snug">
-              • Prioritized view of exposed fleets &amp; stale defects
-            </p>
-            <p className="text-slate-100 text-[11px] leading-snug">
-              • Structured recall-to-closeout proof for underwriters
-            </p>
+          <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3">
+            <div className="text-cyan-300 font-bold">02 · Exposure</div>
+            <div className="text-slate-400 mt-1 leading-snug">Tracks post-notice miles and open financial exposure so renewal risk surfaces early.</div>
+          </div>
+          <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3">
+            <div className="text-cyan-300 font-bold">03 · Field Context (DVIR &amp; Faults)</div>
+            <div className="text-slate-400 mt-1 leading-snug">Pairs DVIR defect logs, telematics fault codes, or no-fault window attestations with the recall.</div>
+          </div>
+          <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3">
+            <div className="text-emerald-300 font-bold">04 · Closeout</div>
+            <div className="text-slate-400 mt-1 leading-snug">Verifies shop work-order completion &amp; meter proof to unlock 15% loss-control credit packets.</div>
           </div>
         </div>
       </div>
-      {/* SINGLE ACTION HUB: 90/60/30-DAY RENEWAL & STALE DEFECT ESCALATION RADAR */}
+
+      {/* SECTION 3: BROKER ACTIONS HUB (INGEST, BOR TEASER & 90/60/30-DAY ESCALATIONS) */}
       <div
         ref={radarSectionRef}
-        className="mb-8 rounded-2xl bg-gradient-to-r from-amber-950/40 via-slate-900/95 to-slate-900/95 border border-amber-500/40 p-5 shadow-xl space-y-4 scroll-mt-16"
+        className="mb-6 rounded-2xl bg-gradient-to-r from-amber-950/35 via-slate-900/95 to-slate-900/95 border border-amber-500/40 p-5 shadow-xl space-y-4 scroll-mt-16"
       >
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-800/90 pb-3.5">
           <div className="flex items-start gap-3">
             <div className="p-2 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-300 shrink-0 mt-0.5">
               <Clock className="w-5 h-5" />
             </div>
             <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-sm font-mono font-extrabold text-white uppercase tracking-wider">
-                  1. 90 / 60 / 30-Day Renewal &amp; Stale Defect Escalation Radar
-                </h2>
-                <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
-                  {totalStaleOpenUnits} STALE DEFECT UNIT(S) &gt;14 DAYS
-                </span>
-              </div>
-              <p className="text-xs text-slate-300 mt-1">
-                Step 1 (Triage &amp; Escalate): BOR pitches, renewals, and proof your accounts can survive a claim, renewal, or audit—supporting Brokerage Practice ($995/mo with $100/mo active fleet credits, $0/mo net at 10 fleets). One-click dispatch launches a pre-filled email with the live `/fleet` closeout link and copies the notice immediately.
-              </p>
+              <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-amber-300">
+                Broker Actions · Schedule Scrubs, BORs &amp; 90 / 60 / 30-Day Escalations
+              </span>
+              <h2 className="text-base sm:text-lg font-extrabold text-white font-mono mt-0.5">
+                Import Schedules, Scrub VINs &amp; Dispatch Renewal Alerts ({totalStaleOpenUnits} Stale &gt;14d)
+              </h2>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] shrink-0">
+          <div className="flex flex-wrap items-center gap-2 font-mono text-xs shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                trackEvent({ event: "schedule_import_modal_opened", portal: "broker", metadata: { source: "actions_hub" } });
+                setIsScheduleImportOpen(true);
+              }}
+              className="flex items-center gap-1.5 bg-slate-950 hover:bg-slate-800 border border-sky-500/40 text-sky-300 px-3 py-1.5 rounded-lg font-semibold transition cursor-pointer whitespace-nowrap"
+            >
+              <Upload className="w-3.5 h-3.5 text-sky-400 shrink-0" /> Import ACORD 127
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                trackEvent({ event: "vin_scrub_modal_opened", portal: "broker", metadata: { source: "actions_hub" } });
+                setIsVinScrubModalOpen(true);
+              }}
+              className="flex items-center gap-1.5 bg-slate-950 hover:bg-slate-800 border border-emerald-500/40 text-emerald-300 px-3 py-1.5 rounded-lg font-semibold transition cursor-pointer whitespace-nowrap"
+            >
+              <Search className="w-3.5 h-3.5 text-emerald-400 shrink-0" /> Scrub 25 VINs
+            </button>
+            <button
+              type="button"
+              onClick={() => handleOpenIntegrationModal("vanguard-freight", "Vanguard Freight Lines")}
+              className="flex items-center gap-1.5 bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-white px-3 py-1.5 rounded-lg font-medium transition cursor-pointer whitespace-nowrap"
+            >
+              <Plug className="w-3.5 h-3.5 text-cyan-400 shrink-0" /> Upload CSV / API
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                trackEvent({ event: "portfolio_pdf_exported", portal: "broker" });
+                void trackAction("broker", "pricing_modal_opened", { is_high_intent: true, source: "export_portfolio_pdf_cta", brokerage_name: displayBrokerageName });
+                setIsLeadModalOpen(true);
+              }}
+              className="flex items-center gap-1.5 bg-slate-950 hover:bg-slate-800 border border-cyan-500/50 text-cyan-300 hover:text-cyan-200 px-3 py-1.5 rounded-lg font-semibold transition cursor-pointer whitespace-nowrap"
+            >
+              <FileText className="w-3.5 h-3.5 text-cyan-400 shrink-0" /> Export Portfolio PDF
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 font-mono text-[11px]">
+          <p className="text-slate-300 text-xs">
+            One-click renewal dispatch opens a pre-filled client escalation email with the live `/fleet` closeout link and copies the notice.
+          </p>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => {
                 setTriageFilter("RENEWAL_30");
                 triageSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
               }}
-              className="px-3 py-1.5 rounded-lg bg-red-950/80 hover:bg-red-900/80 text-red-300 border border-red-600/70 font-bold cursor-pointer transition"
+              className="px-3 py-1 rounded-lg bg-red-950/80 hover:bg-red-900/80 text-red-300 border border-red-600/70 font-bold cursor-pointer transition"
             >
               ≤30d Critical ({renewal30Accounts.length})
             </button>
-            <span className="px-3 py-1.5 rounded-lg bg-amber-950/70 text-amber-300 border border-amber-700/60 font-bold">
+            <span className="px-3 py-1 rounded-lg bg-amber-950/70 text-amber-300 border border-amber-700/60 font-bold">
               31–60d Window ({renewal60Accounts.length})
             </span>
-            <span className="px-3 py-1.5 rounded-lg bg-sky-950/70 text-sky-300 border border-sky-700/60 font-bold">
+            <span className="px-3 py-1 rounded-lg bg-sky-950/70 text-sky-300 border border-sky-700/60 font-bold">
               61–90d Watch ({renewal90Accounts.length})
             </span>
           </div>
@@ -2151,19 +2120,19 @@ ${displayBrokerageName}`
         )}
       </div>
 
-            {/* MACRO PORTFOLIO KPI METRICS */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
-        <div className="bg-slate-900/80 border border-slate-800 p-5 rounded-xl">
+      {/* MACRO PORTFOLIO KPI METRICS */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+        <div className="bg-slate-900/95 border border-cyan-500/40 p-5 rounded-xl shadow-lg">
           <span className="text-slate-400 text-xs font-mono uppercase tracking-wider">ACTIVE FLEETS</span>
           <p className="text-3xl font-bold text-white mt-2">{clientAccounts.length}</p>
         </div>
-        <div className="bg-slate-900/80 border border-slate-800 p-5 rounded-xl">
+        <div className="bg-slate-900/95 border border-cyan-500/40 p-5 rounded-xl shadow-lg">
           <span className="text-slate-400 text-xs font-mono uppercase tracking-wider">MANAGED VINS</span>
           <p className="text-3xl font-bold text-white mt-2">{totalManagedVins}</p>
         </div>
 
         {/* BOOK CUSTODY SCORE */}
-        <div className="bg-slate-900/80 border border-slate-800 p-5 rounded-xl relative">
+        <div className="bg-slate-900/95 border border-cyan-500/40 p-5 rounded-xl shadow-lg relative">
           <div className="flex items-center justify-between">
             <span className="text-slate-400 text-xs font-mono uppercase tracking-wider">BOOK CUSTODY SCORE</span>
             <button
@@ -2232,7 +2201,7 @@ ${displayBrokerageName}`
         </div>
 
         {/* OPEN LIABILITY EXPOSURE */}
-        <div className="bg-slate-900/80 border border-slate-800 p-5 rounded-xl relative">
+        <div className="bg-slate-900/95 border border-cyan-500/40 p-5 rounded-xl shadow-lg relative">
           <div className="flex items-center justify-between">
             <span className="text-slate-400 text-xs font-mono uppercase tracking-wider">OPEN LIABILITY EXPOSURE</span>
             <button
@@ -2631,7 +2600,7 @@ ${displayBrokerageName}`
               type="button"
               onClick={() => {
                 setTriageFilter("ACTION");
-}}
+              }}
               className={`px-3 py-1.5 rounded-lg border cursor-pointer transition ${
                 triageFilter === "ACTION"
                   ? "bg-amber-400 text-slate-950 border-amber-300 font-bold"
@@ -2644,7 +2613,7 @@ ${displayBrokerageName}`
               type="button"
               onClick={() => {
                 setTriageFilter("RENEWAL_30");
-}}
+              }}
               className={`px-3 py-1.5 rounded-lg border cursor-pointer transition ${
                 triageFilter === "RENEWAL_30"
                   ? "bg-red-500 text-white border-red-400 font-bold"
@@ -2769,7 +2738,7 @@ ${displayBrokerageName}`
                     type="button"
                     onClick={() => {
                       setInspectedClientId(account.id);
-workflowWorkspaceRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                      workflowWorkspaceRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
                     }}
                     className="text-xs font-mono font-bold text-slate-300 hover:text-cyan-300 cursor-pointer"
                   >
