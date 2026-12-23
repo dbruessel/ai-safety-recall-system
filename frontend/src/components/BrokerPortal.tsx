@@ -566,6 +566,8 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
   const [messyTestSummary, setMessyTestSummary] = useState<string>("");
   const [isAccountTrailExpanded, setIsAccountTrailExpanded] = useState<boolean>(false);
   const [dealDeskSpotlight, setDealDeskSpotlight] = useState<"none" | "scrub" | "ams">("none");
+  const [chainScopeMode, setChainScopeMode] = useState<"account" | "portfolio">("account");
+  const [isChainExplainerOpen, setIsChainExplainerOpen] = useState<boolean>(false);
 
   const openPricingWithTelemetry = useCallback(
     (
@@ -2003,7 +2005,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
             startCheckoutSession: true,
           })
         }
-        className="w-full mb-5 top-0 z-30 rounded-xl border border-cyan-500/40 shadow-lg overflow-hidden"
+        className="w-full mb-4 top-2 z-30 rounded-xl border border-cyan-500/40 shadow-lg overflow-hidden [&>div]:flex-nowrap [&>div]:items-center [&>div]:justify-between [&>div]:gap-3 [&_button]:shrink-0 [&_button]:whitespace-nowrap"
       />
 
       {/* STREAMLINED HEADER COMMAND BAR */}
@@ -2581,20 +2583,39 @@ ${displayBrokerageName}`
                 </div>
 
                 {!isPaidActive && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      openPricingWithTelemetry("broker_packet_card_checkout", {
-                        planId: "broker",
-                        planName: "Brokerage Practice",
-                        price: "$995",
-                        startCheckoutSession: true,
-                      })
-                    }
-                    className="w-full py-2 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition"
-                  >
-                    Activate Brokerage Practice ($995/mo) →
-                  </button>
+                  <div className="space-y-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void trackAction("broker", "broker_pilot_cta_clicked", {
+                          is_high_intent: true,
+                          source: "deal_desk_ams_card",
+                          pilot_price: "$495",
+                          credited_to: "Brokerage Practice ($995/mo)",
+                          brokerage_name: displayBrokerageName,
+                          account_name: inspectedAccount.name,
+                        });
+                        setIsPilotModalOpen(true);
+                      }}
+                      className="w-full py-2.5 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition shadow-md shadow-amber-950/30"
+                    >
+                      Start 30-Day Credit Pilot ($495 · Applies to Month 1) →
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openPricingWithTelemetry("broker_packet_card_checkout", {
+                          planId: "broker",
+                          planName: "Brokerage Practice",
+                          price: "$995",
+                          startCheckoutSession: true,
+                        })
+                      }
+                      className="w-full py-1.5 px-3 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-amber-500/30 text-amber-200 hover:text-amber-100 text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition"
+                    >
+                      Or Activate Full Brokerage Practice ($995/mo · Up to 5 Fleets) →
+                    </button>
+                  </div>
                 )}
 
                 <button
@@ -2616,36 +2637,143 @@ ${displayBrokerageName}`
             </div>
           </div>
 
-          {/* COMPACT 4-LINK SUMMARY + COLLAPSIBLE ACCOUNT CUSTODY TRAIL */}
-          <div className="pt-2 border-t border-slate-800/80 space-y-3">
-            <CustodyChainWrapper
-              sealLabel={`RENEWAL ${inspectedAccount.renewalDays ?? 30}D · ${inspectedAccount.totalVins} VINS`}
-              completeness={getAccountCustodyCompleteness(inspectedAccount)}
-            />
-
-            <div className="rounded-xl bg-slate-950/75 border border-slate-800/90 px-4 py-3">
-              <button
-                type="button"
-                onClick={() => setIsAccountTrailExpanded((prev) => !prev)}
-                className="w-full flex flex-wrap items-center justify-between gap-2 font-mono text-xs cursor-pointer text-left"
-              >
-                <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-300 flex items-center gap-1.5">
-                  {isAccountTrailExpanded ? (
-                    <ChevronUp className="w-3.5 h-3.5 text-cyan-400" />
-                  ) : (
-                    <ChevronDown className="w-3.5 h-3.5 text-cyan-400" />
-                  )}
-                  {isAccountTrailExpanded
-                    ? "Hide 4-Link Account Custody Trail"
-                    : "Inspect 4-Link Account Custody Trail (Notice → Exposure → Field Context → Closeout)"}
+          {/* UNIFIED 4-LINK CHAIN OF CUSTODY (ACCOUNT VS. BOOK TOGGLE — ZERO DUPLICATION) */}
+          <div className="pt-3 border-t border-slate-800/80 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 font-mono text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[10px] font-bold uppercase tracking-widest text-cyan-400">
+                  4-Link Defensibility Chain
                 </span>
-                <span className="text-[10px] text-slate-400">
-                  Est. Exposure: ${(inspectedAccount.financialExposureUsd || 0).toLocaleString()} · Custody Index: {inspectedAccount.safetyScore}/100
-                </span>
-              </button>
+                {isSampleDemoBook && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/40">
+                    SAMPLE DEMO BOOK · 5 FLEETS
+                  </span>
+                )}
+              </div>
 
-              {isAccountTrailExpanded && (
-                <div className="mt-3 space-y-2.5 border-l-2 border-slate-800 ml-2 pl-4">
+              <div className="inline-flex items-center rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setChainScopeMode("account")}
+                  className={`px-2.5 py-1 rounded-md font-bold transition cursor-pointer ${
+                    chainScopeMode === "account"
+                      ? "bg-cyan-500/20 text-cyan-200 border border-cyan-500/40"
+                      : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  This Account ({inspectedAccount.totalVins} VINs)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChainScopeMode("portfolio")}
+                  className={`px-2.5 py-1 rounded-md font-bold transition cursor-pointer ${
+                    chainScopeMode === "portfolio"
+                      ? "bg-cyan-500/20 text-cyan-200 border border-cyan-500/40"
+                      : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  Full Book Rollup ({clientAccounts.length} Fleets · {totalManagedVins} VINs)
+                </button>
+              </div>
+            </div>
+
+            {chainScopeMode === "account" ? (
+              <CustodyChainWrapper
+                sealLabel={`${inspectedAccount.name.toUpperCase()} · RENEWAL ${inspectedAccount.renewalDays ?? 30}D · ${inspectedAccount.totalVins} VINS`}
+                completeness={getAccountCustodyCompleteness(inspectedAccount)}
+              />
+            ) : (
+              <CustodyChainWrapper
+                sealLabel={`${isSampleDemoBook ? "SAMPLE BOOK · " : ""}${clientAccounts.length} ACCOUNTS · ${totalManagedVins} VINS · ${actionNeededCount} OPEN`}
+                onSelectLink={(link) => {
+                  if (link === "notice" || link === "exposure") {
+                    setTriageFilter("ACTION");
+                    radarSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  } else if (link === "field_context") {
+                    setIsVinScrubModalOpen(true);
+                  } else {
+                    workflowWorkspaceRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  }
+                }}
+                completeness={{
+                  score:
+                    (clientAccounts.length > 0 ? 1 : 0) +
+                    (totalManagedVins > 0 ? 1 : 0) +
+                    (portfolioHasFieldContext ? 1 : 0) +
+                    (portfolioHasCloseout ? 1 : 0),
+                  max: 4,
+                  tier:
+                    clientAccounts.length === 0
+                      ? "UNLINKED"
+                      : portfolioHasFieldContext && portfolioHasCloseout
+                      ? "COMPLETE"
+                      : "PARTIAL",
+                  missing: portfolioMissingLinks,
+                  labels: {
+                    notice: { present: clientAccounts.length > 0, label: "Notice" },
+                    exposure: { present: totalManagedVins > 0, label: "Exposure" },
+                    field_context: {
+                      present: portfolioHasFieldContext,
+                      label: "Field Context (DVIR & Faults)",
+                      reason: `${pendingFieldContextCount} account(s) pending DVIR / no-fault attestation`,
+                    },
+                    closeout: {
+                      present: portfolioHasCloseout,
+                      label: "Closeout",
+                      reason: `${actionNeededCount} account(s) pending shop closeout`,
+                    },
+                  },
+                }}
+              />
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              <div className="rounded-xl bg-slate-950/75 border border-slate-800/90 px-4 py-2.5">
+                <button
+                  type="button"
+                  onClick={() => setIsAccountTrailExpanded((prev) => !prev)}
+                  className="w-full flex items-center justify-between gap-2 font-mono text-xs cursor-pointer text-left"
+                >
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-300 flex items-center gap-1.5">
+                    {isAccountTrailExpanded ? (
+                      <ChevronUp className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                    )}
+                    {isAccountTrailExpanded
+                      ? "Hide 4-Stage Account Audit Trail"
+                      : "Inspect 4-Stage Account Audit Trail"}
+                  </span>
+                  <span className="text-[10px] text-slate-400">
+                    Index {inspectedAccount.safetyScore}/100
+                  </span>
+                </button>
+              </div>
+
+              <div className="rounded-xl bg-slate-950/75 border border-slate-800/90 px-4 py-2.5">
+                <button
+                  type="button"
+                  onClick={() => setIsChainExplainerOpen((prev) => !prev)}
+                  className="w-full flex items-center justify-between gap-2 font-mono text-xs cursor-pointer text-left"
+                >
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+                    {isChainExplainerOpen ? (
+                      <ChevronUp className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                    )}
+                    {isChainExplainerOpen
+                      ? "Hide How the 4 Links Win Renewals"
+                      : "Why Carriers Care: How the 4 Links Win Renewals"}
+                  </span>
+                  <span className="text-[10px] text-cyan-400">Notice → Closeout</span>
+                </button>
+              </div>
+            </div>
+
+            {isAccountTrailExpanded && (
+              <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-4">
+                <div className="space-y-2.5 border-l-2 border-slate-800 ml-2 pl-4">
                   {buildBrokerAccountCustodyTrail(inspectedAccount, inspectedSampleVins).map((stage) => (
                     <div
                       key={stage.id}
@@ -2675,110 +2803,40 @@ ${displayBrokerageName}`
                     </div>
                   ))}
                 </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+              </div>
+            )}
 
-      {/* SECTION 2: 4-LINK CHAIN OF CUSTODY & WHY IT MATTERS */}
-      <div className="mb-6 rounded-2xl bg-[#070D19] border border-cyan-500/40 p-5 space-y-4 shadow-xl">
-        <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3 border-b border-slate-800/90 pb-3.5">
-          <div className="space-y-1.5 max-w-3xl">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-cyan-400">
-                Chain of Custody · What It Is &amp; Why It Wins Renewals
-              </span>
-              {isSampleDemoBook && (
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-amber-500/15 text-amber-300 border border-amber-500/40">
-                  SAMPLE DEMO BOOK · 5 PRE-LOADED FLEETS
-                </span>
-              )}
-            </div>
-            <h2 className="text-base sm:text-lg font-extrabold text-white font-mono">
-              4-Link Defensibility Chain (Notice → Exposure → Field Context → Closeout)
-            </h2>
-            <p className="text-xs text-slate-300 leading-relaxed">
-              RecallLogic links federal NHTSA recall notices to post-notice mileage exposure, DVIR/fault context, and verified shop closeouts in one append-only record—replacing renewal blind spots, manual ACORD 127 sorting, and last-minute closeout scrambles with underwriter-ready proof.
-            </p>
-          </div>
-          <div className="font-mono text-[11px] text-slate-300 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 shrink-0 space-y-0.5">
-            <div className="text-[10px] text-slate-400 uppercase">
-              {isSampleDemoBook ? "Sample Book Evidence Rollup" : "Portfolio Evidence Rollup"}
-            </div>
-            <div className="font-bold text-cyan-300">
-              {clientAccounts.length} Accounts · {totalManagedVins} VINs · {actionNeededCount} Pending Closeout
-            </div>
-            {isSampleDemoBook && (
-              <div className="text-[10px] text-amber-300/90">
-                Import ACORD 127 or scrub 25 VINs below to test your own account
+            {isChainExplainerOpen && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-[11px] font-mono">
+                <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3">
+                  <div className="text-cyan-300 font-bold">01 · Notice</div>
+                  <div className="text-slate-400 mt-1 leading-snug">
+                    Anchors the federal NHTSA campaign, component, and issue date against every schedule VIN.
+                  </div>
+                </div>
+                <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3">
+                  <div className="text-cyan-300 font-bold">02 · Exposure</div>
+                  <div className="text-slate-400 mt-1 leading-snug">
+                    Tracks post-notice miles and modeled recall exposure so renewal risk surfaces early.
+                  </div>
+                </div>
+                <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3">
+                  <div className="text-cyan-300 font-bold">03 · Field Context (DVIR &amp; Faults)</div>
+                  <div className="text-slate-400 mt-1 leading-snug">
+                    Pairs DVIR defect logs, telematics fault codes, or no-fault window attestations with the recall.
+                  </div>
+                </div>
+                <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3">
+                  <div className="text-emerald-300 font-bold">04 · Closeout</div>
+                  <div className="text-slate-400 mt-1 leading-snug">
+                    Verifies shop work-order completion &amp; meter proof as supporting loss-control documentation (carrier credits subject to underwriter review).
+                  </div>
+                </div>
               </div>
             )}
           </div>
         </div>
-
-        <CustodyChainWrapper
-          sealLabel={`${isSampleDemoBook ? "SAMPLE BOOK · " : ""}${clientAccounts.length} ACCOUNTS · ${totalManagedVins} VINS · ${actionNeededCount} OPEN`}
-          onSelectLink={(link) => {
-            if (link === "notice" || link === "exposure") {
-              setTriageFilter("ACTION");
-              radarSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-            } else if (link === "field_context") {
-              setIsVinScrubModalOpen(true);
-            } else {
-              workflowWorkspaceRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-            }
-          }}
-          completeness={{
-            score:
-              (clientAccounts.length > 0 ? 1 : 0) +
-              (totalManagedVins > 0 ? 1 : 0) +
-              (portfolioHasFieldContext ? 1 : 0) +
-              (portfolioHasCloseout ? 1 : 0),
-            max: 4,
-            tier:
-              clientAccounts.length === 0
-                ? "UNLINKED"
-                : portfolioHasFieldContext && portfolioHasCloseout
-                ? "COMPLETE"
-                : "PARTIAL",
-            missing: portfolioMissingLinks,
-            labels: {
-              notice: { present: clientAccounts.length > 0, label: "Notice" },
-              exposure: { present: totalManagedVins > 0, label: "Exposure" },
-              field_context: {
-                present: portfolioHasFieldContext,
-                label: "Field Context (DVIR & Faults)",
-                reason: `${pendingFieldContextCount} account(s) pending DVIR / no-fault attestation`,
-              },
-              closeout: {
-                present: portfolioHasCloseout,
-                label: "Closeout",
-                reason: `${actionNeededCount} account(s) pending shop closeout`,
-              },
-            },
-          }}
-        />
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-[11px] font-mono">
-          <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3">
-            <div className="text-cyan-300 font-bold">01 · Notice</div>
-            <div className="text-slate-400 mt-1 leading-snug">Anchors the federal NHTSA campaign, component, and issue date against every schedule VIN.</div>
-          </div>
-          <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3">
-            <div className="text-cyan-300 font-bold">02 · Exposure</div>
-            <div className="text-slate-400 mt-1 leading-snug">Tracks post-notice miles and modeled recall exposure so renewal risk surfaces early.</div>
-          </div>
-          <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3">
-            <div className="text-cyan-300 font-bold">03 · Field Context (DVIR &amp; Faults)</div>
-            <div className="text-slate-400 mt-1 leading-snug">Pairs DVIR defect logs, telematics fault codes, or no-fault window attestations with the recall.</div>
-          </div>
-          <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3">
-            <div className="text-emerald-300 font-bold">04 · Closeout</div>
-            <div className="text-slate-400 mt-1 leading-snug">Verifies shop work-order completion &amp; meter proof as supporting loss-control documentation (carrier credits subject to underwriter review).</div>
-          </div>
-        </div>
-      </div>
+      )}
 
       {/* SECTION 3: BROKER ACTIONS HUB (INGEST, BOR TEASER & 90/60/30-DAY ESCALATIONS) */}
       <div
