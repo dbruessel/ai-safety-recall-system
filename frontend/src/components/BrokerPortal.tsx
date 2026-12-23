@@ -1857,7 +1857,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
             startCheckoutSession: true,
           })
         }
-        className="-mx-6 md:-mx-8 mb-6 top-12 z-30 shadow-lg"
+        className="w-full mb-5 top-0 z-30 rounded-xl border border-cyan-500/40 shadow-lg overflow-hidden"
       />
 
       {/* STREAMLINED HEADER COMMAND BAR */}
@@ -1964,7 +1964,7 @@ ${displayBrokerageName}`
 
       {/* BEFORE / AFTER PROOF & 30-DAY CREDIT-APPLIED PILOT STRIP */}
       <div className="mb-6 rounded-2xl bg-gradient-to-r from-slate-900 via-[#0B1424] to-amber-950/25 border border-amber-500/40 p-5 shadow-xl space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-800/90 pb-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-800/90 pb-3.5">
           <div>
             <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-amber-300">
               First-10-Seconds Proof · Zero VIN Typing Required
@@ -1972,49 +1972,57 @@ ${displayBrokerageName}`
             <h2 className="text-base sm:text-lg font-extrabold text-white font-mono mt-0.5">
               Before vs. After Custody Proof — Start With a 30-Day Credit-Applied Pilot
             </h2>
+            <p className="text-[11px] font-mono text-slate-400 mt-1">
+              Sample preview shows VIN masking, open vs. cleared status &amp; shop closeout timeline; pilot credit applies transparently to Month 1.
+            </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2 font-mono text-xs shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                void trackAction("broker", "broker_sample_packet_opened", {
-                  source: "before_after_strip",
-                  brokerage_name: displayBrokerageName,
-                });
-                handleExportUnderwriterPacket(
-                  inspectedAccount || {
-                    id: "vanguard-freight",
-                    name: "Vanguard Freight Lines",
-                    tier: "ENTERPRISE TIER",
-                    totalVins: 84,
-                    openRecalls: 2,
-                    clearedRecalls: 82,
-                    safetyScore: 82,
-                    financialExposureUsd: 250000,
-                    hasNuclearRecall: true,
-                    renewalDays: 24,
-                  },
-                  "account_card"
-                );
-              }}
-              className="px-3.5 py-2 rounded-lg bg-slate-950 hover:bg-slate-800 text-cyan-300 border border-cyan-500/50 font-bold cursor-pointer transition"
-            >
-              Open Sample Packet (1-Click) ↗
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                void trackAction("broker", "broker_pilot_cta_clicked", {
-                  pilot_price: "$495",
-                  credited_to: "Brokerage Practice ($995/mo)",
-                  brokerage_name: displayBrokerageName,
-                });
-                setIsPilotModalOpen(true);
-              }}
-              className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold cursor-pointer transition"
-            >
-              Start 30-Day Credit Pilot ($495) →
-            </button>
+          <div className="flex flex-col items-stretch sm:items-end gap-1.5 font-mono text-xs shrink-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  void trackAction("broker", "broker_sample_packet_opened", {
+                    source: "before_after_strip",
+                    brokerage_name: displayBrokerageName,
+                  });
+                  handleExportUnderwriterPacket(
+                    inspectedAccount || {
+                      id: "vanguard-freight",
+                      name: "Vanguard Freight Lines",
+                      tier: "ENTERPRISE TIER",
+                      totalVins: 84,
+                      openRecalls: 2,
+                      clearedRecalls: 82,
+                      safetyScore: 82,
+                      financialExposureUsd: 250000,
+                      hasNuclearRecall: true,
+                      renewalDays: 24,
+                    },
+                    "account_card"
+                  );
+                }}
+                className="px-3.5 py-2 rounded-lg bg-slate-950 hover:bg-slate-800 text-cyan-300 border border-cyan-500/50 font-bold cursor-pointer transition whitespace-nowrap"
+              >
+                Open Sample Packet (1-Click) ↗
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void trackAction("broker", "broker_pilot_cta_clicked", {
+                    pilot_price: "$495",
+                    credited_to: "Brokerage Practice ($995/mo)",
+                    brokerage_name: displayBrokerageName,
+                  });
+                  setIsPilotModalOpen(true);
+                }}
+                className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold cursor-pointer transition whitespace-nowrap"
+              >
+                Start 30-Day Credit Pilot ($495) →
+              </button>
+            </div>
+            <span className="text-[10px] text-amber-200/90">
+              100% credited to Month 1 ($995/mo) · Invoice or card options inside
+            </span>
           </div>
         </div>
 
@@ -3369,26 +3377,26 @@ ${displayBrokerageName}`
                 type="button"
                 onClick={() => {
                   setIsPilotModalOpen(false);
-                  openPricingWithTelemetry("broker_30d_credit_pilot_modal", {
-                    planId: "broker",
-                    planName: "Brokerage Practice (Pilot Credit)",
-                    price: "$495",
-                    startCheckoutSession: true,
-                  });
+                  setIsLeadModalOpen(true);
                 }}
                 className="w-full py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs cursor-pointer"
               >
-                Continue to Activation ($995/mo Anchor) →
+                Request $495 Pilot Invoice &amp; Sample PDF →
               </button>
               <button
                 type="button"
                 onClick={() => {
                   setIsPilotModalOpen(false);
-                  setIsLeadModalOpen(true);
+                  openPricingWithTelemetry("broker_30d_credit_pilot_modal_anchor", {
+                    planId: "broker",
+                    planName: "Brokerage Practice ($995/mo)",
+                    price: "$995",
+                    startCheckoutSession: false,
+                  });
                 }}
                 className="w-full py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 text-xs font-bold cursor-pointer"
               >
-                Request Invoice / Sample PDF First
+                Compare Full Plans ($995/mo Brokerage Practice)
               </button>
             </div>
           </div>
