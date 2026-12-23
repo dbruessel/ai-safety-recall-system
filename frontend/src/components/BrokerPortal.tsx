@@ -1928,6 +1928,54 @@ ${displayBrokerageName}`
         </div>
       </div>
 
+      {/* FRONT-AND-CENTER 4-LINK CHAIN OF CUSTODY */}
+      <div className="mb-5 space-y-1.5">
+        <CustodyChainWrapper
+          compact
+          sealLabel={`${clientAccounts.length} ACCOUNTS · ${totalManagedVins} VINS · ${actionNeededCount} OPEN`}
+          onSelectLink={(link) => {
+            if (link === "notice" || link === "exposure") {
+              setTriageFilter("ACTION");
+              radarSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+            } else if (link === "field_context") {
+              setIsVinScrubModalOpen(true);
+            } else {
+              workflowWorkspaceRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+            }
+          }}
+          completeness={{
+            score:
+              (clientAccounts.length > 0 ? 1 : 0) +
+              (totalManagedVins > 0 ? 1 : 0) +
+              (clientAccounts.length > 0 ? 1 : 0) +
+              (actionNeededCount === 0 && clientAccounts.length > 0 ? 1 : 0),
+            max: 4,
+            tier: clientAccounts.length === 0 ? "UNLINKED" : actionNeededCount === 0 ? "COMPLETE" : "PARTIAL",
+            missing: actionNeededCount > 0 ? ["closeout"] : [],
+            labels: {
+              notice: { present: clientAccounts.length > 0, label: "Notice" },
+              exposure: { present: totalManagedVins > 0, label: "Exposure" },
+              field_context: {
+                present: clientAccounts.length > 0,
+                label: "Field Context (DVIR & Faults)",
+                reason: "Scrub VINs or attest no-fault window",
+              },
+              closeout: {
+                present: actionNeededCount === 0 && clientAccounts.length > 0,
+                label: "Closeout",
+                reason: `${actionNeededCount} account(s) pending closeout`,
+              },
+            },
+          }}
+        />
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1 font-mono text-[10px] text-slate-400">
+          <span>
+            Portfolio evidence-link rollup across <strong className="text-white">{clientAccounts.length}</strong> accounts (<strong className="text-white">{totalManagedVins}</strong> VINs) — click any link to triage.
+          </span>
+          <span className="text-cyan-300">Notice → Exposure → Field Context (DVIR &amp; Faults) → Closeout</span>
+        </div>
+      </div>
+
       {/* TOP-PLACED CONTAINED BROKER CURRENT FRICTION + WITHOUT VS. WITH RECALLLOGIC */}
       <div className="mb-6 rounded-xl border border-slate-800/90 bg-slate-900/75 p-4 font-mono text-xs space-y-3">
         <div>
@@ -2103,49 +2151,7 @@ ${displayBrokerageName}`
         )}
       </div>
 
-            {/* PORTFOLIO-WIDE 4-LINK CHAIN OF CUSTODY */}
-      <div className="mb-6">
-        <CustodyChainWrapper
-          compact
-          sealLabel={`${clientAccounts.length} ACCOUNTS · ${totalManagedVins} VINS`}
-          onSelectLink={(link) => {
-            if (link === "notice" || link === "exposure") {
-              setTriageFilter("ACTION");
-              radarSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-            } else if (link === "field_context") {
-              setIsVinScrubModalOpen(true);
-            } else {
-              workflowWorkspaceRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-            }
-          }}
-          completeness={{
-            score:
-              (clientAccounts.length > 0 ? 1 : 0) +
-              (totalManagedVins > 0 ? 1 : 0) +
-              (clientAccounts.length > 0 ? 1 : 0) +
-              (actionNeededCount === 0 && clientAccounts.length > 0 ? 1 : 0),
-            max: 4,
-            tier: clientAccounts.length === 0 ? "UNLINKED" : actionNeededCount === 0 ? "COMPLETE" : "PARTIAL",
-            missing: actionNeededCount > 0 ? ["closeout"] : [],
-            labels: {
-              notice: { present: clientAccounts.length > 0, label: "Notice" },
-              exposure: { present: totalManagedVins > 0, label: "Exposure" },
-              field_context: {
-                present: clientAccounts.length > 0,
-                label: "Field Context (DVIR & Faults)",
-                reason: "Scrub VINs or attest no-fault window",
-              },
-              closeout: {
-                present: actionNeededCount === 0 && clientAccounts.length > 0,
-                label: "Closeout",
-                reason: `${actionNeededCount} account(s) pending closeout`,
-              },
-            },
-          }}
-        />
-      </div>
-
-      {/* MACRO PORTFOLIO KPI METRICS */}
+            {/* MACRO PORTFOLIO KPI METRICS */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
         <div className="bg-slate-900/80 border border-slate-800 p-5 rounded-xl">
           <span className="text-slate-400 text-xs font-mono uppercase tracking-wider">ACTIVE FLEETS</span>
