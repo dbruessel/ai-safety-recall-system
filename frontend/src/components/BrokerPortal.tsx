@@ -99,24 +99,6 @@ const SAMPLE_TEASER_PROSPECTS = [
   { name: "Sierra Cold Chain Transport", dot: "3512890", units: 34 },
 ];
 
-const WORKFLOW_STEPS = [
-  {
-    step: 1,
-    title: "Triage & Escalate",
-    hint: "Dispatch 1-click renewal & stale defect alerts",
-  },
-  {
-    step: 2,
-    title: "Scrub VIN Custody",
-    hint: "Verify pre-bind or renewal VIN schedules",
-  },
-  {
-    step: 3,
-    title: "Underwriter Packet",
-    hint: "Export carrier-ready custody & rate-credit proof",
-  },
-] as const;
-
 const SAMPLE_ACCOUNT_VINS: Record<
   string,
   Array<{
@@ -358,7 +340,7 @@ function buildBrokerAccountCustodyTrail(
         staleDays > 0
           ? `${staleDays}d Since Notice`
           : `Renewal in ${renewalDays}d`,
-      stageLabel: "1. DETECTION & SCHEDULE AUDIT",
+      stageLabel: "1. NOTICE & SCHEDULE AUDIT",
       title:
         openCount > 0 || account.openRecalls > 0
           ? `${account.openRecalls} Open Recall(s) Flagged (${
@@ -377,7 +359,7 @@ function buildBrokerAccountCustodyTrail(
     {
       id: `${account.id}-stage-2`,
       timestamp: `Score ${account.safetyScore}/100`,
-      stageLabel: "2. SHOP DISPATCH & CUSTODY",
+      stageLabel: "2. EXPOSURE & FIELD CONTEXT (DVIR & FAULTS)",
       title:
         openCount > 0 || account.openRecalls > 0
           ? `${account.remediationStage || "Shop Closeout Needed"} • $${(
@@ -396,7 +378,7 @@ function buildBrokerAccountCustodyTrail(
     {
       id: `${account.id}-stage-3`,
       timestamp: `${clearedCount}/${vinsList.length || 1} Sampled Clear`,
-      stageLabel: "3. UNDERWRITER CLOSEOUT PROOF",
+      stageLabel: "3. CLOSEOUT & UNDERWRITER PROOF",
       title: account.underwriterDiscount || "15% Credit Evidence Ready",
       detail:
         openCount > 0 || account.openRecalls > 0
@@ -459,8 +441,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
   });
 
   // Top 3-step workflow bar state
-  const [activeWorkflowStep, setActiveWorkflowStep] = useState<number>(1);
-  const radarSectionRef = useRef<HTMLDivElement | null>(null);
+const radarSectionRef = useRef<HTMLDivElement | null>(null);
   const workflowWorkspaceRef = useRef<HTMLDivElement | null>(null);
   const triageSectionRef = useRef<HTMLDivElement | null>(null);
   const quickVinInputRef = useRef<HTMLInputElement | null>(null);
@@ -1001,33 +982,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       }, 600);
     }
   };
-
-  const handleSelectWorkflowStep = (stepNumber: number) => {
-    setActiveWorkflowStep(stepNumber);
-    trackEvent({
-      event: "broker_workflow_step_selected",
-      portal: "broker",
-      metadata: { step: stepNumber, framing: "single_chain_of_custody" },
-    });
-
-    if (stepNumber === 1) {
-      setTriageFilter("ACTION");
-      radarSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-      return;
-    }
-
-    if (stepNumber === 2) {
-      workflowWorkspaceRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-      setTimeout(() => quickVinInputRef.current?.focus(), 250);
-      return;
-    }
-
-    if (stepNumber === 3) {
-      workflowWorkspaceRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
-  };
-
-  const totalManagedVins = clientAccounts.reduce((acc, curr) => acc + curr.totalVins, 0);
+const totalManagedVins = clientAccounts.reduce((acc, curr) => acc + curr.totalVins, 0);
   const totalFinancialExposure = clientAccounts.reduce((acc, curr) => acc + (curr.financialExposureUsd || 0), 0);
   const nuclearAlerts = clientAccounts.filter(a => a.hasNuclearRecall);
   const actionNeededCount = clientAccounts.filter(a => a.openRecalls > 0 || a.hasNuclearRecall).length;
@@ -2016,59 +1971,6 @@ ${displayBrokerageName}`
           </div>
         </div>
       </div>
-
-      {/* PRONOUNCED 3-STEP BROKER WORKFLOW BAR */}
-      <div className="mb-6 rounded-2xl bg-slate-900/90 border border-cyan-500/35 p-3.5 font-mono text-xs shadow-lg">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5 px-1">
-          <span className="text-[11px] font-extrabold uppercase tracking-wider text-cyan-300">
-            3-Step Defensibility &amp; Renewal Workflow
-          </span>
-          <span className="text-[11px] text-slate-400">
-            Click any stage to jump to action
-          </span>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-          {WORKFLOW_STEPS.map((item) => {
-            const isActive = activeWorkflowStep === item.step;
-            return (
-              <button
-                key={item.step}
-                type="button"
-                onClick={() => handleSelectWorkflowStep(item.step)}
-                className={`w-full text-left px-3.5 py-2.5 rounded-xl border transition cursor-pointer flex items-center justify-between gap-2 ${
-                  isActive
-                    ? "bg-cyan-950/90 border-cyan-400 text-white shadow-md shadow-cyan-950/60"
-                    : "bg-slate-950/80 border-slate-800 text-slate-300 hover:border-cyan-500/50 hover:text-white"
-                }`}
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 font-bold text-xs">
-                    <span
-                      className={`inline-flex items-center justify-center w-5 h-5 rounded-full text-[11px] font-extrabold shrink-0 ${
-                        isActive
-                          ? "bg-cyan-400 text-slate-950"
-                          : "bg-slate-800 text-cyan-300 border border-slate-700"
-                      }`}
-                    >
-                      {item.step}
-                    </span>
-                    <span className="truncate">{item.title}</span>
-                  </div>
-                  <p className="text-[11px] text-slate-400 mt-1 pl-7 truncate">
-                    {item.hint}
-                  </p>
-                </div>
-                <ChevronRight
-                  className={`w-4 h-4 shrink-0 ${
-                    isActive ? "text-cyan-300" : "text-slate-600"
-                  }`}
-                />
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
       {/* SINGLE ACTION HUB: 90/60/30-DAY RENEWAL & STALE DEFECT ESCALATION RADAR */}
       <div
         ref={radarSectionRef}
@@ -2199,6 +2101,48 @@ ${displayBrokerageName}`
             })}
           </div>
         )}
+      </div>
+
+            {/* PORTFOLIO-WIDE 4-LINK CHAIN OF CUSTODY */}
+      <div className="mb-6">
+        <CustodyChainWrapper
+          compact
+          sealLabel={`${clientAccounts.length} ACCOUNTS · ${totalManagedVins} VINS`}
+          onSelectLink={(link) => {
+            if (link === "notice" || link === "exposure") {
+              setTriageFilter("ACTION");
+              radarSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+            } else if (link === "field_context") {
+              setIsVinScrubModalOpen(true);
+            } else {
+              workflowWorkspaceRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+            }
+          }}
+          completeness={{
+            score:
+              (clientAccounts.length > 0 ? 1 : 0) +
+              (totalManagedVins > 0 ? 1 : 0) +
+              (clientAccounts.length > 0 ? 1 : 0) +
+              (actionNeededCount === 0 && clientAccounts.length > 0 ? 1 : 0),
+            max: 4,
+            tier: clientAccounts.length === 0 ? "UNLINKED" : actionNeededCount === 0 ? "COMPLETE" : "PARTIAL",
+            missing: actionNeededCount > 0 ? ["closeout"] : [],
+            labels: {
+              notice: { present: clientAccounts.length > 0, label: "Notice" },
+              exposure: { present: totalManagedVins > 0, label: "Exposure" },
+              field_context: {
+                present: clientAccounts.length > 0,
+                label: "Field Context (DVIR & Faults)",
+                reason: "Scrub VINs or attest no-fault window",
+              },
+              closeout: {
+                present: actionNeededCount === 0 && clientAccounts.length > 0,
+                label: "Closeout",
+                reason: `${actionNeededCount} account(s) pending closeout`,
+              },
+            },
+          }}
+        />
       </div>
 
       {/* MACRO PORTFOLIO KPI METRICS */}
@@ -2681,8 +2625,7 @@ ${displayBrokerageName}`
               type="button"
               onClick={() => {
                 setTriageFilter("ACTION");
-                setActiveWorkflowStep(1);
-              }}
+}}
               className={`px-3 py-1.5 rounded-lg border cursor-pointer transition ${
                 triageFilter === "ACTION"
                   ? "bg-amber-400 text-slate-950 border-amber-300 font-bold"
@@ -2695,8 +2638,7 @@ ${displayBrokerageName}`
               type="button"
               onClick={() => {
                 setTriageFilter("RENEWAL_30");
-                setActiveWorkflowStep(1);
-              }}
+}}
               className={`px-3 py-1.5 rounded-lg border cursor-pointer transition ${
                 triageFilter === "RENEWAL_30"
                   ? "bg-red-500 text-white border-red-400 font-bold"
@@ -2821,8 +2763,7 @@ ${displayBrokerageName}`
                     type="button"
                     onClick={() => {
                       setInspectedClientId(account.id);
-                      setActiveWorkflowStep(2);
-                      workflowWorkspaceRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+workflowWorkspaceRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
                     }}
                     className="text-xs font-mono font-bold text-slate-300 hover:text-cyan-300 cursor-pointer"
                   >
