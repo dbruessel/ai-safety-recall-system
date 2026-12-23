@@ -192,7 +192,7 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
       badge: 'AGENCY PARTNER',
       badgeClass: 'bg-amber-500 text-slate-950',
       incentiveCallout:
-        '$100/mo credit per active fleet — drops to $0/mo at 10 fleets',
+        'Credits up to 5 fleets (max $500/mo) — 10+ active fleets graduate to Custom Brokerage',
       buttonText: 'Select Brokerage Practice',
       buttonClass: 'bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold',
       cardClass: 'border-amber-500/40 bg-slate-900/90',
@@ -217,7 +217,7 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
       cardClass:
         'border-purple-500/50 bg-gradient-to-b from-purple-950/30 to-slate-900/90',
       features: [
-        '500+ Power Units / Unlimited Books',
+        '10+ broker-referred fleets (graduation) / 500+ units',
         'Custom Telematics & ERP Webhooks',
         'Dedicated Loss Control Engineer',
         'Custom Domain & Carrier Portal',
