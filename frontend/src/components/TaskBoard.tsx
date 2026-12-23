@@ -1484,6 +1484,8 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
   const [isExportingPDF, setIsExportingPDF] = useState(false);
   const [simulatedCloseoutIds, setSimulatedCloseoutIds] = useState<Set<string>>(() => new Set());
+  const [useIllustrativeBenchmark, setUseIllustrativeBenchmark] = useState<boolean>(true);
+  const [attestedWindowIds, setAttestedWindowIds] = useState<Set<string>>(() => new Set());
 
   const [fleetioStatus, setFleetioStatus] = useState<{
     connected: boolean;
@@ -2631,6 +2633,12 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   }, [filteredVehicles]);
 
   const isSampleFleetView = !isPaidFleet && !fleetioStatus.connected;
+  const workspaceDataMode: 'live_connected' | 'paid_unlinked' | 'sandbox_demo' =
+    isPaidFleet && fleetioStatus.connected
+      ? 'live_connected'
+      : isPaidFleet
+      ? 'paid_unlinked'
+      : 'sandbox_demo';
 
   const parsedRosterRows = useMemo(
     () => parseSmartRosterText(csvRawText),
@@ -3219,17 +3227,21 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                 NHTSA Custody Active
               </span>
-              {fleetioStatus.connected ? (
+              {workspaceDataMode === 'live_connected' ? (
                 <span
                   className="inline-flex items-center gap-1.5 text-sky-300 text-[11px] font-mono bg-sky-950/60 border border-sky-700/70 px-2.5 py-0.5 rounded-full"
                   title="Fleetio 2-Way Work-Order & Asset Sync Connected"
                 >
                   <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
-                  Fleetio 2-Way Sync Connected
+                  Live Fleetio Sync · Mechanics Stay in Fleetio
+                </span>
+              ) : workspaceDataMode === 'paid_unlinked' ? (
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/40">
+                  Active Plan · Connect Fleetio for 2-Way Sync
                 </span>
               ) : (
                 <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-amber-500/15 text-amber-300 border border-amber-500/40">
-                  SAMPLE DEMO FLEET · {vehicles.length} PRE-LOADED UNITS
+                  Sandbox Preview · {vehicles.length} Sample Units (Not Live Fleetio)
                 </span>
               )}
               {resolvedFleetInfo.referringBroker && (
@@ -3504,28 +3516,28 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
           <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3">
             <div className="flex items-center justify-between gap-1">
               <span className="text-cyan-300 font-bold">02 · Exposure</span>
-              <span className="text-[9px] px-1.5 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800">CSV / UPCOMING</span>
+              <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800">CSV / SYNC</span>
             </div>
             <div className="text-slate-400 mt-1 leading-snug">
-              Logs baseline meter readings today; automated Samsara &amp; Geotab odometer sync upcoming.
+              Satisfied today via CSV meter column or Fleetio sync; Samsara/Geotab auto-pull automates updates.
             </div>
           </div>
           <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3">
             <div className="flex items-center justify-between gap-1">
               <span className="text-cyan-300 font-bold">03 · Field Context</span>
-              <span className="text-[9px] px-1.5 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-800">UPCOMING</span>
+              <span className="text-[9px] px-1.5 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-800">ATTEST TODAY</span>
             </div>
             <div className="text-slate-400 mt-1 leading-snug">
-              Pairs Samsara &amp; Geotab DVIR defect logs and engine fault codes (or no-fault attestations).
+              Log a no-fault window attestation now; Samsara/Geotab DVIR &amp; fault-code sync automates it next.
             </div>
           </div>
           <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3">
             <div className="flex items-center justify-between gap-1">
               <span className="text-emerald-300 font-bold">04 · Closeout</span>
-              <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800">FLEETIO LIVE</span>
+              <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800">WEBHOOK SYNC</span>
             </div>
             <div className="text-slate-400 mt-1 leading-snug">
-              Dispatches repair work orders to Fleetio; marks closed only when repair &amp; meter proof complete.
+              Mechanics stay in Fleetio—dedup key (VIN+Campaign) prevents duplicate WOs; webhook closes exposure.
             </div>
           </div>
         </div>
@@ -3577,7 +3589,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
           <div>
             <div className="flex items-center justify-between gap-2">
               <span className="text-slate-400 text-xs font-mono uppercase tracking-wider">FLEETIO SHOP SYNC</span>
-              {fleetioStatus.connected && isPaidFleet ? (
+              {workspaceDataMode === 'live_connected' ? (
                 <button
                   type="button"
                   disabled={isSyncingFleetio}
@@ -3591,9 +3603,9 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                 <button
                   type="button"
                   onClick={handleConnectFleetio}
-                  className="px-2 py-0.5 bg-sky-500 hover:bg-sky-400 text-slate-950 text-[10px] font-bold font-mono rounded transition cursor-pointer"
+                  className="px-2 py-0.5 bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/40 text-[10px] font-bold font-mono rounded transition cursor-pointer"
                 >
-                  Connect
+                  {workspaceDataMode === 'sandbox_demo' ? 'Preview Gate' : 'Connect'}
                 </button>
               )}
             </div>
@@ -3602,25 +3614,39 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             </p>
           </div>
           <p className="text-[11px] text-slate-400 font-mono mt-2">
-            {pipelineTelemetry.unlinkedCsvCount > 0
+            {workspaceDataMode === 'sandbox_demo'
+              ? `Preview only · ${pipelineTelemetry.unlinkedCsvCount} unlinked CSV unit(s)`
+              : pipelineTelemetry.unlinkedCsvCount > 0
               ? `${pipelineTelemetry.unlinkedCsvCount} CSV-only unit(s) unlinked from shop`
-              : `${pipelineTelemetry.activeWorkOrders} active WO(s) · Samsara/Geotab next`}
+              : `${pipelineTelemetry.activeWorkOrders} active WO(s) · Webhook ready`}
           </p>
         </div>
 
         <div className="bg-slate-900/95 border border-cyan-500/40 rounded-xl p-5 shadow-lg flex flex-col justify-between">
           <div>
-            <span className="text-slate-400 text-xs font-mono uppercase tracking-wider">EST. RISK BENCHMARK</span>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-400 text-xs font-mono uppercase tracking-wider">ILLUSTRATIVE BENCHMARK</span>
+              <button
+                type="button"
+                onClick={() => setUseIllustrativeBenchmark((prev) => !prev)}
+                className="px-1.5 py-0.5 rounded text-[9px] font-mono bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 cursor-pointer"
+                title="Toggle illustrative $250k/open unit triage weighting off for risk-committee review"
+              >
+                {useIllustrativeBenchmark ? '$250k ON' : 'OFF ($0)'}
+              </button>
+            </div>
             <p
               className={`text-3xl font-extrabold font-mono mt-2 ${
-                filteredExposure > 0 ? 'text-amber-300' : 'text-emerald-400'
+                useIllustrativeBenchmark && filteredExposure > 0 ? 'text-amber-300' : 'text-emerald-400'
               }`}
             >
-              ${filteredExposure.toLocaleString()}
+              ${(useIllustrativeBenchmark ? filteredExposure : 0).toLocaleString()}
             </p>
           </div>
           <div className="flex items-center justify-between gap-2 text-[11px] font-mono mt-2">
-            <span className="text-slate-400">$250k/open unit model</span>
+            <span className="text-slate-400">
+              {useIllustrativeBenchmark ? 'Not an actuarial reserve' : 'Hidden (committee mode)'}
+            </span>
             {filteredExposure > 0 ? (
               <button
                 type="button"
@@ -3707,7 +3733,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                 </span>
               ) : (
                 <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 text-[10px] font-mono">
-                  {isPaidFleet ? 'Full Bulk Ingestion Active' : `Free Sandbox: ${FREE_SANDBOX_VIN_CAP}-VIN Preview`}
+                  {isPaidFleet ? 'Full Bulk Ingestion Active' : `Free Preview: ${FREE_SANDBOX_VIN_CAP} VINs (Full CSV after activation)`}
                 </span>
               )}
             </div>
@@ -4276,6 +4302,29 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                   >
                     {isSimulatedClosed ? '✓ Simulated Closeout (Reset)' : 'Simulate Fleetio WO Closeout'}
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAttestedWindowIds((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(spotlightVehicle.id)) next.delete(spotlightVehicle.id);
+                        else next.add(spotlightVehicle.id);
+                        return next;
+                      });
+                      void trackAction('fleet', 'fleet_window_attested', {
+                        vin: spotlightVehicle.vin,
+                        unit_number: spotlightVehicle.unit_number,
+                      });
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border transition cursor-pointer ${
+                      attestedWindowIds.has(spotlightVehicle.id)
+                        ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/60'
+                        : 'bg-slate-900 hover:bg-slate-800 text-cyan-300 border-cyan-500/40'
+                    }`}
+                    title="Attest a no-fault DVIR/operating window today without waiting for Samsara/Geotab APIs"
+                  >
+                    {attestedWindowIds.has(spotlightVehicle.id) ? '✓ Window Attested' : 'Attest Clean Window'}
+                  </button>
                   {formattedWo && (
                     <span className="px-2.5 py-0.5 rounded bg-sky-950/90 text-sky-300 border border-sky-600/60 text-[11px] font-mono font-bold">
                       {formattedWo}
@@ -4283,7 +4332,10 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                   )}
                 </div>
                 <p className="text-xs text-slate-400 font-mono">
-                  VIN: {formatDisplayVin(effectiveSpotlight.vin, isPaidFleet)}
+                  VIN: {formatDisplayVin(effectiveSpotlight.vin, isPaidFleet)} · Dedup Key:{' '}
+                  <span className="text-slate-300">
+                    {effectiveSpotlight.vin.slice(-6)}+{effectiveSpotlight.campaign_id || 'CLEAN'} → 1 Fleetio Record
+                  </span>
                 </p>
 
                 {woQuickList.length > 0 && (
