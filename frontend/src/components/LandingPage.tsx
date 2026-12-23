@@ -1022,7 +1022,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       badge: 'AGENCY PARTNER',
       badgeStyle: 'bg-amber-500 text-slate-950',
       popular: true,
-      incentiveCallout: '$100/mo credit per active fleet — $0/mo net at 10 fleets',
+      incentiveCallout: 'Credits up to 5 fleets (max $500/mo) — 10+ active fleets graduate to Custom Brokerage',
       color: 'border-amber-500/40 bg-gradient-to-b from-amber-500/10 to-slate-900/80',
       buttonText: 'Activate Brokerage Practice ($995/mo)',
       buttonStyle: 'bg-amber-500 text-slate-950 hover:bg-amber-400 font-bold',
@@ -1048,7 +1048,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       buttonText: 'Book Enterprise Walkthrough →',
       buttonStyle: 'bg-purple-600 text-white hover:bg-purple-500 font-bold',
       features: [
-        '500+ units / unlimited book capacity',
+        '10+ broker-referred fleets (graduation) / 500+ units',
         'Custom Fleetio, Samsara & Geotab pipelines',
         'Dedicated loss-control & custody reporting',
         'Custom domain & carrier views',
@@ -1066,21 +1066,22 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
     if (activePersona === 'broker') {
       const activeFleets = Math.max(1, Math.round(estimatorUnits / 50));
-      const creditedFleets = Math.min(10, activeFleets);
-      const netBrokerMonthly = Math.max(0, 995 - creditedFleets * 100);
-      const recTier = estimatorUnits >= 750 ? pricingTiers[3] : pricingTiers[2];
+      const creditedFleetsCapped = Math.min(5, activeFleets);
+      const netBrokerMonthly = Math.max(495, 995 - creditedFleetsCapped * 100);
+      const isCustomGraduation = activeFleets >= 10 || estimatorUnits >= 500;
+      const recTier = isCustomGraduation ? pricingTiers[3] : pricingTiers[2];
       return {
         grossExposure,
         projectedResidualExposure,
         recommendedTier: recTier,
         ctaLabel:
-          estimatorUnits >= 750
-            ? 'Book Enterprise Walkthrough →'
+          isCustomGraduation
+            ? 'Request Custom Brokerage →'
             : 'Activate Brokerage Practice →',
         summaryLabel:
-          estimatorUnits >= 750
-            ? 'National Enterprise Agency (Custom SLA)'
-            : `Brokerage Practice ($${netBrokerMonthly}/mo net est. · $995 base − ${creditedFleets}×$100 fleet credits)`,
+          isCustomGraduation
+            ? `Graduation Trigger (${activeFleets} est. fleets) → Custom Brokerage Tier`
+            : `Brokerage Practice ($${netBrokerMonthly}/mo est. · capped at 5 credited fleets; 10+ → Custom)`
       };
     }
 
@@ -1114,7 +1115,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const activeTierRecommendation =
     effectiveAuditPersona === 'broker'
       ? {
-          tierName: 'Brokerage Practice ($995/mo · $0/mo net at 10 active fleets)',
+          tierName: 'Brokerage Practice ($995/mo · 10+ active fleets graduate to Custom Brokerage)',
           ctaText: 'Activate Brokerage Practice ($995/mo)',
           detail:
             'Unlocks ACORD 127 schedule imports, 90/60/30-day renewal escalations, and unwatermarked Underwriter Submission Packets.',
@@ -1421,7 +1422,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
               <div className="rounded-lg border border-emerald-400/30 bg-emerald-950/15 p-2.5 text-slate-100">
                 <div className="text-[10px] font-bold uppercase text-emerald-300 mb-1">With</div>
-                BOR teasers, 90/60/30d escalation radar &amp; $0/mo net fee at 10 active fleets.
+                BOR teasers, 90/60/30d escalation radar &amp; Custom graduation at 10+ active fleets.
               </div>
             </div>
             <div className="flex items-center justify-between gap-2 text-xs pt-1">
