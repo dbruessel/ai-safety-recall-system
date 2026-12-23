@@ -64,7 +64,7 @@ export const StickyActivateBanner: React.FC<StickyActivateBannerProps> = ({
               </strong>{' '}
               — <strong className="text-emerald-400">$995/mo</strong>{' '}
               <span className="hidden md:inline text-slate-400">
-                ($100/mo credit per active fleet • $0/mo net at 10 fleets)
+                (Credits up to 5 fleets · 10+ active fleets graduate to Custom Brokerage)
               </span>
             </span>
           ) : (
