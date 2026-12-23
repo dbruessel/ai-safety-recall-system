@@ -4195,14 +4195,25 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         const woQuickList = navPool.filter((v) => Boolean(v.work_order_id));
         const isSimulatedClosed = simulatedCloseoutIds.has(spotlightVehicle.id);
         const baseTimeline = buildVehicleCustodyTimeline(spotlightVehicle);
+        const simulatedMeter = Math.max(Number(spotlightVehicle.odometer_miles || 0), 184250);
         const effectiveSpotlight: MonitoredVehicle = isSimulatedClosed
           ? {
               ...spotlightVehicle,
               compliance_status: 'CLEARED',
               punitive_exposure: 0,
-              remedy_logistics: 'Simulated Fleetio WO Closeout • Verified Meter Proof (Preview)',
+              odometer_miles: simulatedMeter,
+              telematics_provider: spotlightVehicle.telematics_provider || 'Samsara',
+              remedy_logistics: 'Simulated Full 4-Link Closeout • Meter & DVIR Attested (Preview)',
               audit_trail: [
                 ...baseTimeline,
+                {
+                  id: `${spotlightVehicle.id}-sim-meter`,
+                  timestamp: 'Preview Simulation',
+                  stage: 'TELEMETRY_EXPOSURE',
+                  title: `Simulated Meter & DVIR Context Verified (${simulatedMeter.toLocaleString()} mi)`,
+                  detail: 'Preview simulation: populates baseline odometer & DVIR/no-fault window attestation so Links 2 & 3 are satisfied.',
+                  source: 'Closeout Simulator (Preview)',
+                },
                 {
                   id: `${spotlightVehicle.id}-sim-closeout`,
                   timestamp: 'Preview Simulation',
@@ -4360,8 +4371,23 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             </div>
 
             <CustodyChainWrapper
-              completeness={computeCustodyCompleteness(effectiveSpotlight, timeline)}
-              sealLabel="APPEND-ONLY LEDGER"
+              completeness={
+                isSimulatedClosed
+                  ? {
+                      score: 4,
+                      max: 4,
+                      tier: 'COMPLETE',
+                      missing: [],
+                      labels: {
+                        notice: { present: true, label: 'Notice' },
+                        exposure: { present: true, label: 'Exposure' },
+                        field_context: { present: true, label: 'Field Context (DVIR & Faults)' },
+                        closeout: { present: true, label: 'Closeout' },
+                      },
+                    }
+                  : computeCustodyCompleteness(effectiveSpotlight, timeline)
+              }
+              sealLabel={isSimulatedClosed ? 'SIMULATED 4/4 COMPLETE' : 'APPEND-ONLY LEDGER'}
             />
 
             <div>
@@ -4376,6 +4402,26 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                   Click any table row to switch unit • Full drawer for extended actions
                 </span>
               </div>
+
+              {isSimulatedClosed && (
+                <div className="mb-3 rounded-xl bg-emerald-950/35 border border-emerald-500/50 p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3 font-mono text-xs">
+                  <div className="space-y-0.5">
+                    <div className="text-emerald-300 font-bold">
+                      Simulation Result: 4/4 Custody Links Complete · $250,000 → $0 Open Exposure
+                    </div>
+                    <div className="text-[11px] text-slate-300">
+                      Closeout stamps meter reading ({simulatedMeter.toLocaleString()} mi), DVIR/no-fault window proof, and Fleetio WO completion into an audit-ready ledger.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openFleetPricingModal('simulated_closeout_proof_cta', true)}
+                    className="px-4 py-2 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold text-xs whitespace-nowrap cursor-pointer transition shrink-0"
+                  >
+                    Lock In Live 4-Link Custody →
+                  </button>
+                </div>
+              )}
 
               <div className="space-y-3 border-l-2 border-slate-800 ml-2 pl-4">
                 {timeline.map((ev) => (
