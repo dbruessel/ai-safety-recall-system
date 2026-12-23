@@ -218,7 +218,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [pendingCheckoutTier, setPendingCheckoutTier] = useState<PricingTier | null>(null);
   const [isRedirectingStripe, setIsRedirectingStripe] = useState<boolean>(false);
 
-  const [activePersona, setActivePersona] = useState<'broker' | 'fleet'>('broker');
+  const [activePersona, setActivePersona] = useState<'broker' | 'fleet'>('fleet');
+  const [hasUserRunScrub, setHasUserRunScrub] = useState<boolean>(false);
 
   const [estimatorUnits, setEstimatorUnits] = useState<number>(120);
   const [estimatorOpenRecalls, setEstimatorOpenRecalls] = useState<number>(14);
@@ -657,6 +658,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       setActivePersona('broker');
     }
 
+    setHasUserRunScrub(true);
     setIsAuditing(true);
     setAuditedTasks(null);
 
@@ -971,19 +973,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       backendTierId: 'growth',
       stripePriceId: import.meta.env.VITE_STRIPE_PRICE_STANDARD || '',
       name: 'Growth Fleet',
-      subtitle: 'Core custody to prove open recall triage—before a claim, renewal, or audit.',
+      subtitle: 'Core 4-link custody & Fleetio shop closeouts for single-hub commercial fleets.',
       price: '$495',
       billing: '/ mo',
       badge: 'CHAIN OF CUSTODY',
       color: 'border-slate-800 bg-slate-900/50',
-      buttonText: 'Activate Fleet Custody ($495/mo)',
+      buttonText: 'Activate Growth Fleet ($495/mo)',
       buttonStyle: 'bg-slate-800 text-slate-200 hover:bg-slate-700 font-bold',
       features: [
         'Up to 100 Monitored Power Units',
-        'Continuous NHTSA VIN tracking',
-        'CSV/roster ingestion',
+        'Continuous NHTSA VIN watchdog',
+        'CSV/roster + Fleetio 2-way WO sync (Live)',
         'Exposure aging alerts & custody state log',
-        'Standard closeout summary',
+        'Certified closeout PDF packets',
       ],
     },
     {
@@ -991,7 +993,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       backendTierId: 'enterprise',
       stripePriceId: import.meta.env.VITE_STRIPE_PRICE_PRO || '',
       name: 'Enterprise Fleet',
-      subtitle: 'Full chain of custody and shop handoffs to survive a claim, renewal, or audit.',
+      subtitle: 'Multi-terminal custody, carrier evidence locker, and priority telematics rollout.',
       price: '$1,450',
       billing: '/ mo',
       badge: 'MOST POPULAR',
@@ -999,14 +1001,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       popular: true,
       color:
         'border-[#06B6D4] bg-gradient-to-b from-[#06B6D4]/10 to-slate-900/80 shadow-[0_0_30px_rgba(6,182,212,0.15)]',
-      buttonText: 'Activate Fleet Custody ($1,450/mo)',
+      buttonText: 'Activate Enterprise Fleet ($1,450/mo)',
       buttonStyle: 'bg-[#06B6D4] text-slate-950 hover:bg-cyan-400 font-bold',
       features: [
         'Up to 250 Monitored Power Units',
-        'Fleetio/shop WO handoffs (phased Geotab & Samsara syncs)',
-        'Exposure/closeout timelines',
-        'Verified closeout & underwriter PDF certs',
-        'Audit-ready evidence locker',
+        'Fleetio 2-way WO sync + priority Samsara & Geotab rollout',
+        'Post-notice mileage & closeout timelines',
+        'Co-branded underwriter PDF certificates',
+        'Shareable carrier evidence locker URL',
       ],
     },
     {
@@ -1014,7 +1016,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       backendTierId: 'broker',
       stripePriceId: import.meta.env.VITE_STRIPE_PRICE_BROKER || '',
       name: 'Brokerage Practice',
-      subtitle: 'BOR pitches, renewals, and proof your accounts can survive a claim, renewal, or audit.',
+      subtitle: 'BOR pitches, 90/60/30-day renewals, and underwriter submission packets.',
       price: '$995',
       billing: '/ mo',
       badge: 'AGENCY PARTNER',
@@ -1022,14 +1024,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       popular: true,
       incentiveCallout: '$100/mo credit per active fleet — $0/mo net at 10 fleets',
       color: 'border-amber-500/40 bg-gradient-to-b from-amber-500/10 to-slate-900/80',
-      buttonText: 'Activate Fleet Custody ($995/mo)',
+      buttonText: 'Activate Brokerage Practice ($995/mo)',
       buttonStyle: 'bg-amber-500 text-slate-950 hover:bg-amber-400 font-bold',
       features: [
-        '10 client workspaces',
-        'ACORD 127 & AMS schedule import',
-        '49 CFR 565 VIN hygiene audit',
-        'Co-branded agency portal & PDF certs',
-        'Unlimited producer/AE seats',
+        '10 client workspaces + BOR teaser generator',
+        'ACORD 127 & mid-term diff schedule import',
+        '90 / 60 / 30-day renewal escalation radar',
+        'Co-branded agency portal & underwriter packets',
+        'Unlimited producer / account manager seats',
       ],
     },
     {
@@ -1047,7 +1049,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       buttonStyle: 'bg-purple-600 text-white hover:bg-purple-500 font-bold',
       features: [
         '500+ units / unlimited book capacity',
-        'Custom workflows & phased partner pipelines',
+        'Custom Fleetio, Samsara & Geotab pipelines',
         'Dedicated loss-control & custody reporting',
         'Custom domain & carrier views',
         'SOC2-aligned controls & custom MSA/SLA',
@@ -1063,16 +1065,22 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     const projectedResidualExposure = Math.round(grossExposure * syncMultiplier);
 
     if (activePersona === 'broker') {
-      const creditedFleets = Math.min(10, Math.max(0, Math.floor(estimatorUnits / 25)));
+      const activeFleets = Math.max(1, Math.round(estimatorUnits / 50));
+      const creditedFleets = Math.min(10, activeFleets);
       const netBrokerMonthly = Math.max(0, 995 - creditedFleets * 100);
+      const recTier = estimatorUnits >= 750 ? pricingTiers[3] : pricingTiers[2];
       return {
         grossExposure,
         projectedResidualExposure,
-        recommendedTier: pricingTiers[2],
+        recommendedTier: recTier,
+        ctaLabel:
+          estimatorUnits >= 750
+            ? 'Book Enterprise Walkthrough →'
+            : 'Activate Brokerage Practice →',
         summaryLabel:
-          estimatorUnits >= 500
-            ? 'National Enterprise (Custom SLA)'
-            : `Brokerage Practice ($${netBrokerMonthly}/mo est. · $995 base − ${creditedFleets}×$100 credits)`,
+          estimatorUnits >= 750
+            ? 'National Enterprise Agency (Custom SLA)'
+            : `Brokerage Practice ($${netBrokerMonthly}/mo net est. · $995 base − ${creditedFleets}×$100 fleet credits)`,
       };
     }
 
@@ -1081,7 +1089,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         grossExposure,
         projectedResidualExposure,
         recommendedTier: pricingTiers[0],
-        summaryLabel: 'Growth Fleet ($495/mo)',
+        ctaLabel: 'Activate Growth Fleet ($495/mo) →',
+        summaryLabel: 'Recommended: Growth Fleet ($495/mo · ≤100 units)',
       };
     }
     if (estimatorUnits <= 250) {
@@ -1089,30 +1098,37 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         grossExposure,
         projectedResidualExposure,
         recommendedTier: pricingTiers[1],
-        summaryLabel: 'Enterprise Fleet ($1,450/mo)',
+        ctaLabel: 'Activate Enterprise Fleet ($1,450/mo) →',
+        summaryLabel: 'Recommended: Enterprise Fleet ($1,450/mo · ≤250 units)',
       };
     }
     return {
       grossExposure,
       projectedResidualExposure,
       recommendedTier: pricingTiers[3],
-      summaryLabel: 'National Enterprise (Custom SLA)',
+      ctaLabel: 'Book Enterprise Walkthrough →',
+      summaryLabel: 'Recommended: National Enterprise (Custom SLA · 250+ units)',
     };
   }, [activePersona, estimatorUnits, estimatorOpenRecalls, estimatorSyncMode, pricingTiers]);
 
   const activeTierRecommendation =
     effectiveAuditPersona === 'broker'
       ? {
-          tierName: 'Brokerage Practice ($995/mo)',
+          tierName: 'Brokerage Practice ($995/mo · $0/mo net at 10 active fleets)',
+          ctaText: 'Activate Brokerage Practice ($995/mo)',
           detail:
-            '$100/mo credit per active fleet ($0/mo net at 10 fleets) — BOR pitches & renewals built to survive a claim, renewal, or audit.',
+            'Unlocks ACORD 127 schedule imports, 90/60/30-day renewal escalations, and unwatermarked Underwriter Submission Packets.',
           targetTier: pricingTiers[2],
         }
       : {
-          tierName: 'Enterprise Fleet ($1,450/mo) / Growth Fleet ($495/mo)',
+          tierName: 'Growth Fleet ($495/mo) & Enterprise Fleet ($1,450/mo)',
+          ctaText:
+            estimatorUnits <= 100
+              ? 'Activate Growth Fleet ($495/mo)'
+              : 'Activate Enterprise Fleet ($1,450/mo)',
           detail:
-            'VIN-level recall custody and certified closeout packets—starting with rosters today while Fleetio, Geotab, and Samsara syncs roll out in phases.',
-          targetTier: pricingTiers[1],
+            'Unlocks Fleetio 2-way work-order closeouts today, unmasked custody PDFs, and upcoming Samsara & Geotab odometer/DVIR sync.',
+          targetTier: estimatorUnits <= 100 ? pricingTiers[0] : pricingTiers[1],
         };
 
   return (
@@ -1125,7 +1141,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         portal="landing"
         companyName={companyName || brokerageName || auditAccountName}
         isPilotOffer={attribution.isCampaignG}
-        exposedCount={auditSummary?.openUnits || 0}
+        exposedCount={hasUserRunScrub ? auditSummary?.openUnits || 0 : 0}
         onActivateClick={() => scrollToPricing(activePersona, 'sticky_top_bar')}
       />
 
@@ -1179,7 +1195,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       $250,000 / UNIT
                     </span>
                     <span className="text-red-300 font-bold text-[10px] sm:text-[11px] uppercase tracking-wide">
-                      Unaddressed Recall Liability Risk
+                      Underwriting Exposure Benchmark
                     </span>
                   </>
                 )}
@@ -1246,113 +1262,279 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
       </nav>
 
-      {/* COMPACT 3-STEP FLOW STRIP (VISIBLE ABOVE THE FOLD) */}
-      <section className="relative z-10 pt-5 px-4 max-w-6xl mx-auto">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 font-mono text-xs">
-          <a
-            href="#live-vin-audit"
-            className="rounded-xl border border-cyan-500/40 bg-[#0B101D] px-4 py-3 flex items-center justify-between gap-3 hover:border-cyan-400 transition"
-          >
-            <div>
-              <div className="text-[10px] font-bold uppercase tracking-widest text-cyan-400">
-                Step 1 · 10 sec
-              </div>
-              <div className="text-white font-bold">Preview 3-VIN Demo (5-VIN Cap)</div>
-            </div>
-            <span className="text-cyan-300 font-bold">↓</span>
-          </a>
-          <a
-            href="#custody-proof"
-            className="rounded-xl border border-emerald-500/40 bg-[#0B101D] px-4 py-3 flex items-center justify-between gap-3 hover:border-emerald-400 transition"
-          >
-            <div>
-              <div className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">
-                Step 2 · Proof
-              </div>
-              <div className="text-white font-bold">
-                {auditSummary
-                  ? `${auditSummary.openUnits} Open · $${auditSummary.totalExposure.toLocaleString()} Risk`
-                  : 'Recall → WO → $0 Cleared'}
-              </div>
-            </div>
-            <span className="text-emerald-300 font-bold">↓</span>
-          </a>
-          <a
-            href="#pricing"
-            className="rounded-xl border border-amber-500/40 bg-[#0B101D] px-4 py-3 flex items-center justify-between gap-3 hover:border-amber-400 transition"
-          >
-            <div>
-              <div className="text-[10px] font-bold uppercase tracking-widest text-amber-400">
-                Step 3 · Activate
-              </div>
-              <div className="text-white font-bold">Activate Fleet Custody · From $495/mo</div>
-            </div>
-            <span className="text-amber-300 font-bold">↓</span>
-          </a>
-        </div>
-      </section>
-
-      {/* TIGHT HERO + INSTANT ESTIMATOR BAR */}
-      <section className="relative pt-5 pb-6 px-4 max-w-6xl mx-auto space-y-5">
+      {/* HERO + ABOVE-THE-FOLD 4-LINK CHAIN OF CUSTODY & INTEGRATION ROADMAP */}
+      <section className="relative z-10 pt-7 pb-6 px-4 max-w-6xl mx-auto space-y-6">
         <div className="text-center space-y-3 max-w-4xl mx-auto">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-950/80 border border-cyan-800/80 text-[11px] font-mono text-cyan-300 font-bold uppercase tracking-wider">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-            Last Mile of Defensibility · NHTSA Recall → Closeout Proof
+            Single Chain of Custody · Federal NHTSA Notice → Verified Shop Closeout
           </div>
 
           <h1 className="text-2xl sm:text-4xl font-extrabold text-white font-mono tracking-tight leading-tight">
-            RecallLogic proves whether your fleet can survive a claim, renewal, or audit.
+            RecallLogic proves whether a commercial fleet can survive a claim, renewal, or audit.
           </h1>
 
-          <p className="text-sm text-slate-300 max-w-2xl mx-auto leading-relaxed">
-            VIN-level recall custody and certified closeout packets—built to bridge Fleetio, Geotab, and Samsara as integrations roll out.
+          <p className="text-sm text-slate-300 max-w-3xl mx-auto leading-relaxed">
+            Built for <strong className="text-cyan-300">Commercial Auto Brokers</strong> defending renewals &amp; BORs and <strong className="text-emerald-300">Fleet Safety &amp; Maintenance Teams</strong> closing recalls—live with CSV rosters &amp; <strong className="text-white">Fleetio 2-way work orders</strong> today, with <strong className="text-white">Samsara &amp; Geotab</strong> odometer, DVIR, and fault sync rolling out next.
           </p>
 
           <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1 font-mono text-xs">
-            <button
-              type="button"
-              onClick={() => scrollToPricing(activePersona, 'hero_cta_activate_custody')}
-              className="px-5 py-2.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold cursor-pointer transition"
-            >
-              Activate Fleet Custody →
-            </button>
-            <button
-              type="button"
-              onClick={() => jumpToPersonaAndAudit('broker', 'hero_cta_broker')}
+            <a
+              href="/broker"
+              onClick={() =>
+                void trackAction('landing', 'landing_lane_selected', {
+                  lane: 'broker',
+                  target_portal: '/broker',
+                  source: 'hero_open_broker',
+                })
+              }
               className="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold cursor-pointer transition"
             >
-              Run Broker 3-VIN Demo →
-            </button>
+              Explore /broker Workspace →
+            </a>
+            <a
+              href="/fleet"
+              onClick={() =>
+                void trackAction('landing', 'landing_lane_selected', {
+                  lane: 'fleet',
+                  target_portal: '/fleet',
+                  source: 'hero_open_fleet',
+                })
+              }
+              className="px-4 py-2.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold cursor-pointer transition"
+            >
+              Explore /fleet Workspace →
+            </a>
             <button
               type="button"
-              onClick={() => jumpToPersonaAndAudit('fleet', 'hero_cta_fleet')}
+              onClick={() => jumpToPersonaAndAudit(activePersona, 'hero_test_3_vins')}
               className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-cyan-500/40 font-bold cursor-pointer transition"
             >
-              Run Fleet 3-VIN Demo →
+              Test 3-VIN Live Scrub ↓
             </button>
           </div>
         </div>
 
-        {/* COMPACT ABOVE-THE-FOLD EXPOSURE & PRICING STRIP */}
+        {/* ABOVE-THE-FOLD 4-LINK CHAIN OF CUSTODY EXPLAINER */}
+        <div className="rounded-2xl bg-[#070D19] border border-cyan-500/40 p-5 space-y-4 shadow-xl font-mono">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2 border-b border-slate-800/90 pb-3">
+            <div>
+              <span className="text-[10px] font-bold uppercase tracking-widest text-cyan-400">
+                What RecallLogic Is · The 4-Link Defensibility Chain
+              </span>
+              <h2 className="text-sm sm:text-base font-extrabold text-white mt-0.5">
+                One Append-Only Record From Recall Detection to Underwriter-Ready Closeout Proof
+              </h2>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-[10px] shrink-0">
+              <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 font-bold uppercase">
+                Live Today: NHTSA + CSV + Fleetio 2-Way WOs
+              </span>
+              <span className="px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/40 font-bold uppercase">
+                Upcoming: Samsara &amp; Geotab Sync
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-[11px]">
+            <div className="rounded-xl bg-slate-950/90 border border-emerald-500/35 p-3.5 space-y-1.5">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-cyan-300 font-bold">01 · Notice</span>
+                <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800 font-bold">
+                  NHTSA LIVE
+                </span>
+              </div>
+              <p className="text-slate-300 leading-snug">
+                Matches federal NHTSA campaigns, components, and issue dates against ACORD 127 schedules or fleet VINs.
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3.5 space-y-1.5">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-cyan-300 font-bold">02 · Exposure</span>
+                <span className="text-[9px] px-1.5 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800 font-bold">
+                  CSV / UPCOMING
+                </span>
+              </div>
+              <p className="text-slate-300 leading-snug">
+                Tracks baseline odometer &amp; post-notice miles today; automated Samsara &amp; Geotab meter sync rolling out next.
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3.5 space-y-1.5">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-cyan-300 font-bold">03 · Field Context</span>
+                <span className="text-[9px] px-1.5 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-800 font-bold">
+                  UPCOMING
+                </span>
+              </div>
+              <p className="text-slate-300 leading-snug">
+                Pairs DVIR defect reports &amp; fault codes from Samsara/Geotab—or logs a no-fault operating window attestation.
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-slate-950/90 border border-emerald-500/35 p-3.5 space-y-1.5">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-emerald-300 font-bold">04 · Closeout</span>
+                <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800 font-bold">
+                  FLEETIO LIVE
+                </span>
+              </div>
+              <p className="text-slate-300 leading-snug">
+                Syncs Fleetio shop work-order completion &amp; closeout meter proof into carrier-ready PDF submission packets.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* TWO DEDICATED AUDIENCE DOORS: /BROKER VS /FLEET */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-left font-mono">
+          <div className="rounded-2xl bg-slate-900/80 border border-amber-500/40 p-5 flex flex-col justify-between space-y-3">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-widest text-amber-300">
+                  /BROKER · RENEWALS, BORs &amp; SUBMISSIONS
+                </span>
+                <h2 className="text-lg font-extrabold text-white">
+                  Commercial Auto Brokers
+                </h2>
+              </div>
+              <a
+                href="/broker"
+                onClick={() =>
+                  void trackAction('landing', 'landing_lane_selected', {
+                    lane: 'broker',
+                    target_portal: '/broker',
+                    source: 'broker_lane_header_cta',
+                    cta_location: 'broker_lane_header',
+                  })
+                }
+                className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs whitespace-nowrap"
+              >
+                Open /broker →
+              </a>
+            </div>
+            <div className="grid grid-cols-2 gap-2 text-[11px]">
+              <div className="rounded-lg border border-rose-500/25 bg-rose-950/15 p-2.5 text-slate-300">
+                <div className="text-[10px] font-bold uppercase text-rose-300 mb-1">Without</div>
+                Late renewal surprises, manual ACORD 127 sorting &amp; missing closeout dates.
+              </div>
+              <div className="rounded-lg border border-emerald-400/30 bg-emerald-950/15 p-2.5 text-slate-100">
+                <div className="text-[10px] font-bold uppercase text-emerald-300 mb-1">With</div>
+                BOR teasers, 90/60/30d escalation radar &amp; $0/mo net fee at 10 active fleets.
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-2 text-xs pt-1">
+              <button
+                type="button"
+                onClick={() => jumpToPersonaAndAudit('broker', 'broker_lane_test_vins')}
+                className="text-amber-300 hover:text-amber-200 font-bold underline cursor-pointer"
+              >
+                Test Broker 3-VIN Scrub ↓
+              </button>
+              <button
+                type="button"
+                onClick={() => handleTierCheckout(pricingTiers[2], 'broker_lane_cta')}
+                className="px-3.5 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 text-amber-300 border border-amber-500/50 font-bold cursor-pointer"
+              >
+                Brokerage Practice ($995/mo) →
+              </button>
+            </div>
+          </div>
+
+          <div className="rounded-2xl bg-slate-900/80 border border-emerald-500/40 p-5 flex flex-col justify-between space-y-3">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">
+                  /FLEET · SHOP DISPATCH &amp; AUDIT DEFENSE
+                </span>
+                <h2 className="text-lg font-extrabold text-white">
+                  Fleets &amp; Maintenance Teams
+                </h2>
+              </div>
+              <a
+                href="/fleet"
+                onClick={() =>
+                  void trackAction('landing', 'landing_lane_selected', {
+                    lane: 'fleet',
+                    target_portal: '/fleet',
+                    source: 'fleet_lane_header_cta',
+                    cta_location: 'fleet_lane_header',
+                  })
+                }
+                className="px-3 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-bold text-xs whitespace-nowrap"
+              >
+                Open /fleet →
+              </a>
+            </div>
+            <div className="grid grid-cols-2 gap-2 text-[11px]">
+              <div className="rounded-lg border border-rose-500/25 bg-rose-950/15 p-2.5 text-slate-300">
+                <div className="text-[10px] font-bold uppercase text-rose-300 mb-1">Without</div>
+                Paper recall notices disconnected from shop WOs &amp; post-notice miles.
+              </div>
+              <div className="rounded-lg border border-emerald-400/30 bg-emerald-950/15 p-2.5 text-slate-100">
+                <div className="text-[10px] font-bold uppercase text-emerald-300 mb-1">With</div>
+                2-way Fleetio WO closeouts today + Samsara/Geotab sync rolling out next.
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-2 text-xs pt-1">
+              <button
+                type="button"
+                onClick={() => jumpToPersonaAndAudit('fleet', 'fleet_lane_test_vins')}
+                className="text-emerald-400 hover:text-emerald-300 font-bold underline cursor-pointer"
+              >
+                Test Fleet 3-VIN Scrub ↓
+              </button>
+              <button
+                type="button"
+                onClick={() => handleTierCheckout(pricingTiers[0], 'fleet_lane_cta')}
+                className="px-3.5 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 text-emerald-300 border border-emerald-500/50 font-bold cursor-pointer"
+              >
+                Fleet Plans (From $495/mo) →
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* PERSONA-AWARE EXPOSURE & PLAN ESTIMATOR */}
         <div className="rounded-2xl bg-[#0B101D] border border-slate-800 p-4 font-mono text-xs space-y-3">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2 border-b border-slate-800/80 pb-2.5">
-            <div className="space-y-0.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[10px] font-bold uppercase tracking-widest text-cyan-400">
-                  Interactive Exposure &amp; Plan Estimator
-                </span>
-                <span className="text-[11px] text-slate-400">
-                  Geotab and Samsara connectors rolling out in phases.
-                </span>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="text-[10px] font-bold uppercase tracking-widest text-cyan-400">
+                Interactive Plan &amp; Exposure Estimator
+              </span>
+              <div className="inline-flex rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-[10px]">
+                <button
+                  type="button"
+                  onClick={() => setActivePersona('fleet')}
+                  className={`px-2.5 py-1 rounded-md cursor-pointer transition ${
+                    activePersona === 'fleet'
+                      ? 'bg-emerald-400 text-slate-950 font-extrabold'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  For Fleets
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActivePersona('broker')}
+                  className={`px-2.5 py-1 rounded-md cursor-pointer transition ${
+                    activePersona === 'broker'
+                      ? 'bg-amber-500 text-slate-950 font-extrabold'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  For Brokers
+                </button>
               </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5 text-[10px] shrink-0">
               {(
                 [
-                  ['csv', 'CSV · -22% est.', 'Roster upload only'],
-                  ['fleetio', 'Fleetio · -35% est.', 'Shop WO closeout sync (phased)'],
-                  ['samsara', 'Samsara & Geotab · -40% est.', 'Phased telematics connectors'],
+                  ['csv', 'CSV Roster (Live) · -22% est.', 'Baseline VIN & meter upload'],
+                  ['fleetio', 'Fleetio 2-Way WO (Live) · -35% est.', 'Live shop work-order closeout sync'],
+                  ['samsara', 'Samsara & Geotab (Upcoming) · -40% est.', 'Automated odometer, DVIR & fault sync'],
                 ] as const
               ).map(([mode, label, title]) => (
                 <button
@@ -1382,9 +1564,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div className="lg:col-span-3 space-y-1.5">
               <div className="flex justify-between">
                 <label htmlFor="hero-units" className="text-slate-400 font-bold">
-                  Fleet Size
+                  {activePersona === 'broker' ? 'Managed Book VINs' : 'Fleet Size'}
                 </label>
-                <span className="text-cyan-300 font-extrabold">{estimatorUnits} units</span>
+                <span className="text-cyan-300 font-extrabold">
+                  {activePersona === 'broker'
+                    ? `${estimatorUnits} VINs (~${Math.max(1, Math.round(estimatorUnits / 50))} fleets)`
+                    : `${estimatorUnits} units`}
+                </span>
               </div>
               <input
                 id="hero-units"
@@ -1405,7 +1591,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               />
             </div>
 
-            <div className="lg:col-span-4 space-y-1.5">
+            <div className="lg:col-span-3 space-y-1.5">
               <div className="flex justify-between items-center gap-2">
                 <label htmlFor="hero-recalls" className="text-slate-400 font-bold">
                   Open Recall Units
@@ -1433,15 +1619,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               />
             </div>
 
-            <div className="lg:col-span-5 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-slate-950/90 border border-slate-800 rounded-xl px-4 py-3">
-              <div className="min-w-0">
+            <div className="lg:col-span-6 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-slate-950/90 border border-slate-800 rounded-xl px-4 py-3">
+              <div className="min-w-0 space-y-0.5">
                 <div className="text-[10px] text-slate-400">
-                  Est. Risk (est.):{' '}
+                  Modeled Benchmark ($250k/open unit):{' '}
                   <span className="text-emerald-400 font-bold">
                     ${estimatorOutput.projectedResidualExposure.toLocaleString()}
                   </span>{' '}
                   –{' '}
-                  <span className="text-rose-400 font-bold">
+                  <span className="text-amber-300 font-bold">
                     ${estimatorOutput.grossExposure.toLocaleString()}
                   </span>
                 </div>
@@ -1452,9 +1638,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <button
                 type="button"
                 onClick={() => handleTierCheckout(estimatorOutput.recommendedTier, 'estimator_cta')}
-                className="px-5 py-2.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold text-xs cursor-pointer whitespace-nowrap shrink-0"
+                className={`px-4 py-2.5 rounded-lg font-extrabold text-xs cursor-pointer whitespace-nowrap shrink-0 ${
+                  activePersona === 'broker'
+                    ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                    : 'bg-emerald-400 hover:bg-emerald-300 text-slate-950'
+                }`}
               >
-                Activate Fleet Custody →
+                {estimatorOutput.ctaLabel}
               </button>
             </div>
           </div>
@@ -1467,7 +1657,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   : 'border-slate-800/80 bg-slate-950/50'
               }`}
             >
-              <strong className="text-white">CSV (Baseline):</strong> Point-in-time VIN scrub; slowest closeout proof (-22% est. residual).
+              <strong className="text-white">CSV / ACORD 127 (Live):</strong> Immediate NHTSA VIN scrub &amp; baseline meter ingest (-22% est. residual).
             </div>
             <div
               className={`rounded-lg border px-3 py-2 ${
@@ -1476,7 +1666,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   : 'border-slate-800/80 bg-slate-950/50'
               }`}
             >
-              <strong className="text-cyan-300">Fleetio (Shop Sync):</strong> Ties recalls to work orders &amp; completion dates (-35% est. residual).
+              <strong className="text-cyan-300">Fleetio 2-Way Sync (Live):</strong> Routes recalls to shop work orders &amp; verifies completion (-35% est. residual).
             </div>
             <div
               className={`rounded-lg border px-3 py-2 ${
@@ -1485,116 +1675,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   : 'border-slate-800/80 bg-slate-950/50'
               }`}
             >
-              <strong className="text-emerald-300">Geotab &amp; Samsara (Phased):</strong> Continuous VIN + fault context for audit defense (-40% est. residual).
-            </div>
-          </div>
-        </div>
-
-        {/* TWO COMPACT LANES: /BROKER VS /FLEET */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-left font-mono">
-          <div className="rounded-2xl bg-slate-900/80 border border-cyan-500/40 p-5 flex flex-col justify-between space-y-3">
-            <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
-              <div>
-                <span className="text-[10px] font-bold uppercase tracking-widest text-cyan-400">
-                  /BROKER · RENEWALS &amp; BORs
-                </span>
-                <h2 className="text-lg font-extrabold text-white">
-                  Commercial Auto Brokers
-                </h2>
-              </div>
-              <a
-                href="/broker"
-                onClick={() =>
-                  void trackAction('landing', 'landing_lane_selected', {
-                    lane: 'broker',
-                    target_portal: '/broker',
-                    source: 'broker_lane_header_cta',
-                    cta_location: 'broker_lane_header',
-                  })
-                }
-                className="px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs whitespace-nowrap"
-              >
-                Open /broker →
-              </a>
-            </div>
-            <div className="grid grid-cols-2 gap-2 text-[11px]">
-              <div className="rounded-lg border border-rose-500/25 bg-rose-950/15 p-2.5 text-slate-300">
-                <div className="text-[10px] font-bold uppercase text-rose-300 mb-1">Without</div>
-                Late BOR surprises &amp; manual VIN sorting.
-              </div>
-              <div className="rounded-lg border border-emerald-400/30 bg-emerald-950/15 p-2.5 text-slate-100">
-                <div className="text-[10px] font-bold uppercase text-emerald-300 mb-1">With</div>
-                Clean recall schedules &amp; $995/mo credits ($0 at 10 fleets).
-              </div>
-            </div>
-            <div className="flex items-center justify-between gap-2 text-xs pt-1">
-              <button
-                type="button"
-                onClick={() => jumpToPersonaAndAudit('broker', 'broker_lane_test_vins')}
-                className="text-cyan-400 hover:text-cyan-300 font-bold underline cursor-pointer"
-              >
-                Load 3-VIN Demo ↓
-              </button>
-              <button
-                type="button"
-                onClick={() => handleTierCheckout(pricingTiers[2], 'broker_lane_cta')}
-                className="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold cursor-pointer"
-              >
-                Brokerage Practice ($995/mo) →
-              </button>
-            </div>
-          </div>
-
-          <div className="rounded-2xl bg-slate-900/80 border border-emerald-500/40 p-5 flex flex-col justify-between space-y-3">
-            <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
-              <div>
-                <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">
-                  /FLEET · SAFETY &amp; CLOSEOUT
-                </span>
-                <h2 className="text-lg font-extrabold text-white">
-                  Fleets &amp; Safety Teams
-                </h2>
-              </div>
-              <a
-                href="/fleet"
-                onClick={() =>
-                  void trackAction('landing', 'landing_lane_selected', {
-                    lane: 'fleet',
-                    target_portal: '/fleet',
-                    source: 'fleet_lane_header_cta',
-                    cta_location: 'fleet_lane_header',
-                  })
-                }
-                className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs whitespace-nowrap"
-              >
-                Open /fleet →
-              </a>
-            </div>
-            <div className="grid grid-cols-2 gap-2 text-[11px]">
-              <div className="rounded-lg border border-rose-500/25 bg-rose-950/15 p-2.5 text-slate-300">
-                <div className="text-[10px] font-bold uppercase text-rose-300 mb-1">Without</div>
-                Scattered notices &amp; slow closeout proof.
-              </div>
-              <div className="rounded-lg border border-emerald-400/30 bg-emerald-950/15 p-2.5 text-slate-100">
-                <div className="text-[10px] font-bold uppercase text-emerald-300 mb-1">With</div>
-                NHTSA matching, WO closeouts &amp; PDF certs.
-              </div>
-            </div>
-            <div className="flex items-center justify-between gap-2 text-xs pt-1">
-              <button
-                type="button"
-                onClick={() => jumpToPersonaAndAudit('fleet', 'fleet_lane_test_vins')}
-                className="text-emerald-400 hover:text-emerald-300 font-bold underline cursor-pointer"
-              >
-                Load 3-VIN Demo ↓
-              </button>
-              <button
-                type="button"
-                onClick={() => handleTierCheckout(pricingTiers[1], 'fleet_lane_cta')}
-                className="px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold cursor-pointer"
-              >
-                Enterprise Fleet ($1,450/mo) →
-              </button>
+              <strong className="text-emerald-300">Samsara &amp; Geotab (Upcoming):</strong> Automated odometer, DVIR &amp; fault context for audit defense (-40% est. residual).
             </div>
           </div>
         </div>
@@ -1610,7 +1691,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div className="flex items-center gap-2">
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
               <span className="text-xs font-bold text-white font-mono uppercase tracking-wider">
-                Step 1 · Live NHTSA Custody Preview (Up to 5 VINs · 3-VIN Demo)
+                Interactive NHTSA Custody Sandbox (Free 5-VIN Scrub · 3 Sample VINs Loaded)
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -1795,17 +1876,43 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-2.5">
               <div>
-                <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">
-                  Step 2 · Pre-Populated Demo Roster (3 Sample VINs) · Evidence Chain Audit
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">
+                    4-Link Evidence Chain Diagnostic · {hasUserRunScrub ? 'Live NHTSA Scrub Result' : 'Pre-Loaded 3-VIN Demo Roster'}
+                  </span>
+                  <div className="inline-flex rounded-md bg-slate-900 border border-slate-800 p-0.5 text-[10px]">
+                    <button
+                      type="button"
+                      onClick={() => setActivePersona('fleet')}
+                      className={`px-2 py-0.5 rounded cursor-pointer transition ${
+                        effectiveAuditPersona === 'fleet'
+                          ? 'bg-emerald-400 text-slate-950 font-bold'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      Fleet View
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActivePersona('broker')}
+                      className={`px-2 py-0.5 rounded cursor-pointer transition ${
+                        effectiveAuditPersona === 'broker'
+                          ? 'bg-amber-500 text-slate-950 font-bold'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      Broker View
+                    </button>
+                  </div>
+                </div>
                 <div className="text-sm font-bold text-white mt-0.5">
                   {auditSummary
-                    ? `3 Sample VINs Pre-Loaded (${auditSummary.totalUnits} Units) · ${
+                    ? `${hasUserRunScrub ? `${auditSummary.totalUnits} Audited VIN(s)` : `3 Sample Demo VINs (${auditSummary.totalUnits} Units)`} · ${
                         auditSummary.totalExposure > 0
-                          ? `$${auditSummary.totalExposure.toLocaleString()} Est. Open Exposure`
+                          ? `$${auditSummary.totalExposure.toLocaleString()} Est. Exposure Benchmark`
                           : '$0 Est. Open Exposure'
                       }`
-                    : 'Recall Match → Work-Order Closeout → $0 CLEARED Underwriter Cert'}
+                    : 'Recall Match → Fleetio Work-Order Closeout → Verified Custody Packet'}
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1818,11 +1925,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <button
                   type="button"
                   onClick={() => handleTierCheckout(activeTierRecommendation.targetTier, 'custody_proof_cta')}
-                  className="px-4 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold text-[11px] cursor-pointer"
+                  className={`px-4 py-1.5 rounded-lg font-extrabold text-[11px] cursor-pointer ${
+                    effectiveAuditPersona === 'broker'
+                      ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                      : 'bg-emerald-400 hover:bg-emerald-300 text-slate-950'
+                  }`}
                 >
-                  {effectiveAuditPersona === 'fleet'
-                    ? 'Activate Fleet Custody ($1,450/mo)'
-                    : 'Activate Brokerage Practice ($995/mo)'}
+                  {activeTierRecommendation.ctaText}
                 </button>
               </div>
             </div>
@@ -1877,7 +1986,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </span>
               </div>
               <div className="text-[10px] text-slate-400">
-                Live telemetry, DVIR/fault attestations, and Fleetio closeouts unlock on{' '}
+                {activeTierRecommendation.detail} Recommended:{' '}
                 <strong className="text-white">{activeTierRecommendation.tierName}</strong>.
               </div>
             </div>
@@ -1890,7 +1999,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-8">
           <div className="text-center max-w-2xl mx-auto space-y-1.5">
             <p className="text-[10px] font-bold text-[#06B6D4] uppercase tracking-widest font-mono">
-              Step 3 · Chain of Custody Plans · Instant Activation
+              Transparent Chain of Custody Plans · Instant Activation
             </p>
             <h2 className="text-xl sm:text-2xl font-extrabold text-white font-mono">
               Pick Your Defensibility Tier
@@ -1954,7 +2063,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
 
           <p className="mt-6 text-center text-xs text-slate-400 font-mono">
-            Geotab and Samsara connectors rolling out in phases.{' '}
+            Fleetio 2-way work-order sync is live today; Samsara &amp; Geotab odometer, DVIR, and fault connectors roll out next.{' '}
             <button
               type="button"
               onClick={() => handleOpenBooking('pricing_section_footer')}
@@ -2033,7 +2142,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               >
                 {isRedirectingStripe
                   ? 'Connecting to Stripe...'
-                  : `Activate Fleet Custody (${pendingCheckoutTier.price}) →`}
+                  : `Continue to Stripe (${pendingCheckoutTier.name} · ${pendingCheckoutTier.price}) →`}
               </button>
             </form>
           </div>
@@ -2229,8 +2338,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     >
                       <option value="vin_csv">VIN Roster / CSV Upload (Immediate)</option>
                       <option value="api_webhook">REST API / Webhook Ingestion</option>
-                      <option value="fleetio">Fleetio Maintenance Sync (Phased)</option>
-                      <option value="telematics">Geotab &amp; Samsara Sync (Phased)</option>
+                      <option value="fleetio">Fleetio 2-Way Work-Order Sync (Live)</option>
+                      <option value="telematics">Samsara &amp; Geotab Sync (Upcoming)</option>
                     </select>
                   </div>
                 </>
