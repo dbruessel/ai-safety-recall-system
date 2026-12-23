@@ -3258,19 +3258,11 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                   selectedAuditVehicle ||
                   vehicles.find((v) => v.compliance_status === 'OPEN') ||
                   vehicles[0];
-                if (targetVeh) {
-                  setSimulatedCloseoutIds((prev) => {
-                    const next = new Set(prev);
-                    next.add(targetVeh.id);
-                    return next;
-                  });
-                  void trackAction('fleet', 'fleet_wo_closeout_simulated', {
-                    source: 'header_jump_cta',
-                    vin: targetVeh.vin,
-                    unit_number: targetVeh.unit_number,
-                    simulated_closed: true,
-                  });
-                }
+                void trackAction('fleet', 'fleet_wo_closeout_jumped', {
+                  source: 'header_jump_cta',
+                  vin: targetVeh?.vin,
+                  unit_number: targetVeh?.unit_number,
+                });
                 featuredLedgerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
               }}
               className="px-3.5 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg text-xs font-mono font-extrabold transition cursor-pointer shadow-md shadow-amber-950/40"
@@ -3674,26 +3666,16 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                 selectedAuditVehicle ||
                 vehicles.find((v) => v.compliance_status === 'OPEN') ||
                 vehicles[0];
-              if (targetVeh) {
-                const nextClosed = !simulatedCloseoutIds.has(targetVeh.id);
-                setSimulatedCloseoutIds((prev) => {
-                  const next = new Set(prev);
-                  if (nextClosed) next.add(targetVeh.id);
-                  else next.delete(targetVeh.id);
-                  return next;
-                });
-                void trackAction('fleet', 'fleet_wo_closeout_simulated', {
-                  source: 'above_fold_strip',
-                  vin: targetVeh.vin,
-                  unit_number: targetVeh.unit_number,
-                  simulated_closed: nextClosed,
-                });
-              }
+              void trackAction('fleet', 'fleet_wo_closeout_jumped', {
+                source: 'above_fold_strip',
+                vin: targetVeh?.vin,
+                unit_number: targetVeh?.unit_number,
+              });
               featuredLedgerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
             }}
             className="px-3.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold cursor-pointer transition whitespace-nowrap"
           >
-            {simulatedCloseoutIds.size > 0 ? '✓ Closeout Simulated (Jump to Proof)' : 'Simulate Fleetio WO Closeout'}
+            {simulatedCloseoutIds.size > 0 ? '✓ Closeout Simulated (Jump to Proof)' : 'Jump to WO Closeout Simulator ↓'}
           </button>
           <button
             type="button"
@@ -4957,40 +4939,79 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                 </div>
               </div>
 
-              <CustodyChainWrapper
-                compact
-                sealLabel="VIN LEDGER"
-                completeness={computeCustodyCompleteness(
-                  selectedAuditVehicle,
+              {(() => {
+                const isDrawerSimClosed = simulatedCloseoutIds.has(selectedAuditVehicle.id);
+                const drawerMeter = Math.max(Number(selectedAuditVehicle.odometer_miles || 0), 184250);
+                const drawerBaseEvents =
                   custodyEventsByVin[(selectedAuditVehicle.vin || '').toUpperCase()]?.length
                     ? custodyEventsByVin[(selectedAuditVehicle.vin || '').toUpperCase()]
-                    : buildVehicleCustodyTimeline(selectedAuditVehicle)
-                )}
-              />
+                    : buildVehicleCustodyTimeline(selectedAuditVehicle);
+                const drawerEvents: CustodyAuditEvent[] = isDrawerSimClosed
+                  ? [
+                      ...drawerBaseEvents,
+                      {
+                        id: `${selectedAuditVehicle.id}-drawer-sim-meter`,
+                        timestamp: 'Preview Simulation',
+                        stage: 'TELEMETRY_EXPOSURE',
+                        title: `Meter & DVIR Context Verified (${drawerMeter.toLocaleString()} mi)`,
+                        detail: 'Simulated closeout: baseline odometer & DVIR/no-fault window proof attached.',
+                        source: 'Closeout Simulator (Preview)',
+                      },
+                      {
+                        id: `${selectedAuditVehicle.id}-drawer-sim-closeout`,
+                        timestamp: 'Preview Simulation',
+                        stage: 'WEBHOOK_CLOSED',
+                        title: 'Fleetio WO Completed & Custody Verified ($0 Exposure)',
+                        detail: 'All 4 chain-of-custody links verified complete.',
+                        source: 'Before/After Simulator (Preview)',
+                      },
+                    ]
+                  : drawerBaseEvents;
 
-              <div>
-                <h4 className="text-xs font-mono uppercase tracking-wider text-slate-400 font-bold mb-3">
-                  Verified Audit Trail
-                </h4>
-                <div className="space-y-3 border-l-2 border-slate-800 ml-2 pl-4">
-                  {(
-                    custodyEventsByVin[(selectedAuditVehicle.vin || '').toUpperCase()]?.length
-                      ? custodyEventsByVin[(selectedAuditVehicle.vin || '').toUpperCase()]
-                      : buildVehicleCustodyTimeline(selectedAuditVehicle)
-                  ).map((ev) => (
-                    <div
-                      key={ev.id}
-                      className="relative bg-slate-950/90 border border-slate-800 rounded-xl p-3.5"
-                    >
-                      <span
-                        className={`absolute -left-[23px] top-4 w-3 h-3 rounded-full border-2 border-[#0A101D] ${
-                          ev.stage === 'WEBHOOK_CLOSED' || ev.stage === 'CERTIFICATE_STAMPED'
-                            ? 'bg-emerald-400'
-                            : ev.stage === 'SHOP_DISPATCHED'
-                            ? 'bg-sky-400'
-                            : 'bg-amber-400'
-                        }`}
-                      />
+                return (
+                  <>
+                    <CustodyChainWrapper
+                      compact
+                      sealLabel={isDrawerSimClosed ? 'SIMULATED 4/4 COMPLETE' : 'VIN LEDGER'}
+                      completeness={
+                        isDrawerSimClosed
+                          ? {
+                              score: 4,
+                              max: 4,
+                              tier: 'COMPLETE',
+                              missing: [],
+                              labels: {
+                                notice: { present: true, label: 'Notice' },
+                                exposure: { present: true, label: 'Exposure' },
+                                field_context: { present: true, label: 'Field Context (DVIR & Faults)' },
+                                closeout: { present: true, label: 'Closeout' },
+                              },
+                            }
+                          : computeCustodyCompleteness(selectedAuditVehicle, drawerBaseEvents)
+                      }
+                    />
+
+                    <div>
+                      <h4 className="text-xs font-mono uppercase tracking-wider text-slate-400 font-bold mb-3">
+                        Verified Audit Trail
+                      </h4>
+                      <div className="space-y-3 border-l-2 border-slate-800 ml-2 pl-4">
+                        {drawerEvents.map((ev) => (
+                          <div
+                            key={ev.id}
+                            className="relative bg-slate-950/90 border border-slate-800 rounded-xl p-3.5"
+                          >
+                            <span
+                              className={`absolute -left-[23px] top-4 w-3 h-3 rounded-full border-2 border-[#0A101D] ${
+                                isDrawerSimClosed ||
+                                ev.stage === 'WEBHOOK_CLOSED' ||
+                                ev.stage === 'CERTIFICATE_STAMPED'
+                                  ? 'bg-emerald-400'
+                                  : ev.stage === 'SHOP_DISPATCHED'
+                                  ? 'bg-sky-400'
+                                  : 'bg-amber-400'
+                              }`}
+                            />
                       <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
                         <span className="flex items-center gap-1">
                           <Clock className="w-3 h-3 text-cyan-400" />
@@ -5008,6 +5029,9 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                   ))}
                 </div>
               </div>
+                  </>
+                );
+              })()}
             </div>
 
             <div className="pt-4 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 mt-6">
