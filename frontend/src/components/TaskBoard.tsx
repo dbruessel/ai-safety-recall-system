@@ -1196,7 +1196,8 @@ export type CustodyCompleteness = CustodyCompletenessSummary;
 
 const computeCustodyCompleteness = (
   vehicle: MonitoredVehicle,
-  events: CustodyAuditEvent[] = []
+  events: CustodyAuditEvent[] = [],
+  options?: { windowAttested?: boolean }
 ): CustodyCompleteness => {
   const isUnlinkedCsv =
     !vehicle.fleetio_vehicle_id && !vehicle.work_order_id && !vehicle.fleetio_issue_id;
@@ -1221,6 +1222,7 @@ const computeCustodyCompleteness = (
   const hasExposure = !isUnlinkedCsv && hasValidMeter;
 
   const hasFieldContext =
+    Boolean(options?.windowAttested) ||
     events.some((e) =>
       ['dvir_defect_flagged', 'fault_observed', 'no_faults_in_window'].includes(
         String(e.event_type || '')
@@ -1260,7 +1262,7 @@ const computeCustodyCompleteness = (
     field_context: {
       present: hasFieldContext,
       label: 'Field Context (DVIR & Faults)',
-      reason: 'Pending Samsara/Geotab DVIR & fault sync or no-fault attestation',
+      reason: 'Attest no-fault window today or sync Samsara/Geotab DVIR & faults',
     },
     closeout: {
       present: hasCloseout,
@@ -3453,7 +3455,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               pipelineTelemetry.totalUnits === 0
                 ? 'UNLINKED'
                 : pipelineTelemetry.openCount === 0 && pipelineTelemetry.scheduledCount === 0
-                ? 'PARTIAL'
+                ? 'COMPLETE'
                 : 'PARTIAL',
             missing: [
               ...(pipelineTelemetry.totalUnits === 0 ? (['notice'] as CustodyLinkKey[]) : []),
@@ -4202,8 +4204,24 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         const navPool = filteredVehicles.length > 0 ? filteredVehicles : vehicles;
         const woQuickList = navPool.filter((v) => Boolean(v.work_order_id));
         const isSimulatedClosed = simulatedCloseoutIds.has(spotlightVehicle.id);
+        const isWindowAttested = attestedWindowIds.has(spotlightVehicle.id);
         const baseTimeline = buildVehicleCustodyTimeline(spotlightVehicle);
         const simulatedMeter = Math.max(Number(spotlightVehicle.odometer_miles || 0), 184250);
+
+        const attestationEvents: CustodyAuditEvent[] = isWindowAttested
+          ? [
+              {
+                id: `${spotlightVehicle.id}-sim-attest`,
+                timestamp: 'Preview Attestation',
+                event_type: 'no_faults_in_window',
+                stage: 'CERTIFICATE_STAMPED',
+                title: 'No-Fault Window Attested (Preview)',
+                detail: 'Confirms zero DVIR defects or active fault codes in the current window (does not clear federal NHTSA recall status).',
+                source: 'Safety Officer Attestation (Preview)',
+              },
+            ]
+          : [];
+
         const effectiveSpotlight: MonitoredVehicle = isSimulatedClosed
           ? {
               ...spotlightVehicle,
@@ -4222,6 +4240,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                   detail: 'Preview simulation: populates baseline odometer & DVIR/no-fault window attestation so Links 2 & 3 are satisfied.',
                   source: 'Closeout Simulator (Preview)',
                 },
+                ...attestationEvents,
                 {
                   id: `${spotlightVehicle.id}-sim-closeout`,
                   timestamp: 'Preview Simulation',
@@ -4232,13 +4251,35 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                 },
               ],
             }
-          : spotlightVehicle;
+          : {
+              ...spotlightVehicle,
+              audit_trail: [...baseTimeline, ...attestationEvents],
+            };
+
         const liveSpotEvents = custodyEventsByVin[(effectiveSpotlight.vin || '').toUpperCase()];
         const timeline =
           liveSpotEvents && liveSpotEvents.length > 0
-            ? liveSpotEvents
+            ? [...liveSpotEvents, ...attestationEvents]
             : buildVehicleCustodyTimeline(effectiveSpotlight);
         const formattedWo = formatWorkOrderBadge(effectiveSpotlight.work_order_id);
+
+        const baseCompleteness = computeCustodyCompleteness(effectiveSpotlight, timeline);
+        const spotlightCompleteness: CustodyCompleteness = isSimulatedClosed
+          ? {
+              score: 4,
+              max: 4,
+              tier: 'COMPLETE',
+              missing: [],
+              labels: {
+                notice: { present: true, label: 'Notice' },
+                exposure: { present: true, label: 'Exposure' },
+                field_context: { present: true, label: 'Field Context (DVIR & Faults)' },
+                closeout: { present: true, label: 'Closeout' },
+              },
+            }
+          : isWindowAttested
+          ? computeCustodyCompleteness(effectiveSpotlight, timeline, { windowAttested: true })
+          : baseCompleteness;
 
         return (
           <div ref={featuredLedgerRef} className="bg-[#0A101D] border border-cyan-500/40 rounded-2xl p-5 shadow-2xl space-y-4 scroll-mt-28">
@@ -4305,25 +4346,27 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      const nextAttested = !attestedWindowIds.has(spotlightVehicle.id);
                       setAttestedWindowIds((prev) => {
                         const next = new Set(prev);
-                        if (next.has(spotlightVehicle.id)) next.delete(spotlightVehicle.id);
-                        else next.add(spotlightVehicle.id);
+                        if (nextAttested) next.add(spotlightVehicle.id);
+                        else next.delete(spotlightVehicle.id);
                         return next;
                       });
                       void trackAction('fleet', 'fleet_window_attested', {
                         vin: spotlightVehicle.vin,
                         unit_number: spotlightVehicle.unit_number,
+                        attested: nextAttested,
                       });
                     }}
                     className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border transition cursor-pointer ${
-                      attestedWindowIds.has(spotlightVehicle.id)
+                      isWindowAttested
                         ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/60'
                         : 'bg-slate-900 hover:bg-slate-800 text-cyan-300 border-cyan-500/40'
                     }`}
-                    title="Attest a no-fault DVIR/operating window today without waiting for Samsara/Geotab APIs"
+                    title="Preview no-fault DVIR/operating window attestation (does not clear open NHTSA recall)"
                   >
-                    {attestedWindowIds.has(spotlightVehicle.id) ? '✓ Window Attested' : 'Attest Clean Window'}
+                    {isWindowAttested ? '✓ Window Attested (Preview)' : 'Attest Clean Window'}
                   </button>
                   {formattedWo && (
                     <span className="px-2.5 py-0.5 rounded bg-sky-950/90 text-sky-300 border border-sky-600/60 text-[11px] font-mono font-bold">
@@ -4386,16 +4429,16 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
                 <div className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2.5 min-w-[148px]">
                   <span className="text-[10px] text-slate-500 uppercase block">
-                    Est. Risk Benchmark
+                    Illustrative Benchmark
                   </span>
                   <span
                     className={`font-bold mt-1 block ${
-                      effectiveSpotlight.punitive_exposure > 0
+                      useIllustrativeBenchmark && effectiveSpotlight.punitive_exposure > 0
                         ? 'text-red-400'
                         : 'text-emerald-400'
                     }`}
                   >
-                    ${effectiveSpotlight.punitive_exposure.toLocaleString()}
+                    ${(useIllustrativeBenchmark ? effectiveSpotlight.punitive_exposure : 0).toLocaleString()}
                   </span>
                   <span className="text-[10px] text-slate-400 block mt-0.5">
                     Status: {effectiveSpotlight.compliance_status}
@@ -4405,22 +4448,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             </div>
 
             <CustodyChainWrapper
-              completeness={
-                isSimulatedClosed
-                  ? {
-                      score: 4,
-                      max: 4,
-                      tier: 'COMPLETE',
-                      missing: [],
-                      labels: {
-                        notice: { present: true, label: 'Notice' },
-                        exposure: { present: true, label: 'Exposure' },
-                        field_context: { present: true, label: 'Field Context (DVIR & Faults)' },
-                        closeout: { present: true, label: 'Closeout' },
-                      },
-                    }
-                  : computeCustodyCompleteness(effectiveSpotlight, timeline)
-              }
+              completeness={spotlightCompleteness}
               sealLabel={isSimulatedClosed ? 'SIMULATED 4/4 COMPLETE' : 'APPEND-ONLY LEDGER'}
             />
 
@@ -4974,16 +5002,16 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
                 <div className="bg-slate-950 border border-slate-800 rounded-lg p-3">
                   <span className="text-[10px] text-slate-500 uppercase block">
-                    Est. Risk Benchmark
+                    Illustrative Benchmark
                   </span>
                   <span
                     className={`font-bold mt-1 block ${
-                      selectedAuditVehicle.punitive_exposure > 0
+                      useIllustrativeBenchmark && selectedAuditVehicle.punitive_exposure > 0
                         ? 'text-red-400'
                         : 'text-emerald-400'
                     }`}
                   >
-                    ${selectedAuditVehicle.punitive_exposure.toLocaleString()}
+                    ${(useIllustrativeBenchmark ? selectedAuditVehicle.punitive_exposure : 0).toLocaleString()}
                   </span>
                   <span className="text-[10px] text-slate-400 block mt-0.5">
                     Status: {selectedAuditVehicle.compliance_status}
@@ -4993,11 +5021,25 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
               {(() => {
                 const isDrawerSimClosed = simulatedCloseoutIds.has(selectedAuditVehicle.id);
+                const isDrawerAttested = attestedWindowIds.has(selectedAuditVehicle.id);
                 const drawerMeter = Math.max(Number(selectedAuditVehicle.odometer_miles || 0), 184250);
                 const drawerBaseEvents =
                   custodyEventsByVin[(selectedAuditVehicle.vin || '').toUpperCase()]?.length
                     ? custodyEventsByVin[(selectedAuditVehicle.vin || '').toUpperCase()]
                     : buildVehicleCustodyTimeline(selectedAuditVehicle);
+                const drawerAttestationEvents: CustodyAuditEvent[] = isDrawerAttested
+                  ? [
+                      {
+                        id: `${selectedAuditVehicle.id}-drawer-sim-attest`,
+                        timestamp: 'Preview Attestation',
+                        event_type: 'no_faults_in_window',
+                        stage: 'CERTIFICATE_STAMPED',
+                        title: 'No-Fault Window Attested (Preview)',
+                        detail: 'Confirms zero DVIR defects or active fault codes in the current window (does not clear federal NHTSA recall status).',
+                        source: 'Safety Officer Attestation (Preview)',
+                      },
+                    ]
+                  : [];
                 const drawerEvents: CustodyAuditEvent[] = isDrawerSimClosed
                   ? [
                       ...drawerBaseEvents,
@@ -5009,6 +5051,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                         detail: 'Simulated closeout: baseline odometer & DVIR/no-fault window proof attached.',
                         source: 'Closeout Simulator (Preview)',
                       },
+                      ...drawerAttestationEvents,
                       {
                         id: `${selectedAuditVehicle.id}-drawer-sim-closeout`,
                         timestamp: 'Preview Simulation',
@@ -5018,29 +5061,31 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                         source: 'Before/After Simulator (Preview)',
                       },
                     ]
-                  : drawerBaseEvents;
+                  : [...drawerBaseEvents, ...drawerAttestationEvents];
+
+                const drawerCompleteness: CustodyCompleteness = isDrawerSimClosed
+                  ? {
+                      score: 4,
+                      max: 4,
+                      tier: 'COMPLETE',
+                      missing: [],
+                      labels: {
+                        notice: { present: true, label: 'Notice' },
+                        exposure: { present: true, label: 'Exposure' },
+                        field_context: { present: true, label: 'Field Context (DVIR & Faults)' },
+                        closeout: { present: true, label: 'Closeout' },
+                      },
+                    }
+                  : computeCustodyCompleteness(selectedAuditVehicle, drawerBaseEvents, {
+                      windowAttested: isDrawerAttested,
+                    });
 
                 return (
                   <>
                     <CustodyChainWrapper
                       compact
                       sealLabel={isDrawerSimClosed ? 'SIMULATED 4/4 COMPLETE' : 'VIN LEDGER'}
-                      completeness={
-                        isDrawerSimClosed
-                          ? {
-                              score: 4,
-                              max: 4,
-                              tier: 'COMPLETE',
-                              missing: [],
-                              labels: {
-                                notice: { present: true, label: 'Notice' },
-                                exposure: { present: true, label: 'Exposure' },
-                                field_context: { present: true, label: 'Field Context (DVIR & Faults)' },
-                                closeout: { present: true, label: 'Closeout' },
-                              },
-                            }
-                          : computeCustodyCompleteness(selectedAuditVehicle, drawerBaseEvents)
-                      }
+                      completeness={drawerCompleteness}
                     />
 
                     <div>
@@ -5064,23 +5109,23 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                                   : 'bg-amber-400'
                               }`}
                             />
-                      <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
-                        <span className="flex items-center gap-1">
-                          <Clock className="w-3 h-3 text-cyan-400" />
-                          {ev.timestamp}
-                        </span>
-                        <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-cyan-300">
-                          {ev.source}
-                        </span>
+                            <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
+                              <span className="flex items-center gap-1">
+                                <Clock className="w-3 h-3 text-cyan-400" />
+                                {ev.timestamp}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-cyan-300">
+                                {ev.source}
+                              </span>
+                            </div>
+                            <div className="text-xs font-bold text-white mt-1.5">{ev.title}</div>
+                            <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
+                              {ev.detail}
+                            </p>
+                          </div>
+                        ))}
                       </div>
-                      <div className="text-xs font-bold text-white mt-1.5">{ev.title}</div>
-                      <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
-                        {ev.detail}
-                      </p>
                     </div>
-                  ))}
-                </div>
-              </div>
                   </>
                 );
               })()}
