@@ -31,6 +31,9 @@ const PORTAL_DWELL_KEY = 'rl_portal_dwell_ms';
 const LAST_EXIT_SENT_KEY = 'rl_last_exit_sent_ms';
 const CURRENT_PORTAL_KEY = 'rl_current_portal';
 
+const API_BASE_URL =
+  import.meta.env.VITE_API_URL || 'https://ai-safety-recall-system.onrender.com';
+
 const HIGH_INTENT_EVENTS = new Set([
   // Entry & sizing
   'landing_lane_selected',
@@ -44,13 +47,16 @@ const HIGH_INTENT_EVENTS = new Set([
   'broker_acord_imported',
   'broker_bor_teaser_generated',
   'broker_underwriter_packet_exported',
+  'broker_sample_packet_opened',
   'fleet_csv_batch_scrubbed',
   'fleet_csv_batch_provisioned',
   'fleet_single_vin_checked',
   'fleet_custody_pdf_exported',
   'fleet_shop_workorder_routed',
-  // Gates & leads
+  'fleet_wo_closeout_simulated',
+  // Gates, pilot & leads
   'broker_lead_captured',
+  'broker_pilot_cta_clicked',
   'pricing_modal_opened',
   'paywall_gate_triggered',
   'escalation_dispatch_gated',
@@ -84,15 +90,18 @@ const EVENT_STAGE_MAP: Record<string, FunnelStage> = {
   broker_acord_imported: 'proof',
   broker_bor_teaser_generated: 'proof',
   broker_underwriter_packet_exported: 'proof',
+  broker_sample_packet_opened: 'proof',
   fleet_csv_batch_scrubbed: 'proof',
   fleet_csv_batch_provisioned: 'proof',
   fleet_single_vin_checked: 'proof',
   fleet_custody_pdf_exported: 'proof',
   fleet_shop_workorder_routed: 'proof',
+  fleet_wo_closeout_simulated: 'proof',
   pricing_modal_opened: 'gate',
   paywall_gate_triggered: 'gate',
   escalation_dispatch_gated: 'gate',
   gated_feature_clicked: 'gate',
+  broker_pilot_cta_clicked: 'pilot_trial',
   pilot_started: 'pilot_trial',
   trial_99_started: 'pilot_trial',
   trial_99_converted: 'pilot_trial',
@@ -130,9 +139,40 @@ const BOT_UA_PATTERNS = [
 
 const recentActionTimestamps = new Map<string, number>();
 
+function sanitizeParamValue(raw?: string | null): string {
+  if (!raw) return '';
+  let decoded = raw;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    decoded = raw;
+  }
+  return decoded
+    .replace(/\]\(https?:.*$/i, '')
+    .replace(/[\]\)]+$/g, '')
+    .trim();
+}
+
+function parseSanitizedParams(): URLSearchParams {
+  const normalized = (window.location.search || '')
+    .replace(/&;+/g, '&')
+    .replace(/^\?&;+/, '?')
+    .replace(/\]\(https?:.*$/i, '');
+  const params = new URLSearchParams(normalized);
+  for (const [k, v] of Array.from(params.entries())) {
+    if (k.startsWith(';')) {
+      const cleanKey = k.replace(/^;+/, '');
+      if (cleanKey && !params.get(cleanKey)) {
+        params.set(cleanKey, v);
+      }
+    }
+  }
+  return params;
+}
+
 function isDebugEnabled(): boolean {
   try {
-    const params = new URLSearchParams(window.location.search);
+    const params = parseSanitizedParams();
     if (params.get('debug_tracking') === 'true') {
       sessionStorage.setItem(DEBUG_FLAG_KEY, 'true');
       return true;
@@ -303,7 +343,7 @@ function getOrCreateSessionId(): string {
 
 export function getSessionAttribution(): Record<string, string> {
   try {
-    const params = new URLSearchParams(window.location.search);
+    const params = parseSanitizedParams();
     const existingRaw = sessionStorage.getItem(ATTRIBUTION_STORAGE_KEY);
     const existing: Record<string, string> = existingRaw ? JSON.parse(existingRaw) : {};
 
@@ -327,14 +367,14 @@ export function getSessionAttribution(): Record<string, string> {
 
     let updated = false;
     keys.forEach((key) => {
-      const val = params.get(key);
-      if (val) {
-        existing[key] = val.trim();
+      const val = sanitizeParamValue(params.get(key));
+      if (val && existing[key] !== val) {
+        existing[key] = val;
         updated = true;
       }
     });
 
-    const rawEmail = params.get('email') || existing.email;
+    const rawEmail = sanitizeParamValue(params.get('email') || existing.email);
     if (rawEmail && rawEmail.includes('@') && !rawEmail.includes('{{')) {
       const cleanEmail = rawEmail.trim().toLowerCase();
       if (existing.prospect_email !== cleanEmail) {
@@ -343,19 +383,20 @@ export function getSessionAttribution(): Record<string, string> {
       }
     }
 
-    const rawCompany =
+    const rawCompany = sanitizeParamValue(
       params.get('company') ||
-      params.get('org') ||
-      params.get('brokerage') ||
-      params.get('broker_name') ||
-      params.get('broker') ||
-      existing.company ||
-      existing.org ||
-      existing.brokerage ||
-      existing.broker_name ||
-      existing.broker;
+        params.get('org') ||
+        params.get('brokerage') ||
+        params.get('broker_name') ||
+        params.get('broker') ||
+        existing.company ||
+        existing.org ||
+        existing.brokerage ||
+        existing.broker_name ||
+        existing.broker
+    );
     if (rawCompany && !rawCompany.includes('{{')) {
-      const cleanCompany = decodeURIComponent(rawCompany).trim();
+      const cleanCompany = rawCompany.trim();
       if (existing.prospect_company !== cleanCompany) {
         existing.prospect_company = cleanCompany;
         updated = true;
@@ -430,10 +471,19 @@ export async function trackAction(
   event: string,
   metadata: Record<string, any> = {}
 ): Promise<void> {
-  const key = `${portal}:${event}:${JSON.stringify(metadata)}`;
+  const dedupeIdentity =
+    metadata.vin || metadata.account_name || metadata.source || metadata.plan_id || '';
+  const key = `${portal}:${event}:${dedupeIdentity}`;
   const now = Date.now();
   const prev = recentActionTimestamps.get(key) || 0;
-  if (now - prev < 1500) return;
+  if (now - prev < 800) return;
+
+  if (recentActionTimestamps.size > 250) {
+    const cutoff = now - 60_000;
+    for (const [k, ts] of recentActionTimestamps.entries()) {
+      if (ts < cutoff) recentActionTimestamps.delete(k);
+    }
+  }
   recentActionTimestamps.set(key, now);
 
   await trackEvent({ event, portal, metadata });
@@ -448,12 +498,11 @@ export async function trackFunnelStep(
   await trackAction(portal, event, { funnel_stage: stage, ...metadata });
 }
 
-export async function trackEvent({
+function buildTelemetryRecord({
   event,
   portal,
   metadata = {},
-}: TelemetryPayload): Promise<void> {
-  const debug = isDebugEnabled();
+}: TelemetryPayload) {
   const visitorId = getOrCreateVisitorId();
   const sessionId = getOrCreateSessionId();
   const attribution = getSessionAttribution();
@@ -474,7 +523,7 @@ export async function trackEvent({
     attribution.prospect_company ||
     null;
 
-  const record = {
+  return {
     visitor_id: visitorId,
     event_name: event,
     portal,
@@ -514,6 +563,37 @@ export async function trackEvent({
     },
     created_at: timestamp,
   };
+}
+
+function sendUnloadBeacon(record: Record<string, any>): void {
+  try {
+    const endpoint = `${API_BASE_URL}/api/telemetry/beacon`;
+    const body = JSON.stringify(record);
+    if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+      const blob = new Blob([body], { type: 'application/json' });
+      if (navigator.sendBeacon(endpoint, blob)) {
+        return;
+      }
+    }
+    void fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+      keepalive: true,
+    }).catch(() => {});
+  } catch {
+    // Ignore unload beacon failures
+  }
+}
+
+export async function trackEvent({
+  event,
+  portal,
+  metadata = {},
+}: TelemetryPayload): Promise<void> {
+  const debug = isDebugEnabled();
+  const record = buildTelemetryRecord({ event, portal, metadata });
+  const botFiltered = Boolean(record.metadata.bot_filtered);
 
   try {
     const prevRaw = localStorage.getItem(LOCAL_EVENT_LOG_KEY);
@@ -542,7 +622,7 @@ export async function trackEvent({
   if ((event === 'sandbox_opened' || event === 'landing_opened') && !botFiltered) {
     window.setTimeout(() => {
       if (document.visibilityState === 'visible') {
-        trackEvent({
+        void trackEvent({
           event: 'human_verified_visit',
           portal,
           metadata: {
@@ -588,9 +668,7 @@ export function initEngagementFlushListeners(
     }
     sessionStorage.setItem(LAST_EXIT_SENT_KEY, `${now}:${activeDwellMs}`);
 
-    // Note: supabase.insert is best-effort on unload; pair with a backend /api/telemetry/beacon
-    // endpoint if you want guaranteed beacon delivery on tab close.
-    void trackEvent({
+    const record = buildTelemetryRecord({
       event: 'session_engagement_recorded',
       portal,
       metadata: {
@@ -603,6 +681,12 @@ export function initEngagementFlushListeners(
         portal_dwell_breakdown: portalDwellBreakdown,
       },
     });
+
+    sendUnloadBeacon(record);
+    void supabase.from('sandbox_events').insert([record]).then(
+      () => {},
+      () => {}
+    );
   };
 
   document.addEventListener('visibilitychange', () => {
