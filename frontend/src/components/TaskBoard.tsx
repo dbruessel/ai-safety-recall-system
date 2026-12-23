@@ -1450,6 +1450,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   const capacitySectionRef = useRef<HTMLDivElement | null>(null);
   const ingestionHubRef = useRef<HTMLDivElement | null>(null);
   const rosterTableRef = useRef<HTMLDivElement | null>(null);
+  const featuredLedgerRef = useRef<HTMLDivElement | null>(null);
   const csvFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const lastRefetchAtRef = useRef<number>(0);
@@ -1464,7 +1465,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     };
   }, []);
 
-  const [isIngestionExpanded, setIsIngestionExpanded] = useState(true);
+  const [isIngestionExpanded, setIsIngestionExpanded] = useState(() => !resolvedFleetInfo.isDemoMode);
   const [scanFeedbackBanner, setScanFeedbackBanner] = useState<string | null>(null);
   const [showFleetioDeepLinkInBanner, setShowFleetioDeepLinkInBanner] = useState(false);
   const [isDraggingCsv, setIsDraggingCsv] = useState(false);
@@ -1946,6 +1947,20 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         framing: 'single_chain_of_custody',
       },
     });
+
+    if (params.get('simulateCloseout') === 'true') {
+      const seedId = resolvedFleetInfo.initialVehicles[0]?.id || 'veh-1';
+      setSimulatedCloseoutIds((prev) => {
+        const next = new Set(prev);
+        next.add(seedId);
+        return next;
+      });
+      void trackAction('fleet', 'fleet_wo_closeout_simulated', {
+        source: 'query_param',
+        vehicle_id: seedId,
+        simulated_closed: true,
+      });
+    }
   }, [
     activePersona,
     authProfile?.organizationId,
@@ -3239,6 +3254,33 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             <button
               type="button"
               onClick={() => {
+                const targetVeh =
+                  selectedAuditVehicle ||
+                  vehicles.find((v) => v.compliance_status === 'OPEN') ||
+                  vehicles[0];
+                if (targetVeh) {
+                  setSimulatedCloseoutIds((prev) => {
+                    const next = new Set(prev);
+                    next.add(targetVeh.id);
+                    return next;
+                  });
+                  void trackAction('fleet', 'fleet_wo_closeout_simulated', {
+                    source: 'header_jump_cta',
+                    vin: targetVeh.vin,
+                    unit_number: targetVeh.unit_number,
+                    simulated_closed: true,
+                  });
+                }
+                featuredLedgerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              }}
+              className="px-3.5 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg text-xs font-mono font-extrabold transition cursor-pointer shadow-md shadow-amber-950/40"
+            >
+              Simulate WO Closeout ↓
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
                 setIsIngestionExpanded(true);
                 ingestionHubRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
               }}
@@ -3605,6 +3647,61 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               </button>
             )}
           </div>
+        </div>
+      </div>
+
+      {/* COMPACT BEFORE / AFTER WO SIMULATOR STRIP (ABOVE THE FOLD) */}
+      <div className="rounded-2xl bg-gradient-to-r from-amber-950/35 via-[#0A101D] to-emerald-950/25 border border-amber-500/45 px-5 py-4 shadow-xl flex flex-col lg:flex-row lg:items-center justify-between gap-4 font-mono">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[10px] font-bold uppercase tracking-widest text-amber-300">
+              Before / After Closeout Simulator
+            </span>
+            <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold">
+              {simulatedCloseoutIds.size > 0 ? 'AFTER: $0 EXPOSURE (SIMULATED)' : 'BEFORE: OPEN EXPOSURE'}
+            </span>
+          </div>
+          <p className="text-xs text-slate-200 leading-relaxed">
+            See how a 4-link chain flips from <strong className="text-red-300">OPEN / GAPPED</strong> to{' '}
+            <strong className="text-emerald-300">CLEARED / $0 exposure</strong> once Fleetio WO completion &amp; meter proof land—then lock in 24/7 custody.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 shrink-0 text-xs">
+          <button
+            type="button"
+            onClick={() => {
+              const targetVeh =
+                selectedAuditVehicle ||
+                vehicles.find((v) => v.compliance_status === 'OPEN') ||
+                vehicles[0];
+              if (targetVeh) {
+                const nextClosed = !simulatedCloseoutIds.has(targetVeh.id);
+                setSimulatedCloseoutIds((prev) => {
+                  const next = new Set(prev);
+                  if (nextClosed) next.add(targetVeh.id);
+                  else next.delete(targetVeh.id);
+                  return next;
+                });
+                void trackAction('fleet', 'fleet_wo_closeout_simulated', {
+                  source: 'above_fold_strip',
+                  vin: targetVeh.vin,
+                  unit_number: targetVeh.unit_number,
+                  simulated_closed: nextClosed,
+                });
+              }
+              featuredLedgerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }}
+            className="px-3.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold cursor-pointer transition whitespace-nowrap"
+          >
+            {simulatedCloseoutIds.size > 0 ? '✓ Closeout Simulated (Jump to Proof)' : 'Simulate Fleetio WO Closeout'}
+          </button>
+          <button
+            type="button"
+            onClick={() => openFleetPricingModal('above_fold_simulator_cta', true)}
+            className="px-3.5 py-2 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold cursor-pointer transition whitespace-nowrap"
+          >
+            Activate Custody (From $495/mo) →
+          </button>
         </div>
       </div>
 
@@ -4125,7 +4222,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         const formattedWo = formatWorkOrderBadge(effectiveSpotlight.work_order_id);
 
         return (
-          <div className="bg-[#0A101D] border border-cyan-500/40 rounded-2xl p-5 shadow-2xl space-y-4">
+          <div ref={featuredLedgerRef} className="bg-[#0A101D] border border-cyan-500/40 rounded-2xl p-5 shadow-2xl space-y-4 scroll-mt-28">
             <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4 border-b border-slate-800 pb-4">
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
