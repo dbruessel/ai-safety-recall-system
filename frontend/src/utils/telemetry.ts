@@ -39,7 +39,7 @@ const HIGH_INTENT_EVENTS = new Set([
   'landing_lane_selected',
   'estimator_interacted',
   'pricing_section_viewed',
-  // Proof & ingestion
+  // Proof, AMS workflow & ingestion
   'vin_audit_submitted',
   'live_vin_scanned',
   'vin_preview_audited',
@@ -48,12 +48,25 @@ const HIGH_INTENT_EVENTS = new Set([
   'broker_bor_teaser_generated',
   'broker_underwriter_packet_exported',
   'broker_sample_packet_opened',
+  'broker_ams_cover_note_copied',
+  'broker_ams_csv_exported',
+  'broker_conditional_bind_toggled',
+  'broker_messy_parser_tested',
+  'broker_prospect_teaser_link_copied',
+  'broker_prospect_teaser_preview_opened',
+  'portfolio_pdf_exported',
   'fleet_csv_batch_scrubbed',
   'fleet_csv_batch_provisioned',
   'fleet_single_vin_checked',
   'fleet_custody_pdf_exported',
   'fleet_shop_workorder_routed',
   'fleet_wo_closeout_simulated',
+  'fleet_wo_closeout_jumped',
+  'fleet_window_attested',
+  'fleetio_oauth_started',
+  'fleetio_oauth_connected',
+  'fleetio_manual_sync_triggered',
+  'fleetio_wo_dispatched',
   // Gates, pilot & leads
   'broker_lead_captured',
   'broker_pilot_cta_clicked',
@@ -65,6 +78,9 @@ const HIGH_INTENT_EVENTS = new Set([
   'broker_client_drilled_down',
   'broker_closeout_nudge_sent',
   'sync_fleetio_modal_opened',
+  'share_underwriter_modal_opened',
+  'underwriter_link_copied',
+  'live_evidence_portal_opened',
   'human_verified_visit',
   // Pilot -> $99 trial -> checkout -> revenue
   'pilot_started',
@@ -91,16 +107,36 @@ const EVENT_STAGE_MAP: Record<string, FunnelStage> = {
   broker_bor_teaser_generated: 'proof',
   broker_underwriter_packet_exported: 'proof',
   broker_sample_packet_opened: 'proof',
+  broker_ams_cover_note_copied: 'proof',
+  broker_ams_csv_exported: 'proof',
+  broker_conditional_bind_toggled: 'proof',
+  broker_messy_parser_tested: 'proof',
+  broker_prospect_teaser_link_copied: 'proof',
+  broker_prospect_teaser_preview_opened: 'proof',
+  portfolio_pdf_exported: 'proof',
+  broker_client_drilled_down: 'proof',
+  broker_closeout_nudge_sent: 'proof',
   fleet_csv_batch_scrubbed: 'proof',
   fleet_csv_batch_provisioned: 'proof',
   fleet_single_vin_checked: 'proof',
   fleet_custody_pdf_exported: 'proof',
   fleet_shop_workorder_routed: 'proof',
   fleet_wo_closeout_simulated: 'proof',
+  fleet_wo_closeout_jumped: 'proof',
+  fleet_window_attested: 'proof',
+  fleetio_oauth_started: 'proof',
+  fleetio_oauth_connected: 'proof',
+  fleetio_manual_sync_triggered: 'proof',
+  fleetio_wo_dispatched: 'proof',
+  underwriter_link_copied: 'proof',
+  live_evidence_portal_opened: 'proof',
   pricing_modal_opened: 'gate',
   paywall_gate_triggered: 'gate',
   escalation_dispatch_gated: 'gate',
   gated_feature_clicked: 'gate',
+  broker_lead_captured: 'gate',
+  sync_fleetio_modal_opened: 'gate',
+  share_underwriter_modal_opened: 'gate',
   broker_pilot_cta_clicked: 'pilot_trial',
   pilot_started: 'pilot_trial',
   trial_99_started: 'pilot_trial',
@@ -363,6 +399,8 @@ export function getSessionAttribution(): Record<string, string> {
       'email',
       'company',
       'brokerage',
+      'simulateCloseout',
+      'pilot',
     ];
 
     let updated = false;
@@ -471,8 +509,17 @@ export async function trackAction(
   event: string,
   metadata: Record<string, any> = {}
 ): Promise<void> {
+  const toggleState =
+    typeof metadata.simulated_closed === 'boolean'
+      ? `:${metadata.simulated_closed}`
+      : typeof metadata.enabled === 'boolean'
+      ? `:${metadata.enabled}`
+      : typeof metadata.attested === 'boolean'
+      ? `:${metadata.attested}`
+      : '';
   const dedupeIdentity =
-    metadata.vin || metadata.account_name || metadata.source || metadata.plan_id || '';
+    (metadata.vin || metadata.account_name || metadata.source || metadata.plan_id || '') +
+    toggleState;
   const key = `${portal}:${event}:${dedupeIdentity}`;
   const now = Date.now();
   const prev = recentActionTimestamps.get(key) || 0;
@@ -509,7 +556,8 @@ function buildTelemetryRecord({
   const { activeDwellMs, totalDwellMs, portalDwellMs, portalDwellBreakdown } =
     syncActiveDwell(portal);
   const { botFiltered, botReason } = detectBotSignal(attribution);
-  const isHighIntent = HIGH_INTENT_EVENTS.has(event) && !botFiltered;
+  const isHighIntent =
+    (Boolean(metadata.is_high_intent) || HIGH_INTENT_EVENTS.has(event)) && !botFiltered;
   const funnelStage = metadata.funnel_stage || EVENT_STAGE_MAP[event] || 'engagement';
   const timestamp = new Date().toISOString();
 
