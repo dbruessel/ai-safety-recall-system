@@ -1796,14 +1796,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-2.5">
               <div>
                 <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">
-                  Step 2 · Closeout Proof &amp; Plan Upgrade
+                  Step 2 · Pre-Populated Demo Roster (3 Sample VINs) · Evidence Chain Audit
                 </span>
                 <div className="text-sm font-bold text-white mt-0.5">
                   {auditSummary
-                    ? `${auditSummary.totalUnits} Unit(s) Previewed · ${
+                    ? `3 Sample VINs Pre-Loaded (${auditSummary.totalUnits} Units) · ${
                         auditSummary.totalExposure > 0
-                          ? `$${auditSummary.totalExposure.toLocaleString()} Open Exposure`
-                          : '$0 Open Exposure'
+                          ? `$${auditSummary.totalExposure.toLocaleString()} Est. Open Exposure`
+                          : '$0 Est. Open Exposure'
                       }`
                     : 'Recall Match → Work-Order Closeout → $0 CLEARED Underwriter Cert'}
                 </div>
@@ -1829,7 +1829,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
             <CustodyChainWrapper
               compact
-              sealLabel="RAW VIN PREVIEW · PENDING SYNC"
+              sealLabel="DEMO ROSTER · 3 PRE-LOADED VINS (1/4 EVIDENCE LINKS)"
               completeness={{
                 score: auditSummary ? 1 : 0,
                 max: 4,
@@ -1863,14 +1863,23 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               }}
             />
 
-            <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-slate-400">
-              <span>
-                Preview mode: NHTSA notice anchors link 01; live telemetry &amp; Fleetio closeouts unlock on{' '}
+            <div className="rounded-lg bg-slate-900/80 border border-slate-800 px-3 py-2 text-[11px] text-slate-300 flex flex-col gap-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  <strong className="text-cyan-300">What 1/4 means:</strong> Evidence-link completeness across the{' '}
+                  <strong className="text-white">3 pre-populated demo VINs</strong> (
+                  <span className="font-mono text-slate-200">3AKJHHDR5KSKB7190</span>,{' '}
+                  <span className="font-mono text-slate-200">1FTBW2CM5KKA84112</span>,{' '}
+                  <span className="font-mono text-slate-200">4V4NC9EHXKN904821</span>) — not 3 of 4 trucks.
+                </span>
+                <span className="text-cyan-300 font-bold whitespace-nowrap">
+                  Watermarked PDF in preview · Unmasked on paid tiers
+                </span>
+              </div>
+              <div className="text-[10px] text-slate-400">
+                Live telemetry, DVIR/fault attestations, and Fleetio closeouts unlock on{' '}
                 <strong className="text-white">{activeTierRecommendation.tierName}</strong>.
-              </span>
-              <span className="text-cyan-300 font-bold">
-                Watermarked PDF in preview · Unmasked on paid tiers
-              </span>
+              </div>
             </div>
           </div>
         </div>
