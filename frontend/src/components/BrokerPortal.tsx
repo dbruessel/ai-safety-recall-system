@@ -5,6 +5,8 @@ import {
   FileText,
   Share2,
   ChevronRight,
+  ChevronDown,
+  ChevronUp,
   TrendingUp,
   DollarSign,
   Info,
@@ -523,7 +525,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
   const radarSectionRef = useRef<HTMLDivElement | null>(null);
   const workflowWorkspaceRef = useRef<HTMLDivElement | null>(null);
   const triageSectionRef = useRef<HTMLDivElement | null>(null);
-  const quickVinInputRef = useRef<HTMLInputElement | null>(null);
+  const quickVinInputRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Daily workflow triage & inspector states
   const [triageFilter, setTriageFilter] = useState<"ALL" | "ACTION" | "RENEWAL_30">("ALL");
@@ -562,6 +564,8 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
   const [copiedCsvAccountId, setCopiedCsvAccountId] = useState<string | null>(null);
   const [conditionalCommitments, setConditionalCommitments] = useState<Record<string, boolean>>({});
   const [messyTestSummary, setMessyTestSummary] = useState<string>("");
+  const [isAccountTrailExpanded, setIsAccountTrailExpanded] = useState<boolean>(false);
+  const [dealDeskSpotlight, setDealDeskSpotlight] = useState<"none" | "scrub" | "ams">("none");
 
   const openPricingWithTelemetry = useCallback(
     (
@@ -1318,7 +1322,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
 
   const handleExportUnderwriterPacket = (
     account: ClientAccount,
-    source: "account_card" | "underwriter_tab"
+    source: "account_card" | "underwriter_tab" | "hero_sample_strip"
   ) => {
     const accountVins =
       importedAccountVins[account.id] ||
@@ -1505,10 +1509,15 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     `);
     packetWindow.document.close();
 
-    if (!isPaidActive) {
+    if (!isPaidActive && source !== "hero_sample_strip") {
       setTimeout(() => {
         setIsPricingOpen(true);
       }, 600);
+    } else if (!isPaidActive && source === "hero_sample_strip") {
+      setDealDeskSpotlight("ams");
+      setTimeout(() => {
+        workflowWorkspaceRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 150);
     }
   };
 
@@ -1739,6 +1748,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     SAMPLE_ACCOUNT_VINS["vanguard-freight"];
 
   const parsedVinList = parseVinBatch(rawVinInput);
+  const parsedQuickVinList = parseVinBatch(quickVinInput);
 
   const handleOpenIntegrationModal = (clientId: string, clientName: string) => {
     trackAction("broker", "sync_fleetio_modal_opened", {
@@ -2099,7 +2109,7 @@ ${displayBrokerageName}`
       </div>
 
       {/* BEFORE / AFTER PROOF & 30-DAY CREDIT-APPLIED PILOT STRIP */}
-      <div className="mb-6 rounded-2xl bg-gradient-to-r from-slate-900 via-[#0B1424] to-amber-950/25 border border-amber-500/40 p-5 shadow-xl space-y-4">
+      <div className="mb-5 rounded-2xl bg-gradient-to-r from-slate-900 via-[#0B1424] to-amber-950/25 border border-amber-500/40 p-5 shadow-xl space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-800/90 pb-3.5">
           <div>
             <div className="flex flex-wrap items-center gap-2">
@@ -2107,14 +2117,14 @@ ${displayBrokerageName}`
                 First-10-Seconds Proof · Zero Manual Re-Keying
               </span>
               <span className="px-2 py-0.5 rounded bg-slate-950 text-cyan-300 border border-cyan-500/30 text-[10px] font-mono">
-                AMS / ACORD 125 &amp; 127 Supplement Ready
+                AMS / ACORD 125 &amp; 127 Supplement Ready Below ↓
               </span>
             </div>
             <h2 className="text-base sm:text-lg font-extrabold text-white font-mono mt-1">
               Drop In a Messy Schedule or Loss Run — Get an AMS Cover Note &amp; Carrier Supplement
             </h2>
             <p className="text-[11px] font-mono text-slate-400 mt-1">
-              Built to attach alongside ACORD 125/127/132 &amp; loss runs (Applied Epic / AMS360 copy-ready). E&amp;O-clean wording frames all outputs as supporting underwriting evidence.
+              Test the live VIN schedule scrubber &amp; AMS supplement builder directly below (no pop-up modal blocking the workspace).
             </p>
           </div>
           <div className="flex flex-col items-stretch sm:items-end gap-1.5 font-mono text-xs shrink-0">
@@ -2122,20 +2132,24 @@ ${displayBrokerageName}`
               <button
                 type="button"
                 onClick={() => {
-                  setRawVinInput(MESSY_LOSS_RUN_SAMPLE);
-                  setScrubAccountName("Mid-Term Endorsement & Loss-Run Test");
-                  setMessyTestSummary(
-                    "Loaded raw loss-run + mid-term swap rows: 4 raw lines → 3 unique 17-char VINs extracted (1 duplicate auto-merged)."
+                  setQuickVinInput(MESSY_LOSS_RUN_SAMPLE);
+                  setQuickScrubNote(
+                    "✓ Loaded 4 noisy loss-run & mid-term swap rows → 3 unique 17-char VINs extracted (1 duplicate auto-merged). Click 'Scrub VINs' or test Copy AMS Note on the right."
                   );
-                  setIsVinScrubModalOpen(true);
+                  setDealDeskSpotlight("scrub");
                   void trackAction("broker", "broker_messy_parser_tested", {
                     is_high_intent: true,
+                    source: "hero_inline_deal_desk",
                     brokerage_name: displayBrokerageName,
                   });
+                  workflowWorkspaceRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  setTimeout(() => {
+                    quickVinInputRef.current?.focus({ preventScroll: true });
+                  }, 350);
                 }}
                 className="px-3 py-2 rounded-lg bg-slate-950 hover:bg-slate-800 text-emerald-300 border border-emerald-500/50 font-bold cursor-pointer transition whitespace-nowrap"
               >
-                Test Messy Loss-Run Parser
+                Test Messy Loss-Run Inline ↓
               </button>
               <button
                 type="button"
@@ -2157,7 +2171,7 @@ ${displayBrokerageName}`
                       hasNuclearRecall: true,
                       renewalDays: 24,
                     },
-                    "account_card"
+                    "hero_sample_strip"
                   );
                 }}
                 className="px-3.5 py-2 rounded-lg bg-slate-950 hover:bg-slate-800 text-cyan-300 border border-cyan-500/50 font-bold cursor-pointer transition whitespace-nowrap"
@@ -2186,26 +2200,486 @@ ${displayBrokerageName}`
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 font-mono text-xs">
-          <div className="rounded-xl bg-rose-950/20 border border-rose-500/30 p-3.5 space-y-1">
-            <div className="text-[10px] font-bold uppercase text-rose-300">1 · AMS &amp; CSR Friction Solved</div>
+          <button
+            type="button"
+            onClick={() => {
+              setDealDeskSpotlight("ams");
+              workflowWorkspaceRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+            }}
+            className="text-left rounded-xl bg-rose-950/20 hover:bg-rose-950/35 border border-rose-500/30 hover:border-rose-400/60 p-3.5 space-y-1 transition cursor-pointer"
+          >
+            <div className="text-[10px] font-bold uppercase text-rose-300 flex items-center justify-between">
+              <span>1 · AMS &amp; CSR Friction Solved</span>
+              <span className="text-rose-200/80">Try Below ↓</span>
+            </div>
             <p className="text-slate-300 leading-snug">
               No manual re-typing into Applied Epic or AMS360: 1-click <strong>Copy AMS Submission Note</strong> + <strong>AMS CSV</strong> + printable ACORD 125/127 supplement.
             </p>
-          </div>
-          <div className="rounded-xl bg-sky-950/25 border border-sky-500/35 p-3.5 space-y-1">
-            <div className="text-[10px] font-bold uppercase text-sky-300">2 · Insured Shop Delay Fallback</div>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setDealDeskSpotlight("ams");
+              workflowWorkspaceRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+            }}
+            className="text-left rounded-xl bg-sky-950/25 hover:bg-sky-950/40 border border-sky-500/35 hover:border-sky-400/60 p-3.5 space-y-1 transition cursor-pointer"
+          >
+            <div className="text-[10px] font-bold uppercase text-sky-300 flex items-center justify-between">
+              <span>2 · Insured Shop Delay Fallback</span>
+              <span className="text-sky-200/80">Try Below ↓</span>
+            </div>
             <p className="text-slate-200 leading-snug">
               When fleets stall on repairs days before bind, toggle a <strong>14-Day Conditional Pre-Bind Commitment</strong> so underwriters see a documented remediation plan instead of radio silence.
             </p>
-          </div>
-          <div className="rounded-xl bg-emerald-950/20 border border-emerald-500/35 p-3.5 space-y-1">
-            <div className="text-[10px] font-bold uppercase text-emerald-300">3 · E&amp;O-Clean &amp; Messy-File Ready</div>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setQuickVinInput(MESSY_LOSS_RUN_SAMPLE);
+              setQuickScrubNote(
+                "✓ Loaded 4 noisy loss-run & mid-term swap rows → 3 unique 17-char VINs extracted (1 duplicate auto-merged)."
+              );
+              setDealDeskSpotlight("scrub");
+              workflowWorkspaceRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+            }}
+            className="text-left rounded-xl bg-emerald-950/20 hover:bg-emerald-950/35 border border-emerald-500/35 hover:border-emerald-400/60 p-3.5 space-y-1 transition cursor-pointer"
+          >
+            <div className="text-[10px] font-bold uppercase text-emerald-300 flex items-center justify-between">
+              <span>3 · E&amp;O-Clean &amp; Messy-File Ready</span>
+              <span className="text-emerald-200/80">Load Sample ↓</span>
+            </div>
             <p className="text-slate-100 leading-snug">
               Extracts &amp; deduplicates VINs from ugly loss runs or mid-term swaps, and frames all scores as <strong>supporting underwriting evidence</strong> (never guaranteed carrier discounts).
             </p>
-          </div>
+          </button>
         </div>
       </div>
+
+      {/* ABOVE-THE-FOLD 2-COLUMN DEAL DESK: SCRUB VIN SCHEDULE + AMS & CARRIER SUBMISSION SUPPLEMENT */}
+      {inspectedAccount && (
+        <div
+          ref={workflowWorkspaceRef}
+          className="mb-6 bg-[#0A101D] border border-cyan-500/50 rounded-2xl p-5 sm:p-6 space-y-5 scroll-mt-24 shadow-2xl"
+        >
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-800 pb-4">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="px-2 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/40 text-[10px] font-mono text-cyan-300 uppercase tracking-wider font-bold">
+                  LIVE SUBMISSION DEAL DESK
+                </span>
+                <span className="text-[11px] font-mono text-slate-300 uppercase tracking-wider font-semibold">
+                  {inspectedAccount.remediationStage || "Custody Monitoring Active"}
+                </span>
+                {clientAccounts.length > 1 && (
+                  <div className="inline-flex items-center gap-1.5 font-mono text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const idx = clientAccounts.findIndex((a) => a.id === inspectedAccount.id);
+                        const prevIdx =
+                          idx <= 0 ? clientAccounts.length - 1 : idx - 1;
+                        setInspectedClientId(clientAccounts[prevIdx].id);
+                      }}
+                      className="px-2.5 py-0.5 rounded bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-700 font-bold transition cursor-pointer"
+                    >
+                      ← Prev Account
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const idx = clientAccounts.findIndex((a) => a.id === inspectedAccount.id);
+                        const nextIdx =
+                          idx < 0 || idx >= clientAccounts.length - 1 ? 0 : idx + 1;
+                        setInspectedClientId(clientAccounts[nextIdx].id);
+                      }}
+                      className="px-2.5 py-0.5 rounded bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-700 font-bold transition cursor-pointer"
+                    >
+                      Next Account →
+                    </button>
+                  </div>
+                )}
+              </div>
+              <h2 className="text-xl font-bold text-white mt-1.5">
+                {inspectedAccount.name}{" "}
+                <span className="text-xs font-mono font-normal text-slate-400">
+                  · Renewal in {inspectedAccount.renewalDays ?? 30} days · {inspectedAccount.openRecalls} Open Recall(s)
+                  {(inspectedAccount.oldestOpenDefectDays ?? 0) > 0
+                    ? ` · Oldest defect open ${inspectedAccount.oldestOpenDefectDays}d`
+                    : ""}
+                </span>
+              </h2>
+              <p className="text-xs font-mono text-amber-300/90 mt-1">
+                Why This Account Matters at Renewal:{" "}
+                {inspectedAccount.openRecalls > 0
+                  ? `${inspectedAccount.openRecalls} open recall(s) ($${(inspectedAccount.financialExposureUsd || 0).toLocaleString()} est. exposure) need closeout proof or a 14-day pre-bind schedule before carrier review.`
+                  : "Verified clean custody posture—ready to package alongside ACORD 125/127 for underwriting review."}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleAuditClient(inspectedAccount.name, "account_card")}
+                className="px-3.5 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold transition cursor-pointer whitespace-nowrap"
+              >
+                Open Fleet Custody View →
+              </button>
+            </div>
+          </div>
+
+          {/* PRIMARY 2-COLUMN WORKSPACE: SCRUB VIN SCHEDULE (LEFT) + AMS & CARRIER SUPPLEMENT (RIGHT) */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* LEFT: SCRUB VIN CUSTODY SCHEDULE */}
+            <div
+              onClick={() => {
+                if (dealDeskSpotlight === "scrub") setDealDeskSpotlight("none");
+              }}
+              className={`lg:col-span-7 rounded-xl p-4 bg-slate-950/65 border transition space-y-3 ${
+                dealDeskSpotlight === "scrub"
+                  ? "border-emerald-400 ring-2 ring-emerald-400/40"
+                  : "border-slate-800/90"
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-mono font-bold text-white uppercase flex items-center gap-1.5">
+                  <ClipboardList className="w-4 h-4 text-cyan-400" />
+                  Scrub VIN Custody Schedule
+                </h3>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickVinInput(MESSY_LOSS_RUN_SAMPLE);
+                      setQuickScrubNote(
+                        "✓ Extracted 3 unique 17-char VINs from 4 noisy loss-run & swap lines (1 duplicate merged)."
+                      );
+                      void trackAction("broker", "broker_messy_parser_tested", {
+                        is_high_intent: true,
+                        source: "inline_schedule_pill",
+                        brokerage_name: displayBrokerageName,
+                      });
+                    }}
+                    className="text-[11px] font-mono font-bold text-emerald-300 hover:text-emerald-200 bg-emerald-950/60 border border-emerald-500/40 px-2.5 py-1 rounded-md cursor-pointer transition"
+                  >
+                    + Load Messy Loss-Run Sample
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsScheduleImportOpen(true)}
+                    className="text-[11px] font-mono font-bold text-sky-300 hover:text-sky-200 bg-sky-950/70 border border-sky-500/40 px-2.5 py-1 rounded-md cursor-pointer transition flex items-center gap-1"
+                  >
+                    <Upload className="w-3 h-3 text-sky-400" /> Import ACORD 127 / Diff
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-slate-800 bg-slate-950/90 divide-y divide-slate-800/80 text-xs font-mono">
+                {inspectedSampleVins.map((row) => (
+                  <div key={row.vin} className="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <p className="text-white font-bold">
+                        {formatExportVin(row.vin, isPaidActive)}{" "}
+                        <span className="text-slate-400 font-normal">· {row.unit}</span>
+                      </p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        {row.recall}
+                        {row.status === "OPEN" && (row.daysOpen ?? 0) > 0
+                          ? ` • Open ${row.daysOpen}d (Stale Escalation)`
+                          : ""}
+                      </p>
+                    </div>
+                    <span
+                      className={`px-2.5 py-1 rounded text-[10px] font-bold shrink-0 ${
+                        row.status === "OPEN"
+                          ? "bg-red-950 text-red-300 border border-red-700/70"
+                          : "bg-emerald-950 text-emerald-300 border border-emerald-700/70"
+                      }`}
+                    >
+                      {row.status} · {row.severity}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              <form onSubmit={handleQuickAccountScrub} className="space-y-2 pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+                  <span className="text-slate-400">
+                    Paste raw loss-run lines, mid-term swaps, or ACORD 127 VINs (up to 5 free in preview):
+                  </span>
+                  {quickVinInput.trim().length > 0 && (
+                    <span className="text-emerald-400 font-bold">
+                      {parsedQuickVinList.length} unique 17-char VIN(s) detected
+                    </span>
+                  )}
+                </div>
+                <textarea
+                  ref={quickVinInputRef}
+                  rows={3}
+                  value={quickVinInput}
+                  onChange={(e) => setQuickVinInput(e.target.value)}
+                  placeholder={
+                    isPaidActive
+                      ? "Paste raw loss-run rows, mid-term vehicle swaps, or 17-char VINs..."
+                      : "Paste up to 5 VINs or click '+ Load Messy Loss-Run Sample' above..."
+                  }
+                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-slate-500 focus:border-cyan-400 outline-none"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  {quickVinInput.trim().length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuickVinInput("");
+                        setQuickScrubNote("");
+                      }}
+                      className="text-[11px] font-mono text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      Clear Input
+                    </button>
+                  ) : (
+                    <span className="text-[10px] font-mono text-slate-500">
+                      Auto-strips claim numbers, policy headers &amp; duplicate VINs
+                    </span>
+                  )}
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-mono font-bold transition cursor-pointer whitespace-nowrap"
+                  >
+                    Scrub VINs &amp; Preview PDF →
+                  </button>
+                </div>
+              </form>
+              {quickScrubNote && (
+                <div className="rounded-lg bg-cyan-950/40 border border-cyan-500/40 px-3 py-2 text-[11px] font-mono text-cyan-200">
+                  {quickScrubNote}
+                </div>
+              )}
+            </div>
+
+            {/* RIGHT: AMS & CARRIER SUBMISSION SUPPLEMENT */}
+            <div
+              onClick={() => {
+                if (dealDeskSpotlight === "ams") setDealDeskSpotlight("none");
+              }}
+              className={`lg:col-span-5 bg-slate-950/85 border rounded-xl p-5 flex flex-col justify-between space-y-4 transition ${
+                dealDeskSpotlight === "ams"
+                  ? "border-cyan-400 ring-2 ring-cyan-400/40"
+                  : "border-slate-800"
+              }`}
+            >
+              <div className="space-y-3 font-mono">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-emerald-400 uppercase tracking-wider">
+                    AMS &amp; Carrier Submission Supplement
+                  </span>
+                  <span className="text-[11px] text-slate-400">
+                    Index {inspectedAccount.safetyScore}/100
+                  </span>
+                </div>
+
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  Attach directly alongside <strong>ACORD 125 / 127 / 132 &amp; loss runs</strong> without CSR re-keying—bundles{" "}
+                  <strong className="text-white">{inspectedAccount.clearedRecalls} cleared</strong> vs.{" "}
+                  <strong className="text-red-300">{inspectedAccount.openRecalls} open</strong> VINs plus AMS copy-paste notes (supporting underwriting evidence; carrier credits subject to filing).
+                </p>
+
+                {inspectedAccount.openRecalls > 0 && (
+                  <div className="p-3 rounded-lg bg-sky-950/30 border border-sky-500/40 space-y-1.5 text-[11px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-sky-300">
+                        Insured Shop Delay? Log Pre-Bind Schedule
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleConditionalCommitment(inspectedAccount)}
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold border cursor-pointer transition ${
+                          conditionalCommitments[inspectedAccount.id]
+                            ? "bg-emerald-500/20 text-emerald-300 border-emerald-400/60"
+                            : "bg-slate-900 hover:bg-slate-800 text-amber-300 border-amber-500/50"
+                        }`}
+                      >
+                        {conditionalCommitments[inspectedAccount.id]
+                          ? "✓ 14d Commitment Attached"
+                          : "+ Attach 14d Shop Commitment"}
+                      </button>
+                    </div>
+                    <p className="text-slate-300 text-[10px] leading-snug">
+                      Stamps a 14-day conditional dealer/shop remediation window into the packet &amp; AMS note so marketing isn&apos;t stalled waiting on shop bays.
+                    </p>
+                  </div>
+                )}
+
+                <div className="p-3 rounded-lg bg-slate-900 border border-slate-800 space-y-1.5 text-[11px]">
+                  <div className="text-[10px] uppercase text-slate-400 font-bold">
+                    Ready for Applied Epic / AMS360 / Carrier Portal:
+                  </div>
+                  <div className="text-slate-300">• ACORD 125/127 VIN recall &amp; closeout supplement PDF</div>
+                  <div className="text-slate-300">• 1-click AMS / underwriter email cover-note summary</div>
+                  <div className="text-slate-300">• E&amp;O-clean loss-control evidence posture</div>
+                  <div className="flex justify-between pt-1.5 border-t border-slate-800 gap-2">
+                    <span className="text-slate-400 shrink-0">File Posture:</span>
+                    <span className="text-cyan-300 font-bold text-right">
+                      {conditionalCommitments[inspectedAccount.id]
+                        ? "14d Conditional Pre-Bind Schedule"
+                        : inspectedAccount.underwriterDiscount || "Standard Underwriting Review"}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Renewal Window:</span>
+                    <span className="text-amber-300 font-bold">
+                      {inspectedAccount.renewalDays ?? 30} Days Remaining
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2 pt-2 border-t border-slate-800/80 font-mono">
+                <button
+                  type="button"
+                  onClick={() => handleExportUnderwriterPacket(inspectedAccount, "underwriter_tab")}
+                  className="w-full py-2.5 px-4 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition shadow-lg shadow-emerald-950/40"
+                >
+                  <FolderCheck className="w-4 h-4" />{" "}
+                  {isPaidActive
+                    ? "Export ACORD Supplement Packet PDF ↗"
+                    : "Preview Supplement Packet (Watermarked) ↗"}
+                </button>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleCopyAmsCoverNote(inspectedAccount)}
+                    className="py-2 px-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-cyan-500/40 text-cyan-300 text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition"
+                    title="Copy structured narrative for Applied Epic, AMS360, or underwriter submission email"
+                  >
+                    {copiedAmsAccountId === inspectedAccount.id ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-400" /> AMS Note Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5 text-cyan-400" /> Copy AMS Note
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadAmsCsv(inspectedAccount)}
+                    className="py-2 px-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition"
+                    title="Download normalized VIN custody CSV for agency management system attachment"
+                  >
+                    {copiedCsvAccountId === inspectedAccount.id ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-400" /> CSV Downloaded
+                      </>
+                    ) : (
+                      <>
+                        <FileText className="w-3.5 h-3.5 text-emerald-400" /> Export AMS CSV
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {!isPaidActive && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openPricingWithTelemetry("broker_packet_card_checkout", {
+                        planId: "broker",
+                        planName: "Brokerage Practice",
+                        price: "$995",
+                        startCheckoutSession: true,
+                      })
+                    }
+                    className="w-full py-2 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition"
+                  >
+                    Activate Brokerage Practice ($995/mo) →
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => handleOneClickEscalationDispatch(inspectedAccount, "copy")}
+                  className="w-full py-1.5 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition"
+                >
+                  {copiedAccountId === inspectedAccount.id ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-400" /> Copied Client Escalation
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5 text-cyan-400" /> Copy Client Escalation Draft
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* COMPACT 4-LINK SUMMARY + COLLAPSIBLE ACCOUNT CUSTODY TRAIL */}
+          <div className="pt-2 border-t border-slate-800/80 space-y-3">
+            <CustodyChainWrapper
+              sealLabel={`RENEWAL ${inspectedAccount.renewalDays ?? 30}D · ${inspectedAccount.totalVins} VINS`}
+              completeness={getAccountCustodyCompleteness(inspectedAccount)}
+            />
+
+            <div className="rounded-xl bg-slate-950/75 border border-slate-800/90 px-4 py-3">
+              <button
+                type="button"
+                onClick={() => setIsAccountTrailExpanded((prev) => !prev)}
+                className="w-full flex flex-wrap items-center justify-between gap-2 font-mono text-xs cursor-pointer text-left"
+              >
+                <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-300 flex items-center gap-1.5">
+                  {isAccountTrailExpanded ? (
+                    <ChevronUp className="w-3.5 h-3.5 text-cyan-400" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5 text-cyan-400" />
+                  )}
+                  {isAccountTrailExpanded
+                    ? "Hide 4-Link Account Custody Trail"
+                    : "Inspect 4-Link Account Custody Trail (Notice → Exposure → Field Context → Closeout)"}
+                </span>
+                <span className="text-[10px] text-slate-400">
+                  Est. Exposure: ${(inspectedAccount.financialExposureUsd || 0).toLocaleString()} · Custody Index: {inspectedAccount.safetyScore}/100
+                </span>
+              </button>
+
+              {isAccountTrailExpanded && (
+                <div className="mt-3 space-y-2.5 border-l-2 border-slate-800 ml-2 pl-4">
+                  {buildBrokerAccountCustodyTrail(inspectedAccount, inspectedSampleVins).map((stage) => (
+                    <div
+                      key={stage.id}
+                      className="relative bg-slate-900/85 border border-slate-800 rounded-lg p-3"
+                    >
+                      <span
+                        className={`absolute -left-[23px] top-3.5 w-2.5 h-2.5 rounded-full border-2 border-[#0A101D] ${
+                          stage.tone === "emerald"
+                            ? "bg-emerald-400"
+                            : stage.tone === "sky"
+                            ? "bg-sky-400"
+                            : "bg-amber-400"
+                        }`}
+                      />
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-slate-400">
+                        <span>
+                          {stage.stageLabel} • {stage.timestamp}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-800 text-cyan-300">
+                          {stage.source}
+                        </span>
+                      </div>
+                      <div className="text-xs font-bold text-white mt-1">{stage.title}</div>
+                      <p className="text-[11px] text-slate-400 mt-0.5 leading-relaxed">
+                        {stage.detail}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* SECTION 2: 4-LINK CHAIN OF CUSTODY & WHY IT MATTERS */}
       <div className="mb-6 rounded-2xl bg-[#070D19] border border-cyan-500/40 p-5 space-y-4 shadow-xl">
@@ -2634,348 +3108,6 @@ ${displayBrokerageName}`
         </div>
       </div>
 
-      {/* FOCUSED 2-COLUMN ACCOUNT DRILL-DOWN (STEPS 2 & 3 + CHAIN OF CUSTODY) */}
-      {inspectedAccount && (
-        <div
-          ref={workflowWorkspaceRef}
-          className="mb-8 bg-[#0A101D] border border-cyan-500/40 rounded-2xl p-6 space-y-5 scroll-mt-28 shadow-2xl"
-        >
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-800 pb-4">
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[11px] font-mono text-cyan-400 uppercase tracking-wider font-bold">
-                  IMMUTABLE CHAIN OF CUSTODY · {inspectedAccount.remediationStage || "Custody Monitoring Active"}
-                </span>
-                {clientAccounts.length > 1 && (
-                  <div className="inline-flex items-center gap-1.5 font-mono text-[11px]">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const idx = clientAccounts.findIndex((a) => a.id === inspectedAccount.id);
-                        const prevIdx =
-                          idx <= 0 ? clientAccounts.length - 1 : idx - 1;
-                        setInspectedClientId(clientAccounts[prevIdx].id);
-                      }}
-                      className="px-2.5 py-0.5 rounded bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-700 font-bold transition cursor-pointer"
-                    >
-                      ← Prev Account
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const idx = clientAccounts.findIndex((a) => a.id === inspectedAccount.id);
-                        const nextIdx =
-                          idx < 0 || idx >= clientAccounts.length - 1 ? 0 : idx + 1;
-                        setInspectedClientId(clientAccounts[nextIdx].id);
-                      }}
-                      className="px-2.5 py-0.5 rounded bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-slate-700 font-bold transition cursor-pointer"
-                    >
-                      Next Account →
-                    </button>
-                  </div>
-                )}
-              </div>
-              <h2 className="text-xl font-bold text-white mt-1">
-                {inspectedAccount.name}{" "}
-                <span className="text-xs font-mono font-normal text-slate-400">
-                  · Renewal in {inspectedAccount.renewalDays ?? 30} days · {inspectedAccount.openRecalls} Open Recall(s)
-                  {(inspectedAccount.oldestOpenDefectDays ?? 0) > 0
-                    ? ` · Oldest defect open ${inspectedAccount.oldestOpenDefectDays}d`
-                    : ""}
-                </span>
-              </h2>
-              <p className="text-xs font-mono text-amber-300/90 mt-1">
-                Why This Account Matters at Renewal:{" "}
-                {inspectedAccount.openRecalls > 0
-                  ? `${inspectedAccount.openRecalls} open recall(s) ($${(inspectedAccount.financialExposureUsd || 0).toLocaleString()} est. exposure) need closeout proof before renewal/BOR carrier review.`
-                  : "Verified clean custody posture—ready to package for underwriting and loss-control credit defense."}
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => handleAuditClient(inspectedAccount.name, "account_card")}
-                className="px-3.5 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold transition cursor-pointer"
-              >
-                Open Fleet Custody View →
-              </button>
-            </div>
-          </div>
-
-          <CustodyChainWrapper
-            sealLabel={`RENEWAL ${inspectedAccount.renewalDays ?? 30}D · ${inspectedAccount.totalVins} VINS`}
-            completeness={getAccountCustodyCompleteness(inspectedAccount)}
-          />
-
-          {/* ACCOUNT CHAIN-OF-CUSTODY TIMELINE (RENEWAL & UNDERWRITER PROOF) */}
-          <div className="rounded-xl bg-slate-950/75 border border-slate-800/90 p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">
-                4-Link Account Custody Trail (Notice → Exposure → Field Context → Closeout)
-              </span>
-              <span className="text-[10px] text-slate-400">
-                Est. Exposure: ${(inspectedAccount.financialExposureUsd || 0).toLocaleString()} · Custody Score: {inspectedAccount.safetyScore}/100
-              </span>
-            </div>
-            <div className="space-y-2.5 border-l-2 border-slate-800 ml-2 pl-4">
-              {buildBrokerAccountCustodyTrail(inspectedAccount, inspectedSampleVins).map((stage) => (
-                <div
-                  key={stage.id}
-                  className="relative bg-slate-900/85 border border-slate-800 rounded-lg p-3"
-                >
-                  <span
-                    className={`absolute -left-[23px] top-3.5 w-2.5 h-2.5 rounded-full border-2 border-[#0A101D] ${
-                      stage.tone === "emerald"
-                        ? "bg-emerald-400"
-                        : stage.tone === "sky"
-                        ? "bg-sky-400"
-                        : "bg-amber-400"
-                    }`}
-                  />
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-slate-400">
-                    <span>
-                      {stage.stageLabel} • {stage.timestamp}
-                    </span>
-                    <span className="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-800 text-cyan-300">
-                      {stage.source}
-                    </span>
-                  </div>
-                  <div className="text-xs font-bold text-white mt-1">{stage.title}</div>
-                  <p className="text-[11px] text-slate-400 mt-0.5 leading-relaxed">
-                    {stage.detail}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* LEFT: SCHEDULE SCRUB & SAMPLE VIN STATUS (STEP 2) */}
-            <div className="lg:col-span-7 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-xs font-mono font-bold text-white uppercase flex items-center gap-1.5">
-                  <ClipboardList className="w-4 h-4 text-cyan-400" />
-                  Scrub VIN Custody Schedule
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setIsScheduleImportOpen(true)}
-                  className="text-[11px] font-mono font-bold text-sky-300 hover:text-sky-200 bg-sky-950/70 border border-sky-500/40 px-2.5 py-1 rounded-md cursor-pointer transition flex items-center gap-1"
-                >
-                  <Upload className="w-3 h-3 text-sky-400" /> Import / Mid-Term Diff Schedule
-                </button>
-              </div>
-
-              <div className="rounded-lg border border-slate-800 bg-slate-950/80 divide-y divide-slate-800/80 text-xs font-mono">
-                {inspectedSampleVins.map((row) => (
-                  <div key={row.vin} className="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div>
-                      <p className="text-white font-bold">
-                        {formatExportVin(row.vin, isPaidActive)}{" "}
-                        <span className="text-slate-400 font-normal">· {row.unit}</span>
-                      </p>
-                      <p className="text-[11px] text-slate-400 mt-0.5">
-                        {row.recall}
-                        {row.status === "OPEN" && (row.daysOpen ?? 0) > 0
-                          ? ` • Open ${row.daysOpen}d (Stale Escalation)`
-                          : ""}
-                      </p>
-                    </div>
-                    <span
-                      className={`px-2.5 py-1 rounded text-[10px] font-bold shrink-0 ${
-                        row.status === "OPEN"
-                          ? "bg-red-950 text-red-300 border border-red-700/70"
-                          : "bg-emerald-950 text-emerald-300 border border-emerald-700/70"
-                      }`}
-                    >
-                      {row.status} · {row.severity}
-                    </span>
-                  </div>
-                ))}
-              </div>
-
-              <p className="text-[11px] text-slate-400 font-mono">
-                Scrub renewal, submission, or ACORD 127 VINs to separate open recalls from verified closeouts (up to 5 VINs in free preview; full roster &amp; diff sync on paid plans).
-              </p>
-              <form onSubmit={handleQuickAccountScrub} className="flex flex-col sm:flex-row gap-2 pt-1">
-                <input
-                  ref={quickVinInputRef}
-                  type="text"
-                  value={quickVinInput}
-                  onChange={(e) => setQuickVinInput(e.target.value.toUpperCase())}
-                  placeholder={
-                    isPaidActive
-                      ? "Paste additional VIN(s) to scrub for this account..."
-                      : "Paste up to 5 VINs for a free preview..."
-                  }
-                  className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-slate-500 focus:border-cyan-400 outline-none"
-                />
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-mono font-bold transition cursor-pointer whitespace-nowrap"
-                >
-                  Scrub VINs →
-                </button>
-              </form>
-              {quickScrubNote && (
-                <p className="text-[11px] font-mono text-cyan-300">{quickScrubNote}</p>
-              )}
-            </div>
-
-            {/* RIGHT: DEDICATED UNDERWRITER SUBMISSION & AMS BINDER SUPPLEMENT (STEP 3) */}
-            <div className="lg:col-span-5 bg-slate-950/80 border border-slate-800 rounded-xl p-5 flex flex-col justify-between space-y-4">
-              <div className="space-y-3 font-mono">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-emerald-400 uppercase tracking-wider">
-                    AMS &amp; Carrier Submission Supplement
-                  </span>
-                  <span className="text-[11px] text-slate-400">
-                    Index {inspectedAccount.safetyScore}/100
-                  </span>
-                </div>
-
-                <p className="text-xs text-slate-300 leading-relaxed">
-                  Attach directly alongside <strong>ACORD 125 / 127 / 132 &amp; loss runs</strong> without CSR re-keying—bundles{" "}
-                  <strong className="text-white">{inspectedAccount.clearedRecalls} cleared</strong> vs.{" "}
-                  <strong className="text-red-300">{inspectedAccount.openRecalls} open</strong> VINs plus AMS copy-paste notes (supporting underwriting evidence; carrier credits subject to filing).
-                </p>
-
-                {inspectedAccount.openRecalls > 0 && (
-                  <div className="p-3 rounded-lg bg-sky-950/30 border border-sky-500/40 space-y-1.5 text-[11px]">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-bold text-sky-300">
-                        Insured Shop Delay? Log Pre-Bind Schedule
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleToggleConditionalCommitment(inspectedAccount)}
-                        className={`px-2 py-0.5 rounded text-[10px] font-bold border cursor-pointer transition ${
-                          conditionalCommitments[inspectedAccount.id]
-                            ? "bg-emerald-500/20 text-emerald-300 border-emerald-400/60"
-                            : "bg-slate-900 hover:bg-slate-800 text-amber-300 border-amber-500/50"
-                        }`}
-                      >
-                        {conditionalCommitments[inspectedAccount.id]
-                          ? "✓ 14d Commitment Attached"
-                          : "+ Attach 14d Shop Commitment"}
-                      </button>
-                    </div>
-                    <p className="text-slate-300 text-[10px] leading-snug">
-                      Stamps a 14-day conditional dealer/shop remediation window into the packet &amp; AMS note so marketing isn&apos;t stalled waiting on shop bays.
-                    </p>
-                  </div>
-                )}
-
-                <div className="p-3 rounded-lg bg-slate-900 border border-slate-800 space-y-1.5 text-[11px]">
-                  <div className="text-[10px] uppercase text-slate-400 font-bold">
-                    Ready for Applied Epic / AMS360 / Carrier Portal:
-                  </div>
-                  <div className="text-slate-300">• ACORD 125/127 VIN recall &amp; closeout supplement PDF</div>
-                  <div className="text-slate-300">• 1-click AMS / underwriter email cover-note summary</div>
-                  <div className="text-slate-300">• E&amp;O-clean loss-control evidence posture</div>
-                  <div className="flex justify-between pt-1.5 border-t border-slate-800 gap-2">
-                    <span className="text-slate-400 shrink-0">File Posture:</span>
-                    <span className="text-cyan-300 font-bold text-right">
-                      {conditionalCommitments[inspectedAccount.id]
-                        ? "14d Conditional Pre-Bind Schedule"
-                        : inspectedAccount.underwriterDiscount || "Standard Underwriting Review"}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Renewal Window:</span>
-                    <span className="text-amber-300 font-bold">
-                      {inspectedAccount.renewalDays ?? 30} Days Remaining
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-2 pt-2 border-t border-slate-800/80 font-mono">
-                <button
-                  type="button"
-                  onClick={() => handleExportUnderwriterPacket(inspectedAccount, "underwriter_tab")}
-                  className="w-full py-2.5 px-4 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition shadow-lg shadow-emerald-950/40"
-                >
-                  <FolderCheck className="w-4 h-4" />{" "}
-                  {isPaidActive
-                    ? "Export ACORD Supplement Packet PDF ↗"
-                    : "Preview Supplement Packet (Watermarked) ↗"}
-                </button>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleCopyAmsCoverNote(inspectedAccount)}
-                    className="py-2 px-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-cyan-500/40 text-cyan-300 text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition"
-                    title="Copy structured narrative for Applied Epic, AMS360, or underwriter submission email"
-                  >
-                    {copiedAmsAccountId === inspectedAccount.id ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-emerald-400" /> AMS Note Copied
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5 text-cyan-400" /> Copy AMS Note
-                      </>
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleDownloadAmsCsv(inspectedAccount)}
-                    className="py-2 px-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition"
-                    title="Download normalized VIN custody CSV for agency management system attachment"
-                  >
-                    {copiedCsvAccountId === inspectedAccount.id ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-emerald-400" /> CSV Downloaded
-                      </>
-                    ) : (
-                      <>
-                        <FileText className="w-3.5 h-3.5 text-emerald-400" /> Export AMS CSV
-                      </>
-                    )}
-                  </button>
-                </div>
-
-                {!isPaidActive && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      openPricingWithTelemetry("broker_packet_card_checkout", {
-                        planId: "broker",
-                        planName: "Brokerage Practice",
-                        price: "$995",
-                        startCheckoutSession: true,
-                      })
-                    }
-                    className="w-full py-2 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition"
-                  >
-                    Activate Brokerage Practice ($995/mo) →
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => handleOneClickEscalationDispatch(inspectedAccount, "copy")}
-                  className="w-full py-1.5 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition"
-                >
-                  {copiedAccountId === inspectedAccount.id ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 text-emerald-400" /> Copied Client Escalation
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3.5 h-3.5 text-cyan-400" /> Copy Client Escalation Draft
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* CLIENT ACCOUNTS GRID WITH DAILY TRIAGE & RENEWAL FILTERS */}
       <div ref={triageSectionRef} className="mb-4 scroll-mt-28">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
@@ -3387,16 +3519,30 @@ ${displayBrokerageName}`
       {isVinScrubModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
           <div className="bg-slate-900 border border-emerald-500/50 rounded-xl max-w-lg w-full p-6 shadow-2xl">
-            <div className="flex justify-between items-center border-b border-slate-800 pb-3 mb-4">
+            <div className="flex justify-between items-center border-b border-slate-800 pb-3 mb-4 gap-2">
               <h3 className="text-base font-bold text-white flex items-center gap-2">
                 <Search className="w-4 h-4 text-emerald-400" /> Co-Branded VIN Custody Audit
               </h3>
-              <button
-                onClick={() => setIsVinScrubModalOpen(false)}
-                className="text-slate-400 hover:text-white cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickVinInput(rawVinInput);
+                    setIsVinScrubModalOpen(false);
+                    setDealDeskSpotlight("ams");
+                    workflowWorkspaceRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  }}
+                  className="text-[11px] font-mono text-cyan-300 hover:text-cyan-200 underline cursor-pointer"
+                >
+                  Use Inline AMS Builder ↑
+                </button>
+                <button
+                  onClick={() => setIsVinScrubModalOpen(false)}
+                  className="text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             <form onSubmit={handleRunInstantVinScrub} className="space-y-4 text-xs">
