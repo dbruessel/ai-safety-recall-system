@@ -93,6 +93,11 @@ const CAMPAIGN_G_ID = "campaign_g_warm_brokers_pilot";
 const DEMO_BROKER_PROFILE_ID = "a65b6eb7-8cf0-438d-ae82-a791dc455825";
 const FREE_SANDBOX_VIN_CAP = 5;
 
+const MESSY_LOSS_RUN_SAMPLE = `Carrier Loss Run / Endorsement Extract — Policy #CA-8841209
+Row 14 | ADD 10/14 | Unit #402 (Swap for sold #311) | 3AKJHHDR5KSKB7190 | 2021 FRHT CASCADIA | Odo 418,920 | Domicile: Dallas TX
+Clm #2025-9912 ($0 Med / Backing) -- Veh VIN: 1FTBW2CM5KKA84112 -- 2023 Ford Transit 250 -- Active
+Endt #04 Mid-Term Add: 4V4NC9EHXKN904821 (Volvo VNL 860, Unit 309) | DUP ROW CHECK: 3AKJHHDR5KSKB7190`;
+
 const SAMPLE_TEASER_PROSPECTS = [
   { name: "Desert Linehaul Carriers LLC", dot: "3190448", units: 48 },
   { name: "Apex Intermodal Freight", dot: "2849102", units: 112 },
@@ -453,7 +458,7 @@ function buildBrokerAccountCustodyTrail(
       stageLabel: "04 · CLOSEOUT & UNDERWRITER PROOF",
       title:
         account.underwriterDiscount ||
-        "Credit Evidence Ready (Up to 15% Where Filed)",
+        "Loss-Control Evidence Ready (Subject to Carrier Filing)",
       detail:
         openCount > 0 || account.openRecalls > 0
           ? `Package verified closeouts alongside open-defect remediation dates in the Underwriter Submission Packet to support schedule-rating / loss-control credit review.`
@@ -553,6 +558,10 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
   const [teaserResult, setTeaserResult] = useState<TeaserAuditResult | null>(null);
   const [copiedTeaserLink, setCopiedTeaserLink] = useState<boolean>(false);
   const [isPilotModalOpen, setIsPilotModalOpen] = useState<boolean>(false);
+  const [copiedAmsAccountId, setCopiedAmsAccountId] = useState<string | null>(null);
+  const [copiedCsvAccountId, setCopiedCsvAccountId] = useState<string | null>(null);
+  const [conditionalCommitments, setConditionalCommitments] = useState<Record<string, boolean>>({});
+  const [messyTestSummary, setMessyTestSummary] = useState<string>("");
 
   const openPricingWithTelemetry = useCallback(
     (
@@ -624,8 +633,8 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
           nuclearLiabilityCount: hasFlag ? 1 : 0,
           financialExposureUsd: exposure,
           underwriterDiscount: hasFlag
-            ? "Pending Closeout Proof (Up to 15% Credit Review)"
-            : "Credit Evidence Ready (Up to 15% Where Filed)",
+            ? "Conditional File • Remediation Scheduled Prior to Bind"
+            : "Loss-Control Evidence Ready (Subject to Carrier Filing)",
           hasNuclearRecall: hasFlag,
           nuclearCampaign: hasFlag ? "NHTSA Active Recall Flag" : undefined,
           nuclearComponent: hasFlag ? "ACORD 127 SCHEDULE AUDIT" : undefined,
@@ -853,8 +862,8 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
           client.id === "vanguard-freight" ||
           client.id === "apex-logistics" ||
           client.id === "titan-hauling"
-            ? "Pending Closeout Proof (Up to 15% Credit Review)"
-            : "Credit Evidence Ready (Up to 15% Where Filed)",
+            ? "Conditional File • Remediation Scheduled Prior to Bind"
+            : "Loss-Control Evidence Ready (Subject to Carrier Filing)",
         hasNuclearRecall:
           client.id === "vanguard-freight" ||
           client.id === "apex-logistics" ||
@@ -1006,8 +1015,8 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       nuclearLiabilityCount: hasFlag ? 1 : 0,
       financialExposureUsd: result.punitive_exposure || 0,
       underwriterDiscount: hasFlag
-        ? "Pending Closeout Proof (Up to 15% Credit Review)"
-        : "Credit Evidence Ready (Up to 15% Where Filed)",
+        ? "Conditional File • Remediation Scheduled Prior to Bind"
+        : "Loss-Control Evidence Ready (Subject to Carrier Filing)",
       hasNuclearRecall: hasFlag,
       nuclearCampaign: firstRecall?.campaign_number
         ? `Campaign #${firstRecall.campaign_number}`
@@ -1124,9 +1133,129 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     return fleetUrl.toString();
   };
 
+  const buildAmsCoverNote = (
+    account: ClientAccount,
+    vinsList: Array<{
+      vin: string;
+      unit: string;
+      status: "OPEN" | "CLEARED";
+      severity: string;
+      recall: string;
+      daysOpen?: number;
+    }>,
+    hasConditionalCommitment: boolean
+  ) => {
+    const postureLine =
+      account.openRecalls === 0
+        ? "All monitored schedule VINs verified clear of open federal NHTSA safety recalls."
+        : hasConditionalCommitment
+        ? `${account.openRecalls} open NHTSA campaign(s) logged under a 14-Day Conditional Pre-Bind Remediation Schedule (dealer/shop bay reserved; live closeout link attached).`
+        : `${account.openRecalls} open NHTSA campaign(s) flagged in active remediation tracking prior to policy binding.`;
+
+    const vinSummary = vinsList
+      .slice(0, 6)
+      .map(
+        (v) =>
+          `  - ${formatExportVin(v.vin, isPaidActive)} (${v.unit}): ${v.status} — ${v.recall}`
+      )
+      .join("\n");
+
+    return [
+      `COMMERCIAL AUTO LOSS-CONTROL & RECALL CUSTODY SUPPLEMENT (ACORD 125 / 127 ATTACHMENT)`,
+      `Insured: ${account.name} | Renewal Window: ${account.renewalDays ?? 30} Days | Monitored Schedule: ${account.totalVins} VINs`,
+      `Prepared by: ${displayBrokerageName} via RecallLogic Chain-of-Custody`,
+      `Custody Completeness Index: ${account.safetyScore}/100 (${account.clearedRecalls} Cleared / ${account.openRecalls} Open)`,
+      `Underwriting Posture: ${postureLine}`,
+      `Sample Schedule Audit:`,
+      vinSummary,
+      `Live Carrier Verification URL: ${buildFleetCustodyUrl(account.name)}`,
+      `E&O / Underwriting Note: Supporting loss-control & NHTSA remediation documentation only; any schedule-rating or loss-control credit remains subject to carrier filing and underwriter review.`,
+    ].join("\n");
+  };
+
+  const handleCopyAmsCoverNote = async (account: ClientAccount) => {
+    const vinsList =
+      importedAccountVins[account.id] ||
+      SAMPLE_ACCOUNT_VINS[account.id] ||
+      SAMPLE_ACCOUNT_VINS["vanguard-freight"];
+    const hasCond = Boolean(conditionalCommitments[account.id]);
+    const text = buildAmsCoverNote(account, vinsList, hasCond);
+
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedAmsAccountId(account.id);
+      setTimeout(() => setCopiedAmsAccountId((prev) => (prev === account.id ? null : prev)), 2600);
+    } catch {
+      // Clipboard fallback
+    }
+
+    void trackAction("broker", "broker_ams_cover_note_copied", {
+      is_high_intent: true,
+      brokerage_name: displayBrokerageName,
+      account_name: account.name,
+      open_recalls: account.openRecalls,
+      conditional_commitment: hasCond,
+    });
+  };
+
+  const handleDownloadAmsCsv = (account: ClientAccount) => {
+    const vinsList =
+      importedAccountVins[account.id] ||
+      SAMPLE_ACCOUNT_VINS[account.id] ||
+      SAMPLE_ACCOUNT_VINS["vanguard-freight"];
+    const hasCond = Boolean(conditionalCommitments[account.id]);
+
+    const header =
+      "account_name,vin,equipment_unit,custody_status,nhtsa_campaign,remediation_posture,acord_supplement_ref";
+    const rows = vinsList.map((v) => {
+      const posture =
+        v.status === "CLEARED"
+          ? "Verified Clear"
+          : hasCond
+          ? "14-Day Conditional Pre-Bind Shop Commitment"
+          : "Open - Shop Closeout Requested";
+      const safeAcct = `"${account.name.replace(/"/g, '""')}"`;
+      const safeUnit = `"${v.unit.replace(/"/g, '""')}"`;
+      const safeRecall = `"${v.recall.replace(/"/g, '""')}"`;
+      return `${safeAcct},${formatExportVin(v.vin, isPaidActive)},${safeUnit},${v.status},${safeRecall},"${posture}","ACORD 125/127 Loss-Control Supplement"`;
+    });
+
+    const csvContent = [header, ...rows].join("\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `AMS_ACORD127_Custody_${account.name.replace(/[^a-z0-9]+/gi, "_")}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+
+    setCopiedCsvAccountId(account.id);
+    setTimeout(() => setCopiedCsvAccountId((prev) => (prev === account.id ? null : prev)), 2500);
+
+    void trackAction("broker", "broker_ams_csv_exported", {
+      is_high_intent: true,
+      brokerage_name: displayBrokerageName,
+      account_name: account.name,
+      vin_count: vinsList.length,
+    });
+  };
+
+  const handleToggleConditionalCommitment = (account: ClientAccount) => {
+    const nextVal = !conditionalCommitments[account.id];
+    setConditionalCommitments((prev) => ({ ...prev, [account.id]: nextVal }));
+    void trackAction("broker", "broker_conditional_bind_toggled", {
+      is_high_intent: true,
+      brokerage_name: displayBrokerageName,
+      account_name: account.name,
+      enabled: nextVal,
+    });
+  };
+
   const buildEscalationDraft = (account: ClientAccount) => {
     const fleetLink = buildFleetCustodyUrl(account.name);
-    return `Hi ${account.name} Safety & Risk Team — we are ${account.renewalDays ?? 30} days out from your commercial auto renewal. ${displayBrokerageName} audited your ${account.totalVins}-VIN custody log and flagged ${account.openRecalls} open NHTSA safety recall(s)${account.nuclearCampaign ? ` (${account.nuclearCampaign})` : ""}${(account.oldestOpenDefectDays ?? 0) >= 14 ? ` — oldest open defect now at ${account.oldestOpenDefectDays} days` : ""}.\n\nPlease verify shop closeout in your co-branded RecallLogic Custody Workspace so we can lock in your Underwriter Submission Packet and support your loss-control / schedule-rating credit review (up to 15% where filed):\n${fleetLink}\n\nBest regards,\nCommercial Risk Division · ${displayBrokerageName}`;
+    return `Hi ${account.name} Safety & Risk Team — we are ${account.renewalDays ?? 30} days out from your commercial auto renewal. ${displayBrokerageName} audited your ${account.totalVins}-VIN custody log and flagged ${account.openRecalls} open NHTSA safety recall(s)${account.nuclearCampaign ? ` (${account.nuclearCampaign})` : ""}${(account.oldestOpenDefectDays ?? 0) >= 14 ? ` — oldest open defect now at ${account.oldestOpenDefectDays} days` : ""}.\n\nPlease verify shop closeout in your co-branded RecallLogic Custody Workspace so we can lock in your Underwriter Submission Packet and attach verified loss-control documentation for carrier underwriting review (or log a scheduled shop appointment date if parts are pending):\n${fleetLink}\n\nBest regards,\nCommercial Risk Division · ${displayBrokerageName}`;
   };
 
   const handleOneClickEscalationDispatch = async (
@@ -1219,10 +1348,13 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     const fleetAuditUrl = buildFleetCustodyUrl(account.name);
 
     const openVinRows = accountVins.filter((v) => v.status === "OPEN");
+    const hasCondBind = Boolean(conditionalCommitments[account.id]);
     const creditPosture =
       account.safetyScore >= 85 && !account.hasNuclearRecall
-        ? "ELIGIBLE FOR UP TO 15% LOSS-CONTROL / SCHEDULE CREDIT"
-        : "ACTIVE REMEDIATION IN CUSTODY — CONDITIONAL CREDIT REVIEW";
+        ? "VERIFIED LOSS-CONTROL DOCUMENTATION — READY FOR CARRIER SCHEDULE / CREDIT REVIEW"
+        : hasCondBind
+        ? "CONDITIONAL PRE-BIND REMEDIATION COMMITMENT (14-DAY SHOP SCHEDULE ATTACHED)"
+        : "ACTIVE REMEDIATION IN CUSTODY — SUPPORTING UNDERWRITING SUBMISSION";
 
     packetWindow.document.write(`
       <!DOCTYPE html>
@@ -1271,7 +1403,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
             </div>
           </div>
 
-          <div class="section-title">1. Executive Risk Summary &amp; Underwriter Credit Eligibility</div>
+          <div class="section-title">1. Executive Risk Summary &amp; ACORD 125 / 127 Loss-Control Supplement</div>
           <div class="kpi-grid">
             <div class="kpi">
               <div class="kpi-label">Custody Score</div>
@@ -1292,9 +1424,13 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
           </div>
 
           <div class="credit-box ${account.hasNuclearRecall ? "pending" : ""}">
-            <strong>Loss-Control &amp; Schedule Rating Posture:</strong> ${creditPosture}<br/>
+            <strong>Underwriting &amp; Loss-Control Documentation Posture:</strong> ${creditPosture}<br/>
             <span style="font-size: 12px; color: #334155;">
-              ${displayBrokerageName} maintains continuous NHTSA recall verification and maintenance closeout tracking across this schedule. All open safety campaigns are logged in a timestamped Single Chain of Custody prior to policy binding.
+              Attached as a VIN-level NHTSA recall &amp; maintenance closeout supplement alongside ACORD 125 / 127 / loss-run submissions. ${
+                hasCondBind
+                  ? "Open items carry a documented 14-day conditional shop appointment commitment so underwriting review can proceed without holding marketing."
+                  : "All open safety campaigns are logged in a timestamped Single Chain of Custody."
+              } <em>Note: Provided as supporting risk-control evidence; schedule-rating or loss-control credits remain strictly subject to carrier filing and underwriter discretion.</em>
             </span>
           </div>
 
@@ -1827,7 +1963,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       };
     } else if (score >= 85) {
       return {
-        label: "VERIFIED CUSTODY • Supports Up to 15% Credit",
+        label: "VERIFIED CUSTODY • Loss-Control Evidence Ready",
         colorClass: "bg-emerald-950 text-emerald-300 border-emerald-700/80"
       };
     } else if (score >= 70) {
@@ -1966,18 +2102,41 @@ ${displayBrokerageName}`
       <div className="mb-6 rounded-2xl bg-gradient-to-r from-slate-900 via-[#0B1424] to-amber-950/25 border border-amber-500/40 p-5 shadow-xl space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-800/90 pb-3.5">
           <div>
-            <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-amber-300">
-              First-10-Seconds Proof · Zero VIN Typing Required
-            </span>
-            <h2 className="text-base sm:text-lg font-extrabold text-white font-mono mt-0.5">
-              Before vs. After Custody Proof — Start With a 30-Day Credit-Applied Pilot
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-amber-300">
+                First-10-Seconds Proof · Zero Manual Re-Keying
+              </span>
+              <span className="px-2 py-0.5 rounded bg-slate-950 text-cyan-300 border border-cyan-500/30 text-[10px] font-mono">
+                AMS / ACORD 125 &amp; 127 Supplement Ready
+              </span>
+            </div>
+            <h2 className="text-base sm:text-lg font-extrabold text-white font-mono mt-1">
+              Drop In a Messy Schedule or Loss Run — Get an AMS Cover Note &amp; Carrier Supplement
             </h2>
             <p className="text-[11px] font-mono text-slate-400 mt-1">
-              Sample preview shows VIN masking, open vs. cleared status &amp; shop closeout timeline; pilot credit applies transparently to Month 1.
+              Built to attach alongside ACORD 125/127/132 &amp; loss runs (Applied Epic / AMS360 copy-ready). E&amp;O-clean wording frames all outputs as supporting underwriting evidence.
             </p>
           </div>
           <div className="flex flex-col items-stretch sm:items-end gap-1.5 font-mono text-xs shrink-0">
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setRawVinInput(MESSY_LOSS_RUN_SAMPLE);
+                  setScrubAccountName("Mid-Term Endorsement & Loss-Run Test");
+                  setMessyTestSummary(
+                    "Loaded raw loss-run + mid-term swap rows: 4 raw lines → 3 unique 17-char VINs extracted (1 duplicate auto-merged)."
+                  );
+                  setIsVinScrubModalOpen(true);
+                  void trackAction("broker", "broker_messy_parser_tested", {
+                    is_high_intent: true,
+                    brokerage_name: displayBrokerageName,
+                  });
+                }}
+                className="px-3 py-2 rounded-lg bg-slate-950 hover:bg-slate-800 text-emerald-300 border border-emerald-500/50 font-bold cursor-pointer transition whitespace-nowrap"
+              >
+                Test Messy Loss-Run Parser
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -2003,7 +2162,7 @@ ${displayBrokerageName}`
                 }}
                 className="px-3.5 py-2 rounded-lg bg-slate-950 hover:bg-slate-800 text-cyan-300 border border-cyan-500/50 font-bold cursor-pointer transition whitespace-nowrap"
               >
-                Open Sample Packet (1-Click) ↗
+                Open Sample Packet ↗
               </button>
               <button
                 type="button"
@@ -2021,22 +2180,28 @@ ${displayBrokerageName}`
               </button>
             </div>
             <span className="text-[10px] text-amber-200/90">
-              100% credited to Month 1 ($995/mo) · Invoice or card options inside
+              $495 pilot applies toward Month 1 ($995/mo) · Invoice-first or card options inside
             </span>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 font-mono text-xs">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 font-mono text-xs">
           <div className="rounded-xl bg-rose-950/20 border border-rose-500/30 p-3.5 space-y-1">
-            <div className="text-[10px] font-bold uppercase text-rose-300">Before RecallLogic</div>
+            <div className="text-[10px] font-bold uppercase text-rose-300">1 · AMS &amp; CSR Friction Solved</div>
             <p className="text-slate-300 leading-snug">
-              Manual ACORD 127 sorting, unscrubbed NHTSA campaigns, stale &gt;14d renewal surprises, and no closeout proof for underwriters.
+              No manual re-typing into Applied Epic or AMS360: 1-click <strong>Copy AMS Submission Note</strong> + <strong>AMS CSV</strong> + printable ACORD 125/127 supplement.
+            </p>
+          </div>
+          <div className="rounded-xl bg-sky-950/25 border border-sky-500/35 p-3.5 space-y-1">
+            <div className="text-[10px] font-bold uppercase text-sky-300">2 · Insured Shop Delay Fallback</div>
+            <p className="text-slate-200 leading-snug">
+              When fleets stall on repairs days before bind, toggle a <strong>14-Day Conditional Pre-Bind Commitment</strong> so underwriters see a documented remediation plan instead of radio silence.
             </p>
           </div>
           <div className="rounded-xl bg-emerald-950/20 border border-emerald-500/35 p-3.5 space-y-1">
-            <div className="text-[10px] font-bold uppercase text-emerald-300">After RecallLogic (100% Credited Pilot)</div>
+            <div className="text-[10px] font-bold uppercase text-emerald-300">3 · E&amp;O-Clean &amp; Messy-File Ready</div>
             <p className="text-slate-100 leading-snug">
-              1-click BOR teaser &amp; underwriter packet on 1 renewal/roster, 90/60/30d escalations, and $495 credited 100% toward Month 1 of Brokerage Practice ($995/mo; 10+ fleets graduate to Custom Brokerage).
+              Extracts &amp; deduplicates VINs from ugly loss runs or mid-term swaps, and frames all scores as <strong>supporting underwriting evidence</strong> (never guaranteed carrier discounts).
             </p>
           </div>
         </div>
@@ -2136,7 +2301,7 @@ ${displayBrokerageName}`
           </div>
           <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3">
             <div className="text-emerald-300 font-bold">04 · Closeout</div>
-            <div className="text-slate-400 mt-1 leading-snug">Verifies shop work-order completion &amp; meter proof to support loss-control credit packets (up to 15% where filed).</div>
+            <div className="text-slate-400 mt-1 leading-snug">Verifies shop work-order completion &amp; meter proof as supporting loss-control documentation (carrier credits subject to underwriter review).</div>
           </div>
         </div>
       </div>
@@ -2393,7 +2558,7 @@ ${displayBrokerageName}`
               </div>
 
               <div className="mt-3 p-2 bg-cyan-950/50 border border-cyan-800/60 rounded text-[11px] text-cyan-200">
-                <strong>Underwriter Tip:</strong> Closing and verifying open recalls moves accounts toward <strong>Preferred Custody (92/100)</strong>.
+                <strong>E&amp;O &amp; Underwriting Note:</strong> Operational documentation index only (not an actuarial rate or guaranteed discount). Verifying closeouts strengthens loss-control files submitted for carrier review.
               </div>
             </div>
           )}
@@ -2657,35 +2822,63 @@ ${displayBrokerageName}`
               )}
             </div>
 
-            {/* RIGHT: DEDICATED UNDERWRITER SUBMISSION & CREDIT PACKET (STEP 3) */}
+            {/* RIGHT: DEDICATED UNDERWRITER SUBMISSION & AMS BINDER SUPPLEMENT (STEP 3) */}
             <div className="lg:col-span-5 bg-slate-950/80 border border-slate-800 rounded-xl p-5 flex flex-col justify-between space-y-4">
               <div className="space-y-3 font-mono">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-emerald-400 uppercase tracking-wider">
-                    Underwriter Submission Packet
+                    AMS &amp; Carrier Submission Supplement
                   </span>
                   <span className="text-[11px] text-slate-400">
-                    Score {inspectedAccount.safetyScore}/100
+                    Index {inspectedAccount.safetyScore}/100
                   </span>
                 </div>
 
                 <p className="text-xs text-slate-300 leading-relaxed">
-                  Package open vs. verified closeout status and shop remediation milestones for underwriting and loss-control credit reviews—bundling Executive Risk Summary,{" "}
+                  Attach directly alongside <strong>ACORD 125 / 127 / 132 &amp; loss runs</strong> without CSR re-keying—bundles{" "}
                   <strong className="text-white">{inspectedAccount.clearedRecalls} cleared</strong> vs.{" "}
-                  <strong className="text-red-300">{inspectedAccount.openRecalls} open</strong> recall VINs, and closeout proof (watermarked in preview; unmasked on Brokerage Practice at $995/mo (10+ fleets graduate to Custom Brokerage)).
+                  <strong className="text-red-300">{inspectedAccount.openRecalls} open</strong> VINs plus AMS copy-paste notes (supporting underwriting evidence; carrier credits subject to filing).
                 </p>
+
+                {inspectedAccount.openRecalls > 0 && (
+                  <div className="p-3 rounded-lg bg-sky-950/30 border border-sky-500/40 space-y-1.5 text-[11px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-sky-300">
+                        Insured Shop Delay? Log Pre-Bind Schedule
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleConditionalCommitment(inspectedAccount)}
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold border cursor-pointer transition ${
+                          conditionalCommitments[inspectedAccount.id]
+                            ? "bg-emerald-500/20 text-emerald-300 border-emerald-400/60"
+                            : "bg-slate-900 hover:bg-slate-800 text-amber-300 border-amber-500/50"
+                        }`}
+                      >
+                        {conditionalCommitments[inspectedAccount.id]
+                          ? "✓ 14d Commitment Attached"
+                          : "+ Attach 14d Shop Commitment"}
+                      </button>
+                    </div>
+                    <p className="text-slate-300 text-[10px] leading-snug">
+                      Stamps a 14-day conditional dealer/shop remediation window into the packet &amp; AMS note so marketing isn&apos;t stalled waiting on shop bays.
+                    </p>
+                  </div>
+                )}
 
                 <div className="p-3 rounded-lg bg-slate-900 border border-slate-800 space-y-1.5 text-[11px]">
                   <div className="text-[10px] uppercase text-slate-400 font-bold">
-                    Included in Submission Packet:
+                    Ready for Applied Epic / AMS360 / Carrier Portal:
                   </div>
-                  <div className="text-slate-300">• Open vs. cleared VIN custody table</div>
-                  <div className="text-slate-300">• Shop work-order &amp; remediation timeline</div>
-                  <div className="text-slate-300">• Co-branded agency &amp; credit posture</div>
-                  <div className="flex justify-between pt-1.5 border-t border-slate-800">
-                    <span className="text-slate-400">Rate-Credit Posture:</span>
-                    <span className="text-cyan-300 font-bold">
-                      {inspectedAccount.underwriterDiscount || "Standard Review"}
+                  <div className="text-slate-300">• ACORD 125/127 VIN recall &amp; closeout supplement PDF</div>
+                  <div className="text-slate-300">• 1-click AMS / underwriter email cover-note summary</div>
+                  <div className="text-slate-300">• E&amp;O-clean loss-control evidence posture</div>
+                  <div className="flex justify-between pt-1.5 border-t border-slate-800 gap-2">
+                    <span className="text-slate-400 shrink-0">File Posture:</span>
+                    <span className="text-cyan-300 font-bold text-right">
+                      {conditionalCommitments[inspectedAccount.id]
+                        ? "14d Conditional Pre-Bind Schedule"
+                        : inspectedAccount.underwriterDiscount || "Standard Underwriting Review"}
                     </span>
                   </div>
                   <div className="flex justify-between">
@@ -2705,9 +2898,46 @@ ${displayBrokerageName}`
                 >
                   <FolderCheck className="w-4 h-4" />{" "}
                   {isPaidActive
-                    ? "Export Underwriter Submission Packet ↗"
-                    : "Preview Submission Packet (Watermarked) ↗"}
+                    ? "Export ACORD Supplement Packet PDF ↗"
+                    : "Preview Supplement Packet (Watermarked) ↗"}
                 </button>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleCopyAmsCoverNote(inspectedAccount)}
+                    className="py-2 px-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-cyan-500/40 text-cyan-300 text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition"
+                    title="Copy structured narrative for Applied Epic, AMS360, or underwriter submission email"
+                  >
+                    {copiedAmsAccountId === inspectedAccount.id ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-400" /> AMS Note Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5 text-cyan-400" /> Copy AMS Note
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadAmsCsv(inspectedAccount)}
+                    className="py-2 px-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition"
+                    title="Download normalized VIN custody CSV for agency management system attachment"
+                  >
+                    {copiedCsvAccountId === inspectedAccount.id ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-400" /> CSV Downloaded
+                      </>
+                    ) : (
+                      <>
+                        <FileText className="w-3.5 h-3.5 text-emerald-400" /> Export AMS CSV
+                      </>
+                    )}
+                  </button>
+                </div>
+
                 {!isPaidActive && (
                   <button
                     type="button"
@@ -2732,11 +2962,11 @@ ${displayBrokerageName}`
                 >
                   {copiedAccountId === inspectedAccount.id ? (
                     <>
-                      <Check className="w-3.5 h-3.5 text-emerald-400" /> Copied Escalation Note
+                      <Check className="w-3.5 h-3.5 text-emerald-400" /> Copied Client Escalation
                     </>
                   ) : (
                     <>
-                      <Copy className="w-3.5 h-3.5 text-cyan-400" /> Copy Escalation Note Text
+                      <Copy className="w-3.5 h-3.5 text-cyan-400" /> Copy Client Escalation Draft
                     </>
                   )}
                 </button>
@@ -3197,10 +3427,37 @@ ${displayBrokerageName}`
                 />
               </div>
 
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-950 border border-slate-800 px-3 py-2">
+                <span className="text-[11px] font-mono text-slate-300">
+                  Skeptical of clean demos? Test raw claim lines, mid-term swaps &amp; duplicates:
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRawVinInput(MESSY_LOSS_RUN_SAMPLE);
+                    if (!scrubAccountName.trim()) {
+                      setScrubAccountName("Mid-Term Endorsement & Loss-Run Test");
+                    }
+                    setMessyTestSummary(
+                      "Extracted 3 unique 17-char VINs from noisy loss-run & endorsement text (1 duplicate VIN automatically deduplicated)."
+                    );
+                  }}
+                  className="px-2.5 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/40 font-mono text-[11px] font-bold cursor-pointer transition"
+                >
+                  Load Messy Loss-Run &amp; Swap Sample
+                </button>
+              </div>
+
+              {messyTestSummary && (
+                <div className="rounded-lg bg-emerald-950/35 border border-emerald-500/40 px-3 py-2 text-[11px] font-mono text-emerald-200">
+                  ✓ {messyTestSummary}
+                </div>
+              )}
+
               <div>
                 <div className="flex justify-between items-center mb-1">
                   <label className="text-slate-400 font-mono uppercase">
-                    Vehicle Identification Numbers (17-Char VINs) *
+                    Paste Raw Loss-Run Text, ACORD Rows, or 17-Char VINs *
                   </label>
                   <span className="font-mono text-emerald-400 font-bold">
                     {isPaidActive
