@@ -1018,14 +1018,9 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       renewalDays: 28,
       oldestOpenDefectDays: hasFlag ? 16 : 0,
       staleOpenUnits: hasFlag ? Math.max(1, result.total_open_recalls || 1) : 0,
-      remediationStage:
-        result.import_mode === "diff_update" && result.diff_metrics
-          ? `Mid-Term Diff (+${result.diff_metrics.added_count} / −${result.diff_metrics.removed_count}) • ${
-              hasFlag ? "Closeout Needed" : "Verified"
-            }`
-          : hasFlag
-          ? "ACORD 127 Scrubbed • Closeout Needed"
-          : "ACORD 127 Verified • Renewal Ready",
+      remediationStage: hasFlag
+        ? "ACORD 127 Scrubbed • Closeout Needed"
+        : "ACORD 127 Verified • Renewal Ready",
     };
 
     if (Array.isArray(result.vehicles)) {
@@ -2591,7 +2586,7 @@ ${displayBrokerageName}`
                 <p className="text-xs text-slate-300 leading-relaxed">
                   Package open vs. verified closeout status and shop remediation milestones for underwriting and loss-control credit reviews—bundling Executive Risk Summary,{" "}
                   <strong className="text-white">{inspectedAccount.clearedRecalls} cleared</strong> vs.{" "}
-                  <strong className="text-red-300">{inspectedAccount.openRecalls} open</strong> recall VINs, and closeout proof (watermarked in preview; unmasked on Brokerage Practice at $995/mo with $100/mo fleet credits).
+                  <strong className="text-red-300">{inspectedAccount.openRecalls} open</strong> recall VINs, and closeout proof (watermarked in preview; unmasked on Brokerage Practice at $995/mo (10+ fleets graduate to Custom Brokerage)).
                 </p>
 
                 <div className="p-3 rounded-lg bg-slate-900 border border-slate-800 space-y-1.5 text-[11px]">
@@ -3193,7 +3188,7 @@ ${displayBrokerageName}`
                 <p className="text-slate-300 leading-relaxed">
                   Pick your defensibility tier—enter your brokerage details to preview a co-branded Custody PDF and unlock your{" "}
                   <strong className="text-emerald-400">
-                    Brokerage Practice ($995/mo — $100/mo credit per active fleet, $0/mo at 10 fleets)
+                    Brokerage Practice ($995/mo — capped pilot/fleet credits · 10+ active fleets graduate to Custom Brokerage)
                   </strong>{" "}
                   workspace.
                 </p>
