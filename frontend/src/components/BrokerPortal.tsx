@@ -316,6 +316,67 @@ interface BrokerCustodyStageItem {
   tone: "amber" | "sky" | "emerald";
 }
 
+function getAccountCustodyCompleteness(account: ClientAccount) {
+  const isRawScheduleImport = account.tier.includes("ACORD 127");
+  const hasNotice = account.totalVins > 0;
+  const hasExposure = account.totalVins > 0 && !isRawScheduleImport;
+  const hasFieldContext =
+    account.totalVins > 0 &&
+    !isRawScheduleImport &&
+    (account.telematicsPenalty ?? 0) === 0;
+  const hasCloseout = account.totalVins > 0 && account.openRecalls === 0;
+
+  const missing: Array<"notice" | "exposure" | "field_context" | "closeout"> = [];
+  if (!hasNotice) missing.push("notice");
+  if (!hasExposure) missing.push("exposure");
+  if (!hasFieldContext) missing.push("field_context");
+  if (!hasCloseout) missing.push("closeout");
+
+  const score =
+    (hasNotice ? 1 : 0) +
+    (hasExposure ? 1 : 0) +
+    (hasFieldContext ? 1 : 0) +
+    (hasCloseout ? 1 : 0);
+
+  const tier: "UNLINKED" | "PARTIAL" | "COMPLETE" =
+    score === 0 ? "UNLINKED" : score === 4 ? "COMPLETE" : "PARTIAL";
+
+  return {
+    score,
+    max: 4 as const,
+    tier,
+    missing,
+    hasNotice,
+    hasExposure,
+    hasFieldContext,
+    hasCloseout,
+    labels: {
+      notice: {
+        present: hasNotice,
+        label: "Notice",
+        reason: "Missing VIN schedule",
+      },
+      exposure: {
+        present: hasExposure,
+        label: "Exposure",
+        reason: isRawScheduleImport
+          ? "Pending baseline meter / post-notice mileage sync"
+          : "Missing VIN schedule",
+      },
+      field_context: {
+        present: hasFieldContext,
+        label: "Field Context (DVIR & Faults)",
+        reason: "Pending DVIR/fault log or no-fault window attestation",
+      },
+      closeout: {
+        present: hasCloseout,
+        label: "Closeout",
+        reason: `${account.openRecalls} open recall(s) pending shop closeout`,
+      },
+    },
+  };
+}
+
 function buildBrokerAccountCustodyTrail(
   account: ClientAccount,
   vinsList: Array<{
@@ -328,10 +389,10 @@ function buildBrokerAccountCustodyTrail(
   }>
 ): BrokerCustodyStageItem[] {
   const openCount = vinsList.filter((v) => v.status === "OPEN").length;
-  const clearedCount = vinsList.filter((v) => v.status === "CLEARED").length;
   const primaryOpen = vinsList.find((v) => v.status === "OPEN");
   const renewalDays = account.renewalDays ?? 30;
   const staleDays = account.oldestOpenDefectDays ?? 0;
+  const chain = getAccountCustodyCompleteness(account);
 
   const items: BrokerCustodyStageItem[] = [
     {
@@ -340,7 +401,7 @@ function buildBrokerAccountCustodyTrail(
         staleDays > 0
           ? `${staleDays}d Since Notice`
           : `Renewal in ${renewalDays}d`,
-      stageLabel: "1. NOTICE & SCHEDULE AUDIT",
+      stageLabel: "01 · NOTICE & SCHEDULE AUDIT",
       title:
         openCount > 0 || account.openRecalls > 0
           ? `${account.openRecalls} Open Recall(s) Flagged (${
@@ -358,34 +419,47 @@ function buildBrokerAccountCustodyTrail(
     },
     {
       id: `${account.id}-stage-2`,
-      timestamp: `Score ${account.safetyScore}/100`,
-      stageLabel: "2. EXPOSURE & FIELD CONTEXT (DVIR & FAULTS)",
+      timestamp: chain.hasExposure ? "Baseline Linked" : "Pending Meter Sync",
+      stageLabel: "02 · EXPOSURE & OPERATING WINDOW",
       title:
         openCount > 0 || account.openRecalls > 0
-          ? `${account.remediationStage || "Shop Closeout Needed"} • $${(
-              account.financialExposureUsd || 0
-            ).toLocaleString()} Exposure`
-          : "Shop Remediation & Custody Verified",
+          ? `$${(account.financialExposureUsd || 0).toLocaleString()} Est. Open Recall Exposure`
+          : "$0 Est. Unmitigated Recall Exposure",
       detail:
         openCount > 0 || account.openRecalls > 0
-          ? `Open recall exposure currently stands at $${(
-              account.financialExposureUsd || 0
-            ).toLocaleString()} USD; dispatch renewal escalation or route open units to shop work orders prior to binding.`
-          : `No open shop work-order holds remaining across ${account.totalVins} units.`,
-      source: "Fleetio & Custody Trail",
-      tone: openCount > 0 || account.openRecalls > 0 ? "sky" : "emerald",
+          ? `Modeled at the $250k/open safety unit benchmark across flagged vehicles until shop closeout is verified.`
+          : `Baseline schedule and operating window clear of unaddressed federal safety recall exposure.`,
+      source: "Exposure Ledger",
+      tone: openCount > 0 || account.openRecalls > 0 ? "amber" : "emerald",
     },
     {
       id: `${account.id}-stage-3`,
-      timestamp: `${clearedCount}/${vinsList.length || 1} Sampled Clear`,
-      stageLabel: "3. CLOSEOUT & UNDERWRITER PROOF",
-      title: account.underwriterDiscount || "15% Credit Evidence Ready",
+      timestamp: chain.hasFieldContext ? "Context Linked" : "Attestation Needed",
+      stageLabel: "03 · FIELD CONTEXT (DVIR & FAULTS)",
+      title: chain.hasFieldContext
+        ? `DVIR & Operating Context Logged • Score ${account.safetyScore}/100`
+        : `Pending DVIR / No-Fault Window Attestation • Score ${account.safetyScore}/100`,
+      detail: chain.hasFieldContext
+        ? `Inspection and fault-window context paired to monitored VINs to support underwriting review.`
+        : `Pair DVIR defect logs, fault codes, or an explicit no-fault operating window attestation prior to carrier submission.`,
+      source: "DVIR & Telemetry Context",
+      tone: chain.hasFieldContext ? "sky" : "amber",
+    },
+    {
+      id: `${account.id}-stage-4`,
+      timestamp: `${account.clearedRecalls}/${account.totalVins} Units Clear${
+        account.openRecalls > 0 ? ` · ${account.openRecalls} Open` : ""
+      }`,
+      stageLabel: "04 · CLOSEOUT & UNDERWRITER PROOF",
+      title:
+        account.underwriterDiscount ||
+        "Credit Evidence Ready (Up to 15% Where Filed)",
       detail:
         openCount > 0 || account.openRecalls > 0
-          ? `Package verified closeouts alongside open-defect remediation dates in the Underwriter Submission Packet to support loss-control credit review.`
-          : `Clean custody chain ready for carrier submission and renewal rate-credit defense.`,
+          ? `Package verified closeouts alongside open-defect remediation dates in the Underwriter Submission Packet to support schedule-rating / loss-control credit review.`
+          : `Clean 4-link custody chain ready for carrier submission and renewal rate-credit defense.`,
       source: "Underwriter Packet",
-      tone: "emerald",
+      tone: account.openRecalls === 0 ? "emerald" : "sky",
     },
   ];
 
@@ -549,8 +623,8 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
           nuclearLiabilityCount: hasFlag ? 1 : 0,
           financialExposureUsd: exposure,
           underwriterDiscount: hasFlag
-            ? "Pending Closeout Proof for 15% Credit"
-            : "15% Credit Evidence Ready",
+            ? "Pending Closeout Proof (Up to 15% Credit Review)"
+            : "Credit Evidence Ready (Up to 15% Where Filed)",
           hasNuclearRecall: hasFlag,
           nuclearCampaign: hasFlag ? "NHTSA Active Recall Flag" : undefined,
           nuclearComponent: hasFlag ? "ACORD 127 SCHEDULE AUDIT" : undefined,
@@ -778,8 +852,8 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
           client.id === "vanguard-freight" ||
           client.id === "apex-logistics" ||
           client.id === "titan-hauling"
-            ? "Pending Closeout Proof for 15% Credit"
-            : "15% Credit Evidence Ready",
+            ? "Pending Closeout Proof (Up to 15% Credit Review)"
+            : "Credit Evidence Ready (Up to 15% Where Filed)",
         hasNuclearRecall:
           client.id === "vanguard-freight" ||
           client.id === "apex-logistics" ||
@@ -812,9 +886,14 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
             : client.id === "apex-logistics"
             ? 7
             : client.id === "titan-hauling"
-            ? 14
+            ? 6
             : 0,
-        telematicsPenalty: 0,
+        telematicsPenalty:
+          client.id === "titan-hauling"
+            ? 8
+            : client.id === "metro-delivery"
+            ? 6
+            : 0,
         renewalDays:
           client.id === "titan-hauling"
             ? 19
@@ -883,7 +962,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
               hasNuclearRecall: (data.nuclear_liability_count ?? fallback.nuclearLiabilityCount ?? 0) > 0,
               recallPenalty: data.breakdown?.recall_penalty ?? fallback.recallPenalty,
               maintenancePenalty: data.breakdown?.maintenance_penalty ?? fallback.maintenancePenalty,
-              telematicsPenalty: data.breakdown?.telematics_penalty ?? 0,
+              telematicsPenalty: data.breakdown?.telematics_penalty ?? fallback.telematicsPenalty ?? 0,
             };
           } catch {
             return getFallbackAccount(client);
@@ -926,8 +1005,8 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       nuclearLiabilityCount: hasFlag ? 1 : 0,
       financialExposureUsd: result.punitive_exposure || 0,
       underwriterDiscount: hasFlag
-        ? "Pending Closeout Proof for 15% Credit"
-        : "15% Credit Evidence Ready",
+        ? "Pending Closeout Proof (Up to 15% Credit Review)"
+        : "Credit Evidence Ready (Up to 15% Where Filed)",
       hasNuclearRecall: hasFlag,
       nuclearCampaign: firstRecall?.campaign_number
         ? `Campaign #${firstRecall.campaign_number}`
@@ -986,6 +1065,21 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
   const totalFinancialExposure = clientAccounts.reduce((acc, curr) => acc + (curr.financialExposureUsd || 0), 0);
   const nuclearAlerts = clientAccounts.filter(a => a.hasNuclearRecall);
   const actionNeededCount = clientAccounts.filter(a => a.openRecalls > 0 || a.hasNuclearRecall).length;
+  const hasImportedAccounts = clientAccounts.some(
+    (a) => a.tier.includes("ACORD") || a.tier.includes("DIFF")
+  );
+  const isSampleDemoBook = !isPaidActive && !hasImportedAccounts;
+  const pendingFieldContextCount = clientAccounts.filter(
+    (a) => !getAccountCustodyCompleteness(a).hasFieldContext
+  ).length;
+  const portfolioHasFieldContext =
+    clientAccounts.length > 0 && pendingFieldContextCount === 0;
+  const portfolioHasCloseout =
+    clientAccounts.length > 0 && actionNeededCount === 0;
+  const portfolioMissingLinks: Array<"exposure" | "field_context" | "closeout"> = [
+    ...(!portfolioHasFieldContext ? (["field_context"] as const) : []),
+    ...(!portfolioHasCloseout ? (["closeout"] as const) : []),
+  ];
 
   const renewal30Accounts = clientAccounts.filter((a) => (a.renewalDays ?? 60) <= 30);
   const renewal60Accounts = clientAccounts.filter(
@@ -1031,7 +1125,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
 
   const buildEscalationDraft = (account: ClientAccount) => {
     const fleetLink = buildFleetCustodyUrl(account.name);
-    return `Hi ${account.name} Safety & Risk Team — we are ${account.renewalDays ?? 30} days out from your commercial auto renewal. ${displayBrokerageName} audited your ${account.totalVins}-VIN custody log and flagged ${account.openRecalls} open NHTSA safety recall(s)${account.nuclearCampaign ? ` (${account.nuclearCampaign})` : ""}${(account.oldestOpenDefectDays ?? 0) >= 14 ? ` — oldest open defect now at ${account.oldestOpenDefectDays} days` : ""}.\n\nPlease verify shop closeout in your co-branded RecallLogic Custody Workspace so we can lock in your Underwriter Submission Packet and protect your 15% loss-control credit:\n${fleetLink}\n\nBest regards,\nCommercial Risk Division · ${displayBrokerageName}`;
+    return `Hi ${account.name} Safety & Risk Team — we are ${account.renewalDays ?? 30} days out from your commercial auto renewal. ${displayBrokerageName} audited your ${account.totalVins}-VIN custody log and flagged ${account.openRecalls} open NHTSA safety recall(s)${account.nuclearCampaign ? ` (${account.nuclearCampaign})` : ""}${(account.oldestOpenDefectDays ?? 0) >= 14 ? ` — oldest open defect now at ${account.oldestOpenDefectDays} days` : ""}.\n\nPlease verify shop closeout in your co-branded RecallLogic Custody Workspace so we can lock in your Underwriter Submission Packet and support your loss-control / schedule-rating credit review (up to 15% where filed):\n${fleetLink}\n\nBest regards,\nCommercial Risk Division · ${displayBrokerageName}`;
   };
 
   const handleOneClickEscalationDispatch = async (
@@ -1732,7 +1826,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       };
     } else if (score >= 85) {
       return {
-        label: "VERIFIED CUSTODY • Eligible for 15% Credit",
+        label: "VERIFIED CUSTODY • Supports Up to 15% Credit",
         colorClass: "bg-emerald-950 text-emerald-300 border-emerald-700/80"
       };
     } else if (score >= 70) {
@@ -1762,7 +1856,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
             startCheckoutSession: true,
           })
         }
-        className="-mx-6 md:-mx-8 mb-5 top-14 z-30"
+        className="-mx-6 md:-mx-8 mb-6 top-12 z-30 shadow-lg"
       />
 
       {/* STREAMLINED HEADER COMMAND BAR */}
@@ -1870,10 +1964,17 @@ ${displayBrokerageName}`
       {/* SECTION 2: 4-LINK CHAIN OF CUSTODY & WHY IT MATTERS */}
       <div className="mb-6 rounded-2xl bg-[#070D19] border border-cyan-500/40 p-5 space-y-4 shadow-xl">
         <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3 border-b border-slate-800/90 pb-3.5">
-          <div className="space-y-1 max-w-3xl">
-            <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-cyan-400">
-              Chain of Custody · What It Is &amp; Why It Wins Renewals
-            </span>
+          <div className="space-y-1.5 max-w-3xl">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-cyan-400">
+                Chain of Custody · What It Is &amp; Why It Wins Renewals
+              </span>
+              {isSampleDemoBook && (
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-amber-500/15 text-amber-300 border border-amber-500/40">
+                  SAMPLE DEMO BOOK · 5 PRE-LOADED FLEETS
+                </span>
+              )}
+            </div>
             <h2 className="text-base sm:text-lg font-extrabold text-white font-mono">
               4-Link Defensibility Chain (Notice → Exposure → Field Context → Closeout)
             </h2>
@@ -1881,16 +1982,23 @@ ${displayBrokerageName}`
               RecallLogic links federal NHTSA recall notices to post-notice mileage exposure, DVIR/fault context, and verified shop closeouts in one append-only record—replacing renewal blind spots, manual ACORD 127 sorting, and last-minute closeout scrambles with underwriter-ready proof.
             </p>
           </div>
-          <div className="font-mono text-[11px] text-slate-300 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 shrink-0">
-            <div className="text-[10px] text-slate-400 uppercase">Portfolio Evidence Rollup</div>
+          <div className="font-mono text-[11px] text-slate-300 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 shrink-0 space-y-0.5">
+            <div className="text-[10px] text-slate-400 uppercase">
+              {isSampleDemoBook ? "Sample Book Evidence Rollup" : "Portfolio Evidence Rollup"}
+            </div>
             <div className="font-bold text-cyan-300">
               {clientAccounts.length} Accounts · {totalManagedVins} VINs · {actionNeededCount} Pending Closeout
             </div>
+            {isSampleDemoBook && (
+              <div className="text-[10px] text-amber-300/90">
+                Import ACORD 127 or scrub 25 VINs below to test your own account
+              </div>
+            )}
           </div>
         </div>
 
         <CustodyChainWrapper
-          sealLabel={`${clientAccounts.length} ACCOUNTS · ${totalManagedVins} VINS · ${actionNeededCount} OPEN`}
+          sealLabel={`${isSampleDemoBook ? "SAMPLE BOOK · " : ""}${clientAccounts.length} ACCOUNTS · ${totalManagedVins} VINS · ${actionNeededCount} OPEN`}
           onSelectLink={(link) => {
             if (link === "notice" || link === "exposure") {
               setTriageFilter("ACTION");
@@ -1905,23 +2013,28 @@ ${displayBrokerageName}`
             score:
               (clientAccounts.length > 0 ? 1 : 0) +
               (totalManagedVins > 0 ? 1 : 0) +
-              (clientAccounts.length > 0 ? 1 : 0) +
-              (actionNeededCount === 0 && clientAccounts.length > 0 ? 1 : 0),
+              (portfolioHasFieldContext ? 1 : 0) +
+              (portfolioHasCloseout ? 1 : 0),
             max: 4,
-            tier: clientAccounts.length === 0 ? "UNLINKED" : actionNeededCount === 0 ? "COMPLETE" : "PARTIAL",
-            missing: actionNeededCount > 0 ? ["closeout"] : [],
+            tier:
+              clientAccounts.length === 0
+                ? "UNLINKED"
+                : portfolioHasFieldContext && portfolioHasCloseout
+                ? "COMPLETE"
+                : "PARTIAL",
+            missing: portfolioMissingLinks,
             labels: {
               notice: { present: clientAccounts.length > 0, label: "Notice" },
               exposure: { present: totalManagedVins > 0, label: "Exposure" },
               field_context: {
-                present: clientAccounts.length > 0,
+                present: portfolioHasFieldContext,
                 label: "Field Context (DVIR & Faults)",
-                reason: "Scrub VINs or attest no-fault window",
+                reason: `${pendingFieldContextCount} account(s) pending DVIR / no-fault attestation`,
               },
               closeout: {
-                present: actionNeededCount === 0 && clientAccounts.length > 0,
+                present: portfolioHasCloseout,
                 label: "Closeout",
-                reason: `${actionNeededCount} account(s) pending closeout`,
+                reason: `${actionNeededCount} account(s) pending shop closeout`,
               },
             },
           }}
@@ -1934,7 +2047,7 @@ ${displayBrokerageName}`
           </div>
           <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3">
             <div className="text-cyan-300 font-bold">02 · Exposure</div>
-            <div className="text-slate-400 mt-1 leading-snug">Tracks post-notice miles and open financial exposure so renewal risk surfaces early.</div>
+            <div className="text-slate-400 mt-1 leading-snug">Tracks post-notice miles and modeled recall exposure so renewal risk surfaces early.</div>
           </div>
           <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3">
             <div className="text-cyan-300 font-bold">03 · Field Context (DVIR &amp; Faults)</div>
@@ -1942,7 +2055,7 @@ ${displayBrokerageName}`
           </div>
           <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3">
             <div className="text-emerald-300 font-bold">04 · Closeout</div>
-            <div className="text-slate-400 mt-1 leading-snug">Verifies shop work-order completion &amp; meter proof to unlock 15% loss-control credit packets.</div>
+            <div className="text-slate-400 mt-1 leading-snug">Verifies shop work-order completion &amp; meter proof to support loss-control credit packets (up to 15% where filed).</div>
           </div>
         </div>
       </div>
@@ -1950,7 +2063,7 @@ ${displayBrokerageName}`
       {/* SECTION 3: BROKER ACTIONS HUB (INGEST, BOR TEASER & 90/60/30-DAY ESCALATIONS) */}
       <div
         ref={radarSectionRef}
-        className="mb-6 rounded-2xl bg-gradient-to-r from-amber-950/35 via-slate-900/95 to-slate-900/95 border border-amber-500/40 p-5 shadow-xl space-y-4 scroll-mt-16"
+        className="mb-6 rounded-2xl bg-gradient-to-r from-amber-950/35 via-slate-900/95 to-slate-900/95 border border-amber-500/40 p-5 shadow-xl space-y-4 scroll-mt-28"
       >
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-800/90 pb-3.5">
           <div className="flex items-start gap-3">
@@ -2061,7 +2174,7 @@ ${displayBrokerageName}`
                     </div>
                     <p className="font-bold text-white text-xs truncate">{acc.name}</p>
                     <p className="text-[11px] text-slate-400 leading-snug">
-                      {acc.openRecalls} open recall(s) · {acc.nuclearCampaign || "NHTSA Defect"} · ${(acc.financialExposureUsd || 0).toLocaleString()} exposure
+                      {acc.openRecalls} open recall(s) · {acc.nuclearCampaign || "NHTSA Defect"} · ${(acc.financialExposureUsd || 0).toLocaleString()} est. exposure
                     </p>
                   </div>
 
@@ -2125,10 +2238,14 @@ ${displayBrokerageName}`
         <div className="bg-slate-900/95 border border-cyan-500/40 p-5 rounded-xl shadow-lg">
           <span className="text-slate-400 text-xs font-mono uppercase tracking-wider">ACTIVE FLEETS</span>
           <p className="text-3xl font-bold text-white mt-2">{clientAccounts.length}</p>
+          <p className="text-[11px] text-slate-400 font-mono mt-1">
+            {isSampleDemoBook ? "Sample demo book (5 fleets)" : "Monitored client schedules"}
+          </p>
         </div>
         <div className="bg-slate-900/95 border border-cyan-500/40 p-5 rounded-xl shadow-lg">
           <span className="text-slate-400 text-xs font-mono uppercase tracking-wider">MANAGED VINS</span>
           <p className="text-3xl font-bold text-white mt-2">{totalManagedVins}</p>
+          <p className="text-[11px] text-slate-400 font-mono mt-1">Continuous NHTSA VIN tracking</p>
         </div>
 
         {/* BOOK CUSTODY SCORE */}
@@ -2154,6 +2271,7 @@ ${displayBrokerageName}`
             <p className="text-3xl font-bold text-emerald-400">82</p>
             <span className="text-slate-500 text-sm font-mono">/ 100</span>
           </div>
+          <p className="text-[11px] text-slate-400 font-mono mt-1">Notice → closeout readiness</p>
 
           {showScoreTooltip && (
             <div className="absolute top-16 left-0 right-0 z-50 p-5 bg-slate-900 border border-cyan-500/60 rounded-xl shadow-2xl shadow-cyan-950/80 text-xs w-[320px] md:w-[380px] backdrop-blur-lg">
@@ -2200,10 +2318,10 @@ ${displayBrokerageName}`
           )}
         </div>
 
-        {/* OPEN LIABILITY EXPOSURE */}
+        {/* EST. OPEN RECALL EXPOSURE */}
         <div className="bg-slate-900/95 border border-cyan-500/40 p-5 rounded-xl shadow-lg relative">
           <div className="flex items-center justify-between">
-            <span className="text-slate-400 text-xs font-mono uppercase tracking-wider">OPEN LIABILITY EXPOSURE</span>
+            <span className="text-slate-400 text-xs font-mono uppercase tracking-wider">EST. OPEN RECALL EXPOSURE</span>
             <button
               onClick={() => {
                 const next = !showLiabilityTooltip;
@@ -2222,6 +2340,7 @@ ${displayBrokerageName}`
           <p className="text-3xl font-bold text-red-400 mt-2">
             ${totalFinancialExposure.toLocaleString()}
           </p>
+          <p className="text-[11px] text-slate-400 font-mono mt-1">$250k/open safety unit benchmark</p>
 
           {showLiabilityTooltip && (
             <div className="absolute top-16 right-0 z-50 p-5 bg-slate-900 border border-red-500/60 rounded-xl shadow-2xl shadow-red-950/90 text-xs w-[320px] md:w-[380px] backdrop-blur-lg">
@@ -2273,7 +2392,7 @@ ${displayBrokerageName}`
       {inspectedAccount && (
         <div
           ref={workflowWorkspaceRef}
-          className="mb-8 bg-[#0A101D] border border-cyan-500/40 rounded-2xl p-6 space-y-5 scroll-mt-16 shadow-2xl"
+          className="mb-8 bg-[#0A101D] border border-cyan-500/40 rounded-2xl p-6 space-y-5 scroll-mt-28 shadow-2xl"
         >
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-800 pb-4">
             <div>
@@ -2322,7 +2441,7 @@ ${displayBrokerageName}`
               <p className="text-xs font-mono text-amber-300/90 mt-1">
                 Why This Account Matters at Renewal:{" "}
                 {inspectedAccount.openRecalls > 0
-                  ? `${inspectedAccount.openRecalls} open recall(s) and $${(inspectedAccount.financialExposureUsd || 0).toLocaleString()} exposure need closeout proof before renewal/BOR carrier review.`
+                  ? `${inspectedAccount.openRecalls} open recall(s) ($${(inspectedAccount.financialExposureUsd || 0).toLocaleString()} est. exposure) need closeout proof before renewal/BOR carrier review.`
                   : "Verified clean custody posture—ready to package for underwriting and loss-control credit defense."}
               </p>
             </div>
@@ -2338,50 +2457,18 @@ ${displayBrokerageName}`
           </div>
 
           <CustodyChainWrapper
-            sealLabel={`RENEWAL ${inspectedAccount.renewalDays ?? 30}D`}
-            completeness={{
-              score:
-                1 +
-                (inspectedAccount.totalVins > 0 ? 1 : 0) +
-                (inspectedAccount.telematicsPenalty === 0 && inspectedAccount.totalVins > 0 ? 1 : 0) +
-                (inspectedAccount.openRecalls === 0 ? 1 : 0),
-              max: 4,
-              tier:
-                inspectedAccount.totalVins === 0
-                  ? 'UNLINKED'
-                  : inspectedAccount.openRecalls === 0
-                  ? 'COMPLETE'
-                  : 'PARTIAL',
-              missing: inspectedAccount.openRecalls > 0 ? ['closeout'] : [],
-              labels: {
-                notice: { present: true, label: 'Notice' },
-                exposure: {
-                  present: inspectedAccount.totalVins > 0,
-                  label: 'Exposure',
-                  reason: 'Missing VIN schedule',
-                },
-                field_context: {
-                  present: inspectedAccount.totalVins > 0,
-                  label: 'Field Context (DVIR & Faults)',
-                  reason: 'No DVIR/fault log or no-fault attestation',
-                },
-                closeout: {
-                  present: inspectedAccount.openRecalls === 0,
-                  label: 'Closeout',
-                  reason: `${inspectedAccount.openRecalls} open recall(s) pending closeout`,
-                },
-              },
-            }}
+            sealLabel={`RENEWAL ${inspectedAccount.renewalDays ?? 30}D · ${inspectedAccount.totalVins} VINS`}
+            completeness={getAccountCustodyCompleteness(inspectedAccount)}
           />
 
           {/* ACCOUNT CHAIN-OF-CUSTODY TIMELINE (RENEWAL & UNDERWRITER PROOF) */}
           <div className="rounded-xl bg-slate-950/75 border border-slate-800/90 p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs">
               <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">
-                Account Chain-of-Custody Trail (Detection → Shop Closeout → Renewal Proof)
+                4-Link Account Custody Trail (Notice → Exposure → Field Context → Closeout)
               </span>
               <span className="text-[10px] text-slate-400">
-                Exposure: ${(inspectedAccount.financialExposureUsd || 0).toLocaleString()} · Custody Score: {inspectedAccount.safetyScore}/100
+                Est. Exposure: ${(inspectedAccount.financialExposureUsd || 0).toLocaleString()} · Custody Score: {inspectedAccount.safetyScore}/100
               </span>
             </div>
             <div className="space-y-2.5 border-l-2 border-slate-800 ml-2 pl-4">
@@ -2422,7 +2509,7 @@ ${displayBrokerageName}`
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-xs font-mono font-bold text-white uppercase flex items-center gap-1.5">
                   <ClipboardList className="w-4 h-4 text-cyan-400" />
-                  2. Scrub VIN Custody Schedule
+                  Scrub VIN Custody Schedule
                 </h3>
                 <button
                   type="button"
@@ -2462,7 +2549,7 @@ ${displayBrokerageName}`
               </div>
 
               <p className="text-[11px] text-slate-400 font-mono">
-                Step 2 (Scrub VIN Custody): Scrub renewal, submission, or ACORD 127 VINs to separate open recalls from verified closeouts (up to 5 VINs in free preview; full roster &amp; diff sync on paid plans).
+                Scrub renewal, submission, or ACORD 127 VINs to separate open recalls from verified closeouts (up to 5 VINs in free preview; full roster &amp; diff sync on paid plans).
               </p>
               <form onSubmit={handleQuickAccountScrub} className="flex flex-col sm:flex-row gap-2 pt-1">
                 <input
@@ -2494,7 +2581,7 @@ ${displayBrokerageName}`
               <div className="space-y-3 font-mono">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-emerald-400 uppercase tracking-wider">
-                    3. Underwriter Submission Packet
+                    Underwriter Submission Packet
                   </span>
                   <span className="text-[11px] text-slate-400">
                     Score {inspectedAccount.safetyScore}/100
@@ -2502,7 +2589,7 @@ ${displayBrokerageName}`
                 </div>
 
                 <p className="text-xs text-slate-300 leading-relaxed">
-                  Step 3 (Underwriter Packet): Package open vs. verified closeout status and shop remediation milestones for underwriting and loss-control credit reviews—bundling Executive Risk Summary,{" "}
+                  Package open vs. verified closeout status and shop remediation milestones for underwriting and loss-control credit reviews—bundling Executive Risk Summary,{" "}
                   <strong className="text-white">{inspectedAccount.clearedRecalls} cleared</strong> vs.{" "}
                   <strong className="text-red-300">{inspectedAccount.openRecalls} open</strong> recall VINs, and closeout proof (watermarked in preview; unmasked on Brokerage Practice at $995/mo with $100/mo fleet credits).
                 </p>
@@ -2579,7 +2666,7 @@ ${displayBrokerageName}`
       )}
 
       {/* CLIENT ACCOUNTS GRID WITH DAILY TRIAGE & RENEWAL FILTERS */}
-      <div ref={triageSectionRef} className="mb-4 scroll-mt-16">
+      <div ref={triageSectionRef} className="mb-4 scroll-mt-28">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
           <h2 className="text-sm font-mono text-slate-400 uppercase tracking-wider">
             {displayBrokerageName.toUpperCase()} — CLIENT ACCOUNTS &amp; RENEWAL TRIAGE
@@ -2681,7 +2768,7 @@ ${displayBrokerageName}`
                 <div className="my-4 p-3.5 bg-slate-950 rounded-lg border border-slate-800/80 space-y-2">
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-slate-400 flex items-center gap-1.5">
-                      <DollarSign className="w-4 h-4 text-red-400" /> Open Recall Exposure:
+                      <DollarSign className="w-4 h-4 text-red-400" /> Est. Open Recall Exposure:
                     </span>
                     <span className={`font-mono font-bold ${
                       (account.financialExposureUsd || 0) > 0 ? "text-red-400" : "text-emerald-400"
