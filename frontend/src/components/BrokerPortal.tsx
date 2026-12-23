@@ -552,6 +552,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
   const [isGeneratingTeaser, setIsGeneratingTeaser] = useState<boolean>(false);
   const [teaserResult, setTeaserResult] = useState<TeaserAuditResult | null>(null);
   const [copiedTeaserLink, setCopiedTeaserLink] = useState<boolean>(false);
+  const [isPilotModalOpen, setIsPilotModalOpen] = useState<boolean>(false);
 
   const openPricingWithTelemetry = useCallback(
     (
@@ -1018,9 +1019,14 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       renewalDays: 28,
       oldestOpenDefectDays: hasFlag ? 16 : 0,
       staleOpenUnits: hasFlag ? Math.max(1, result.total_open_recalls || 1) : 0,
-      remediationStage: hasFlag
-        ? "ACORD 127 Scrubbed • Closeout Needed"
-        : "ACORD 127 Verified • Renewal Ready",
+      remediationStage:
+        result.import_mode === "diff_update" && result.diff_metrics
+          ? `Mid-Term Diff (+${result.diff_metrics.added_count} / −${result.diff_metrics.removed_count}) • ${
+              hasFlag ? "Closeout Needed" : "Verified"
+            }`
+          : hasFlag
+          ? "ACORD 127 Scrubbed • Closeout Needed"
+          : "ACORD 127 Verified • Renewal Ready",
     };
 
     if (Array.isArray(result.vehicles)) {
@@ -1954,6 +1960,78 @@ ${displayBrokerageName}`
           </div>
         </div>
 
+      </div>
+
+      {/* BEFORE / AFTER PROOF & 30-DAY CREDIT-APPLIED PILOT STRIP */}
+      <div className="mb-6 rounded-2xl bg-gradient-to-r from-slate-900 via-[#0B1424] to-amber-950/25 border border-amber-500/40 p-5 shadow-xl space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-800/90 pb-3">
+          <div>
+            <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-amber-300">
+              First-10-Seconds Proof · Zero VIN Typing Required
+            </span>
+            <h2 className="text-base sm:text-lg font-extrabold text-white font-mono mt-0.5">
+              Before vs. After Custody Proof — Start With a 30-Day Credit-Applied Pilot
+            </h2>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 font-mono text-xs shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                void trackAction("broker", "broker_sample_packet_opened", {
+                  source: "before_after_strip",
+                  brokerage_name: displayBrokerageName,
+                });
+                handleExportUnderwriterPacket(
+                  inspectedAccount || {
+                    id: "vanguard-freight",
+                    name: "Vanguard Freight Lines",
+                    tier: "ENTERPRISE TIER",
+                    totalVins: 84,
+                    openRecalls: 2,
+                    clearedRecalls: 82,
+                    safetyScore: 82,
+                    financialExposureUsd: 250000,
+                    hasNuclearRecall: true,
+                    renewalDays: 24,
+                  },
+                  "account_card"
+                );
+              }}
+              className="px-3.5 py-2 rounded-lg bg-slate-950 hover:bg-slate-800 text-cyan-300 border border-cyan-500/50 font-bold cursor-pointer transition"
+            >
+              Open Sample Packet (1-Click) ↗
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void trackAction("broker", "broker_pilot_cta_clicked", {
+                  pilot_price: "$495",
+                  credited_to: "Brokerage Practice ($995/mo)",
+                  brokerage_name: displayBrokerageName,
+                });
+                setIsPilotModalOpen(true);
+              }}
+              className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold cursor-pointer transition"
+            >
+              Start 30-Day Credit Pilot ($495) →
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 font-mono text-xs">
+          <div className="rounded-xl bg-rose-950/20 border border-rose-500/30 p-3.5 space-y-1">
+            <div className="text-[10px] font-bold uppercase text-rose-300">Before RecallLogic</div>
+            <p className="text-slate-300 leading-snug">
+              Manual ACORD 127 sorting, unscrubbed NHTSA campaigns, stale &gt;14d renewal surprises, and no closeout proof for underwriters.
+            </p>
+          </div>
+          <div className="rounded-xl bg-emerald-950/20 border border-emerald-500/35 p-3.5 space-y-1">
+            <div className="text-[10px] font-bold uppercase text-emerald-300">After RecallLogic (100% Credited Pilot)</div>
+            <p className="text-slate-100 leading-snug">
+              1-click BOR teaser &amp; underwriter packet on 1 renewal/roster, 90/60/30d escalations, and $495 credited 100% toward Month 1 of Brokerage Practice ($995/mo; 10+ fleets graduate to Custom Brokerage).
+            </p>
+          </div>
+        </div>
       </div>
 
       {/* SECTION 2: 4-LINK CHAIN OF CUSTODY & WHY IT MATTERS */}
@@ -3259,6 +3337,63 @@ ${displayBrokerageName}`
         organizationId={activeSelectedClient.id}
         clientName={activeSelectedClient.name}
       />
+
+      {isPilotModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4 font-mono">
+          <div className="bg-slate-900 border border-amber-500/50 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div>
+                <span className="text-[10px] font-bold uppercase text-amber-300">
+                  Low-Friction Entry Point
+                </span>
+                <h3 className="text-base font-extrabold text-white mt-0.5">
+                  30-Day Credit-Applied Pilot ($495)
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsPilotModalOpen(false)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <ul className="space-y-2 text-xs text-slate-300">
+              <li>✓ 1 ACORD 127 schedule scrub + 1 co-branded BOR teaser</li>
+              <li>✓ 1 unwatermarked underwriter submission packet</li>
+              <li>✓ <strong>100% credited</strong> toward Month 1 of Brokerage Practice ($995/mo)</li>
+              <li>✓ 10+ active fleets graduate to Custom Brokerage terms</li>
+            </ul>
+            <div className="flex flex-col gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsPilotModalOpen(false);
+                  openPricingWithTelemetry("broker_30d_credit_pilot_modal", {
+                    planId: "broker",
+                    planName: "Brokerage Practice (Pilot Credit)",
+                    price: "$495",
+                    startCheckoutSession: true,
+                  });
+                }}
+                className="w-full py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs cursor-pointer"
+              >
+                Continue to Activation ($995/mo Anchor) →
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsPilotModalOpen(false);
+                  setIsLeadModalOpen(true);
+                }}
+                className="w-full py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 text-xs font-bold cursor-pointer"
+              >
+                Request Invoice / Sample PDF First
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <PricingUpgradeModal
         isOpen={isPricingOpen}
