@@ -299,7 +299,7 @@ const parseSmartRosterText = (raw: string): ParsedRosterRow[] => {
     ? lowerHeaders.findIndex((h) => h === 'year' || h.includes('model_year') || h.includes('yr'))
     : -1;
   const makeColIdx = hasHeader
-    ? lowerHeaders.findIndex((h) => h === 'make' || h.includes('manufacturer') || h.includes('oem'))
+    ? lowerHeaders.findIndex((h) => h.includes('make') || h.includes('manufacturer') || h.includes('oem'))
     : -1;
   const modelColIdx = hasHeader
     ? lowerHeaders.findIndex((h) => h === 'model')
@@ -430,7 +430,7 @@ const DEFAULT_VEHICLES: MonitoredVehicle[] = [
     engine_state: 'IN-TRANSIT',
     last_location: 'I-35 N • Waco, TX (64 mph)',
     telematics_provider: 'Samsara',
-    ecosystem_feeds: ['SAMSARA GPS', 'NHTSA', 'FLEETIO'],
+    ecosystem_feeds: ['SAMSARA (UPCOMING)', 'NHTSA', 'FLEETIO'],
     remedy_logistics: 'Exposed • Shop Work Order Dispatch Needed',
   },
   {
@@ -500,7 +500,7 @@ const DEFAULT_VEHICLES: MonitoredVehicle[] = [
     engine_state: 'PARKED',
     last_location: 'Dallas Yard #2 • TX',
     telematics_provider: 'Geotab',
-    ecosystem_feeds: ['GEOTAB', 'NHTSA', 'VERIFIED'],
+    ecosystem_feeds: ['GEOTAB (UPCOMING)', 'NHTSA', 'VERIFIED'],
     remedy_logistics: 'Custody Verified • Zero Open Campaigns',
   },
 ];
@@ -539,7 +539,7 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         engine_state: 'IN-TRANSIT',
         last_location: 'I-10 E • Beaumont, TX (65 mph)',
         telematics_provider: 'Samsara',
-        ecosystem_feeds: ['SAMSARA GPS', 'NHTSA', 'CUSTODY LOG'],
+        ecosystem_feeds: ['SAMSARA (UPCOMING)', 'NHTSA', 'CUSTODY LOG'],
         remedy_logistics: 'Exposed • Shop Work Order Needed',
       },
       {
@@ -585,7 +585,7 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         engine_state: 'IN-TRANSIT',
         last_location: 'US-59 N • Lufkin, TX',
         telematics_provider: 'Samsara',
-        ecosystem_feeds: ['SAMSARA GPS', 'NHTSA', 'VERIFIED'],
+        ecosystem_feeds: ['SAMSARA (UPCOMING)', 'NHTSA', 'VERIFIED'],
         remedy_logistics: 'Custody Verified • Audit Ready',
         work_order_id: 'WO #24',
         fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/24`,
@@ -615,7 +615,7 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         engine_state: 'IN-TRANSIT',
         last_location: 'I-71 N • Mansfield, OH',
         telematics_provider: 'Geotab',
-        ecosystem_feeds: ['GEOTAB', 'NHTSA', 'CUSTODY LOG'],
+        ecosystem_feeds: ['GEOTAB (UPCOMING)', 'NHTSA', 'CUSTODY LOG'],
         remedy_logistics: 'Exposed • Critical Brake Defect Hold',
       },
       {
@@ -637,7 +637,7 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         engine_state: 'IDLE',
         last_location: 'Pittsburgh Yard • PA',
         telematics_provider: 'Geotab',
-        ecosystem_feeds: ['GEOTAB', 'NHTSA', 'CUSTODY LOG'],
+        ecosystem_feeds: ['GEOTAB (UPCOMING)', 'NHTSA', 'CUSTODY LOG'],
         remedy_logistics: 'Exposed • Dealer Parts Dispatched',
         work_order_id: 'WO #23',
         fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/23`,
@@ -661,7 +661,7 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         engine_state: 'PARKED',
         last_location: 'Columbus Yard • OH',
         telematics_provider: 'Geotab',
-        ecosystem_feeds: ['GEOTAB', 'NHTSA', 'VERIFIED'],
+        ecosystem_feeds: ['GEOTAB (UPCOMING)', 'NHTSA', 'VERIFIED'],
         remedy_logistics: 'Custody Verified • Audit Ready',
         work_order_id: 'WO #24',
         fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/24`,
@@ -691,7 +691,7 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         engine_state: 'IN-TRANSIT',
         last_location: 'I-25 N • Fort Collins, CO',
         telematics_provider: 'Samsara',
-        ecosystem_feeds: ['SAMSARA GPS', 'NHTSA', 'VERIFIED'],
+        ecosystem_feeds: ['SAMSARA (UPCOMING)', 'NHTSA', 'VERIFIED'],
         remedy_logistics: 'Custody Verified • Audit Ready',
         work_order_id: 'WO #24',
         fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/24`,
@@ -715,7 +715,7 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         engine_state: 'PARKED',
         last_location: 'Salt Lake Depot • UT',
         telematics_provider: 'Samsara',
-        ecosystem_feeds: ['SAMSARA GPS', 'NHTSA', 'VERIFIED'],
+        ecosystem_feeds: ['SAMSARA (UPCOMING)', 'NHTSA', 'VERIFIED'],
         remedy_logistics: 'Custody Verified • Audit Ready',
         work_order_id: 'WO #25',
         fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/25`,
@@ -769,7 +769,7 @@ const DEMO_FLEET_PROFILES: Record<string, FleetDemoProfile> = {
         engine_state: 'IN-TRANSIT',
         last_location: 'Loop 101 • Scottsdale, AZ',
         telematics_provider: 'Samsara',
-        ecosystem_feeds: ['SAMSARA GPS', 'NHTSA', 'VERIFIED'],
+        ecosystem_feeds: ['SAMSARA (UPCOMING)', 'NHTSA', 'VERIFIED'],
         remedy_logistics: 'Custody Verified • Audit Ready',
         work_order_id: 'WO #25',
         fleetio_wo_url: `https://secure.fleetio.com/${FLEETIO_ACCOUNT_SLUG}/work_orders/25`,
@@ -1036,13 +1036,13 @@ const buildVehicleCustodyTimeline = (vehicle: MonitoredVehicle): CustodyAuditEve
     if ((vehicle.miles_since_detection ?? 0) > 0) {
       events.push({
         id: `${vehicle.id}-ev-2`,
-        timestamp: 'Live Telemetry',
+        timestamp: 'Preview Telemetry',
         stage: 'TELEMETRY_EXPOSURE',
         title: `${(vehicle.miles_since_detection ?? 0).toLocaleString()} Miles Logged Post-Notice`,
         detail: `Odometer currently at ${(vehicle.odometer_miles || 250000).toLocaleString()} mi (${
           vehicle.last_location || vehicle.terminal || 'Active Route'
         }).`,
-        source: `${vehicle.telematics_provider || 'Telematics'} (Preview / Upcoming)`,
+        source: `${vehicle.telematics_provider || 'Telematics'} (Upcoming · Preview)`,
       });
     }
 
@@ -1076,7 +1076,7 @@ const buildVehicleCustodyTimeline = (vehicle: MonitoredVehicle): CustodyAuditEve
       timestamp: 'Timestamped & Locked',
       stage: 'WEBHOOK_CLOSED',
       title: 'Custody Verified • $0 Open Recall Benchmark',
-      detail: 'Certified defect-free for commercial auto underwriter rate-credit defense.',
+      detail: 'Certified defect-free for commercial auto underwriter review.',
       source: 'RecallLogic Custody Ledger',
     });
   }
@@ -1256,13 +1256,13 @@ const computeCustodyCompleteness = (
       reason: isUnlinkedCsv
         ? 'CSV-only (unlinked — connect Fleetio or add meter)'
         : vehicle.odometer_miles === 0
-        ? 'Odometer reads 0 mi — sync Fleetio meter or Samsara/Geotab'
-        : 'Pending baseline meter or Samsara/Geotab sync',
+        ? 'Odometer reads 0 mi — sync Fleetio meter (Samsara/Geotab upcoming)'
+        : 'Pending baseline meter (Samsara/Geotab sync upcoming)',
     },
     field_context: {
       present: hasFieldContext,
       label: 'Field Context (DVIR & Faults)',
-      reason: 'Attest no-fault window today or sync Samsara/Geotab DVIR & faults',
+      reason: 'Attest no-fault window today (Samsara & Geotab sync upcoming)',
     },
     closeout: {
       present: hasCloseout,
@@ -3128,7 +3128,13 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
           compliance_status: v.compliance_status,
           fleetio_work_order: v.work_order_id,
         }));
-        await exportLossControlPdf(targetFleet, previewTasks, broker, false);
+        await exportLossControlPdf(
+          targetFleet,
+          previewTasks,
+          broker,
+          false,
+          resolvedFleetInfo.isDemoMode
+        );
         return;
       }
 
@@ -3166,7 +3172,13 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         compliance_status: v.compliance_status,
         fleetio_work_order: v.work_order_id,
       }));
-      await exportLossControlPdf(targetFleet, fallbackTasks, broker, Boolean(isPaidFleet));
+      await exportLossControlPdf(
+        targetFleet,
+        fallbackTasks,
+        broker,
+        Boolean(isPaidFleet),
+        resolvedFleetInfo.isDemoMode
+      );
     } finally {
       setIsExportingPDF(false);
       if (!isPaidFleet) {
@@ -3260,7 +3272,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               RecallLogic proves whether your fleet can survive a claim, renewal, or audit—bridging federal recall notices to verified shop closeout proof.
             </p>
             <p className="text-slate-400 text-xs mt-0.5">
-              Start from CSV/VIN rosters or Fleetio work orders today, with automated Samsara &amp; Geotab odometer, DVIR, and fault-code sync rolling out next (Growth $495/mo · Enterprise $1,450/mo).
+              Start from CSV/VIN rosters or Fleetio work orders today, with automated Samsara &amp; Geotab odometer, DVIR, and fault-code sync upcoming pending Marketplace certification (Growth $495/mo · Enterprise $1,450/mo).
             </p>
           </div>
 
@@ -3334,8 +3346,8 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/40 font-bold text-[10px] uppercase">
-              Upcoming Integrations
+            <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/40 font-bold text-[10px] uppercase">
+              Upcoming · Marketplace Certification
             </span>
             <span className="text-slate-300">
               <strong className="text-white">Samsara &amp; Geotab</strong> Automated Odometer, DVIR &amp; Fault-Code Sync
@@ -3521,16 +3533,16 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
               <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800">CSV / SYNC</span>
             </div>
             <div className="text-slate-400 mt-1 leading-snug">
-              Satisfied today via CSV meter column or Fleetio sync; Samsara/Geotab auto-pull automates updates.
+              Satisfied today via CSV meter column or Fleetio sync; Samsara/Geotab auto-pull is upcoming.
             </div>
           </div>
           <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3">
             <div className="flex items-center justify-between gap-1">
               <span className="text-cyan-300 font-bold">03 · Field Context</span>
-              <span className="text-[9px] px-1.5 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-800">ATTEST TODAY</span>
+              <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-950 text-amber-300 border border-amber-800">UPCOMING · ATTEST</span>
             </div>
             <div className="text-slate-400 mt-1 leading-snug">
-              Log a no-fault window attestation now; Samsara/Geotab DVIR &amp; fault-code sync automates it next.
+              Log a no-fault window attestation now; Samsara &amp; Geotab DVIR/fault sync is upcoming.
             </div>
           </div>
           <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3">
