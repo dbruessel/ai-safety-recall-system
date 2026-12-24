@@ -22,7 +22,6 @@ interface TierPlan {
   billing: string;
   badge?: string;
   badgeClass?: string;
-  incentiveCallout?: string;
   popular?: boolean;
   buttonText: string;
   buttonClass: string;
@@ -135,30 +134,33 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
   if (!isOpen) return null;
 
   const activeAttr = getActiveCampaignAttribution();
+  const isBrokerView = portal === 'broker';
+  // Only show the $99 fleet intro offer if explicitly on the fleet portal
+  const showFleetIntro99 = !isBrokerView && activeAttr.isCampaignG;
 
   const plans: TierPlan[] = [
     {
       id: 'growth',
       name: 'Growth Fleet',
       subtitle: 'Compliance Essentials',
-      price: activeAttr.isCampaignG ? '$99' : '$495',
-      billing: activeAttr.isCampaignG ? '/ 30-day pilot' : '/mo',
-      badge: activeAttr.isCampaignG ? '30-DAY PILOT OFFER' : undefined,
-      badgeClass: activeAttr.isCampaignG ? 'bg-emerald-400 text-slate-950' : undefined,
-      buttonText: activeAttr.isCampaignG
+      price: showFleetIntro99 ? '$99' : '$495',
+      billing: showFleetIntro99 ? '/ 30-day pilot' : '/mo',
+      badge: showFleetIntro99 ? '30-DAY PILOT OFFER' : undefined,
+      badgeClass: showFleetIntro99 ? 'bg-emerald-400 text-slate-950' : undefined,
+      buttonText: showFleetIntro99
         ? 'Activate $99 30-Day Pilot →'
         : 'Select Growth Fleet',
-      buttonClass: activeAttr.isCampaignG
+      buttonClass: showFleetIntro99
         ? 'bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-bold'
         : 'bg-slate-800 hover:bg-slate-700 text-slate-200',
-      cardClass: activeAttr.isCampaignG
+      cardClass: showFleetIntro99
         ? 'border-emerald-400/80 bg-gradient-to-b from-emerald-950/40 to-slate-900/90'
         : 'border-slate-800 bg-slate-900/90',
       features: [
         'Up to 100 Power Units',
         'Continuous NHTSA Defect Feed',
         'CSV & Bulk VIN Roster Sync',
-        'Punitive Risk Threshold Alerts',
+        '2-Way Fleetio Work-Order Sync',
         'Underwriter Evidence Locker',
       ],
     },
@@ -168,19 +170,22 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
       subtitle: 'Multi-Hub Risk Defense',
       price: '$1,450',
       billing: '/mo',
-      badge: 'MOST POPULAR',
+      badge: !isBrokerView ? 'MOST POPULAR' : undefined,
       badgeClass: 'bg-[#06B6D4] text-slate-950',
-      popular: true,
+      popular: !isBrokerView,
       buttonText: 'Select Enterprise Fleet',
-      buttonClass: 'bg-[#06B6D4] hover:bg-cyan-400 text-slate-950 font-bold',
-      cardClass:
-        'border-cyan-500/80 bg-gradient-to-b from-cyan-950/40 to-slate-900/90 shadow-xl shadow-cyan-950/50',
+      buttonClass: !isBrokerView
+        ? 'bg-[#06B6D4] hover:bg-cyan-400 text-slate-950 font-bold'
+        : 'bg-slate-800 hover:bg-slate-700 text-slate-200',
+      cardClass: !isBrokerView
+        ? 'border-cyan-500/80 bg-gradient-to-b from-cyan-950/40 to-slate-900/90 shadow-xl shadow-cyan-950/50'
+        : 'border-slate-800 bg-slate-900/90',
       features: [
         'Up to 250 Power Units',
         'API & Webhook Roster Ingestion',
         'Multi-Terminal Division Rollups',
-        'Signed PDF Underwriter Certs',
-        '5%–15% Rate Credit Evidence',
+        'Unmasked PDF Underwriter Reports',
+        'Carrier Submission & Audit Evidence',
       ],
     },
     {
@@ -189,19 +194,24 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
       subtitle: 'White-Label Command',
       price: '$995',
       billing: '/mo',
-      badge: 'AGENCY PARTNER',
-      badgeClass: 'bg-amber-500 text-slate-950',
-      incentiveCallout:
-        'Credits up to 5 fleets (max $500/mo) — 10+ active fleets graduate to Custom Brokerage',
+      badge: isBrokerView ? 'RECOMMENDED FOR BROKERS' : 'AGENCY PARTNER',
+      badgeClass: isBrokerView
+        ? 'bg-emerald-400 text-slate-950'
+        : 'bg-amber-500 text-slate-950',
+      popular: isBrokerView,
       buttonText: 'Select Brokerage Practice',
-      buttonClass: 'bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold',
-      cardClass: 'border-amber-500/40 bg-slate-900/90',
+      buttonClass: isBrokerView
+        ? 'bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-bold'
+        : 'bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold',
+      cardClass: isBrokerView
+        ? 'border-emerald-400/80 bg-gradient-to-b from-emerald-950/40 to-slate-900/90 shadow-xl shadow-emerald-950/50'
+        : 'border-amber-500/40 bg-slate-900/90',
       features: [
         '10 Client Fleet Workspaces',
         'Unlimited Pre-Bind VIN Scrubs',
-        'Co-Branded Agency Portal',
-        'Carrier Submission Packets',
+        'Co-Branded Agency Audit PDFs',
         'Unlimited Producer Seats',
+        '$100/mo credit per referred paid fleet (up to 5)',
       ],
     },
     {
@@ -217,11 +227,11 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
       cardClass:
         'border-purple-500/50 bg-gradient-to-b from-purple-950/30 to-slate-900/90',
       features: [
-        '10+ broker-referred fleets (graduation) / 500+ units',
-        'Custom Telematics & ERP Webhooks',
-        'Dedicated Loss Control Engineer',
+        '10+ Client Fleets or 500+ Power Units',
+        'Priority Telematics Rollout & ERP Webhooks',
+        'Dedicated Loss Control Onboarding',
         'Custom Domain & Carrier Portal',
-        'SOC2 & Custom MSA / SLA',
+        'Custom MSA & Enterprise SLA',
       ],
     },
   ];
@@ -232,7 +242,8 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
     companyToUse: string
   ) => {
     const attribution = getActiveCampaignAttribution();
-    const campaignActive = attribution.isCampaignG;
+    const isFleetIntro99Checkout =
+      portal !== 'broker' && attribution.isCampaignG && plan.id === 'growth';
     const backendTierKey = plan.id as 'growth' | 'enterprise' | 'broker';
 
     setLoadingTier(plan.id);
@@ -252,7 +263,7 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
           plan_id: backendTierKey,
           ui_plan_id: plan.id,
           plan_name: plan.name,
-          price: campaignActive && plan.id === 'growth' ? '$99' : plan.price,
+          price: isFleetIntro99Checkout ? '$99' : plan.price,
           prospect_email: cleanEmail,
           prospect_company: cleanCompany,
           customer_email: cleanEmail,
@@ -275,7 +286,7 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
             email: cleanEmail,
             brokerage_name: cleanCompany,
             portfolio_size: `Checkout: ${plan.name} (${
-              campaignActive && plan.id === 'growth' ? '$99 intro' : plan.price
+              isFleetIntro99Checkout ? '$99 intro' : plan.price
             })${
               attribution.referringBroker
                 ? ` [via ${attribution.referringBroker}]`
@@ -315,17 +326,14 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
             company_name: cleanCompany,
             utm_campaign:
               attribution.utm_campaign ||
-              (campaignActive ? CAMPAIGN_G_ID : undefined),
+              (attribution.isCampaignG ? CAMPAIGN_G_ID : undefined),
             campaign:
               attribution.utm_campaign ||
-              (campaignActive ? CAMPAIGN_G_ID : undefined),
+              (attribution.isCampaignG ? CAMPAIGN_G_ID : undefined),
             utm_source: attribution.utm_source || undefined,
             utm_medium: attribution.utm_medium || undefined,
             referring_broker: attribution.referringBroker || undefined,
-            offer_type:
-              campaignActive && plan.id === 'growth'
-                ? 'fleet_intro_99'
-                : undefined,
+            offer_type: isFleetIntro99Checkout ? 'fleet_intro_99' : undefined,
             success_url: successUrl,
             cancel_url: cancelUrl,
           }),
@@ -500,17 +508,10 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
                     <p className="text-[10px] text-slate-400 mt-0.5">{plan.subtitle}</p>
                   </div>
 
-                  <div>
-                    <div className="flex items-baseline gap-0.5">
-                      <span className="text-2xl font-black text-white font-mono">{plan.price}</span>
-                      {plan.billing && (
-                        <span className="text-[10px] text-slate-400 font-mono">{plan.billing}</span>
-                      )}
-                    </div>
-                    {plan.incentiveCallout && (
-                      <p className="mt-1.5 text-[9px] leading-snug text-emerald-400 bg-emerald-950/50 border border-emerald-500/30 rounded px-2 py-1">
-                        {plan.incentiveCallout}
-                      </p>
+                  <div className="flex items-baseline gap-0.5">
+                    <span className="text-2xl font-black text-white font-mono">{plan.price}</span>
+                    {plan.billing && (
+                      <span className="text-[10px] text-slate-400 font-mono">{plan.billing}</span>
                     )}
                   </div>
 

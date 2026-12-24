@@ -6,7 +6,7 @@ export interface StickyActivateBannerProps {
   portal: TelemetryPortal;
   companyName?: string;
   isPaidActive?: boolean;
-  isPilotOffer?: boolean;
+  isPilotOffer?: boolean; // Retained for backward prop compatibility
   exposedCount?: number;
   onActivateClick: () => void;
   className?: string;
@@ -17,7 +17,6 @@ export const StickyActivateBanner: React.FC<StickyActivateBannerProps> = ({
   portal,
   companyName = "",
   isPaidActive = false,
-  isPilotOffer = false,
   exposedCount = 0,
   onActivateClick,
   className = "",
@@ -41,9 +40,7 @@ export const StickyActivateBanner: React.FC<StickyActivateBannerProps> = ({
   const resolvedCtaLabel =
     ctaLabel ||
     (portal === "broker"
-      ? isPilotOffer
-        ? "Start $495 Credit Pilot"
-        : "Activate Brokerage Plan"
+      ? "Activate Brokerage Plan"
       : portal === "landing"
       ? "Activate Recall Custody"
       : "Activate Fleet Custody");
@@ -61,38 +58,29 @@ export const StickyActivateBanner: React.FC<StickyActivateBannerProps> = ({
 
           {portal === "broker" ? (
             <p className="text-slate-200 text-[11px] sm:text-xs truncate min-w-0">
-              <strong className="text-white">Brokerage Practice + Unlimited Pre-Bind VIN Scrubs</strong>{" "}
-              —{" "}
-              {isPilotOffer ? (
-                <>
-                  <strong className="text-amber-300">$495 30-Day Pilot</strong>{" "}
-                  <span className="text-slate-400">
-                    (100% credited to Month 1 · $995/mo up to 5 fleets · 10+ fleets Custom)
-                  </span>
-                </>
-              ) : (
-                <>
-                  <strong className="text-emerald-400">$995/mo</strong>{" "}
-                  <span className="text-slate-400">
-                    (Credits up to 5 fleets · $495 30d pilot available · 10+ fleets Custom)
-                  </span>
-                </>
-              )}
+              <strong className="text-white">Unlimited Pre-Bind VIN Scrubs + Co-Branded Audit PDFs</strong>{" "}
+              — <strong className="text-emerald-400">$995/mo</strong>{" "}
+              <span className="text-slate-400">
+                ({exposedCount > 0
+                  ? `${exposedCount} exposed account${exposedCount === 1 ? "" : "s"} flagged · `
+                  : "10 client workspaces · "}
+                Instant activation)
+              </span>
             </p>
           ) : portal === "landing" ? (
             <p className="text-slate-200 text-[11px] sm:text-xs truncate min-w-0">
               <strong className="text-white">Single Chain of Custody for Fleets &amp; Brokers</strong>{" "}
               — <strong className="text-emerald-400">Fleets from $495/mo · Brokers $995/mo</strong>{" "}
-              <span className="text-slate-400">
-                ($495 30-day credit-applied pilot available · Instant activation)
-              </span>
+              <span className="text-slate-400">(Instant activation)</span>
             </p>
           ) : (
             <p className="text-slate-200 text-[11px] sm:text-xs truncate min-w-0">
               <strong className="text-white">Continuous NHTSA Fleet Custody + Underwriter PDFs</strong>{" "}
               — <strong className="text-emerald-400">From $495/mo</strong>{" "}
               <span className="text-slate-400">
-                ({exposedCount > 0 ? `${exposedCount} exposed unit${exposedCount === 1 ? "" : "s"} flagged · ` : ""}
+                ({exposedCount > 0
+                  ? `${exposedCount} exposed unit${exposedCount === 1 ? "" : "s"} flagged · `
+                  : ""}
                 Instant activation)
               </span>
             </p>
