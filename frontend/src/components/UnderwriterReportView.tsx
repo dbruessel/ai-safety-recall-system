@@ -26,11 +26,15 @@ export interface TaskboardRecallItem {
 export interface UnderwriterReportViewProps {
   tasks?: TaskboardRecallItem[];
   companyName?: string;
+  isDemoMode?: boolean;
 }
+
+const DEMO_FALLBACK_VIN = '1FUJGLDR5MLKE1234';
 
 export const UnderwriterReportView: React.FC<UnderwriterReportViewProps> = ({
   tasks: initialTasks,
   companyName: initialCompanyName,
+  isDemoMode = false,
 }) => {
   const [tasks, setTasks] = useState<TaskboardRecallItem[]>(initialTasks || []);
   const [companyName, setCompanyName] = useState<string>(initialCompanyName || 'Audited Fleet Carrier');
@@ -47,6 +51,7 @@ export const UnderwriterReportView: React.FC<UnderwriterReportViewProps> = ({
       try {
         const params = new URLSearchParams(window.location.search);
         const token = params.get('token');
+        const allowDemoOverride = isDemoMode || params.get('demo') === 'true';
 
         if (!token) {
           setTokenError('Access Denied: Missing or malformed Underwriter Token.');
@@ -99,23 +104,40 @@ export const UnderwriterReportView: React.FC<UnderwriterReportViewProps> = ({
           .eq('profile_id', tokenRecord.profile_id);
 
         if (vehicles && vehicles.length > 0) {
-          const mappedTasks: TaskboardRecallItem[] = vehicles.map((v) => ({
-            id: v.id,
-            unit_number: `UNIT-${v.vin.slice(-4)}`,
-            vin: v.vin,
-            make_model: `${v.year || ''} ${v.make || ''} ${v.model || ''}`.toUpperCase().trim() || 'COMMERCIAL POWER UNIT',
-            campaign_number: v.vin === '1FUJGLDR5MLKE1234'
-              ? '23V-891 — STEERING AXLE DRAG LINK'
-              : 'NHTSA MONITORED • ZERO OPEN RECALLS',
-            component: v.vin === '1FUJGLDR5MLKE1234'
-              ? 'NHTSA Priority Safety Campaign • Action Required'
-              : 'Continuous Safety Ingestion Active',
-            severity: v.vin === '1FUJGLDR5MLKE1234' ? 'NUCLEAR' : 'Low',
-            compliance_status: v.vin === '1FUJGLDR5MLKE1234' ? 'OPEN' : 'CLEARED',
-            status: v.vin === '1FUJGLDR5MLKE1234' ? 'Open' : 'Cleared',
-            created_at: v.created_at || new Date().toISOString(),
-            closed_at: v.vin !== '1FUJGLDR5MLKE1234' ? v.created_at : undefined,
-          }));
+          const mappedTasks: TaskboardRecallItem[] = vehicles.map((v) => {
+            const isDemoOverrideVin = allowDemoOverride && v.vin === DEMO_FALLBACK_VIN;
+            const rawStatus = String(
+              v.compliance_status || v.status || (isDemoOverrideVin ? 'OPEN' : 'CLEARED')
+            ).toUpperCase();
+            const isCleared = rawStatus === 'CLEARED' || rawStatus === 'CLOSED';
+
+            return {
+              id: v.id,
+              unit_number: v.unit_number || `UNIT-${String(v.vin || '').slice(-4)}`,
+              vin: v.vin,
+              year: v.year,
+              make: v.make,
+              model: v.model,
+              make_model:
+                `${v.year || ''} ${v.make || ''} ${v.model || ''}`.toUpperCase().trim() ||
+                'COMMERCIAL POWER UNIT',
+              campaign_number: isDemoOverrideVin
+                ? '23V-891 — STEERING AXLE DRAG LINK'
+                : v.campaign_id || v.nhtsa_campaign_number || 'NHTSA MONITORED • ZERO OPEN RECALLS',
+              component: isDemoOverrideVin
+                ? 'NHTSA Priority Safety Campaign • Action Required'
+                : v.safety_recall_details || 'Continuous NHTSA Safety Ingestion Active',
+              severity: isDemoOverrideVin
+                ? 'NUCLEAR'
+                : v.severity || (isCleared ? 'Low' : 'High'),
+              compliance_status: isDemoOverrideVin ? 'OPEN' : rawStatus,
+              status: isDemoOverrideVin ? 'Open' : v.status || (isCleared ? 'Cleared' : 'Open'),
+              fleetio_work_order: v.work_order_id || v.fleetio_work_order,
+              receipt_url: v.receipt_url,
+              created_at: v.created_at || new Date().toISOString(),
+              closed_at: isCleared ? v.closed_at || v.updated_at || v.created_at : undefined,
+            };
+          });
           setTasks(mappedTasks);
         } else {
           // Fallback demo baseline if monitored_vehicles is currently empty
@@ -123,7 +145,7 @@ export const UnderwriterReportView: React.FC<UnderwriterReportViewProps> = ({
             {
               id: 'demo-1',
               unit_number: 'UNIT-101',
-              vin: '1FUJGLDR5MLKE1234',
+              vin: DEMO_FALLBACK_VIN,
               make_model: 'FREIGHTLINER CASCADIA 2023',
               campaign_number: '23V-891 — STEERING AXLE DRAG LINK',
               component: 'NHTSA Priority Safety Campaign',
@@ -170,19 +192,21 @@ export const UnderwriterReportView: React.FC<UnderwriterReportViewProps> = ({
     };
 
     fetchTokenData();
-  }, [initialTasks]);
+  }, [initialTasks, isDemoMode]);
 
   // RISK & COMPLIANCE METRICS
   const metrics = useMemo(() => {
     const total = tasks.length;
-    const completed = tasks.filter(
-      (t) => (t.compliance_status || t.status || '').toUpperCase() === 'CLEARED'
-    );
+    const completed = tasks.filter((t) => {
+      const normalized = (t.compliance_status || t.status || '').toUpperCase();
+      return normalized === 'CLEARED' || normalized === 'CLOSED';
+    });
     const score = total > 0 ? Math.round((completed.length / total) * 100) : 100;
 
     let exposure = 0;
     tasks.forEach((t) => {
-      const isCleared = (t.compliance_status || t.status || '').toUpperCase() === 'CLEARED';
+      const normalized = (t.compliance_status || t.status || '').toUpperCase();
+      const isCleared = normalized === 'CLEARED' || normalized === 'CLOSED';
       if (!isCleared) {
         const sev = (t.severity || '').toUpperCase();
         if (sev === 'NUCLEAR' || sev === 'CRITICAL') exposure += 250000;
@@ -230,7 +254,6 @@ export const UnderwriterReportView: React.FC<UnderwriterReportViewProps> = ({
   return (
     <div className="min-h-screen bg-[#0B0F17] text-white font-mono p-4 sm:p-8 space-y-6">
       <div className="max-w-7xl mx-auto space-y-6">
-        
         {/* HEADER & CERTIFICATE CONTROLS */}
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-4">
           <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-slate-800 pb-4">
@@ -272,18 +295,24 @@ export const UnderwriterReportView: React.FC<UnderwriterReportViewProps> = ({
               <div className="text-3xl font-black text-emerald-400">{metrics.complianceScore}%</div>
               <div>
                 <span className="inline-block bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-[10px] px-2 py-0.5 rounded font-bold">
-                  {metrics.complianceScore >= 90 ? '✓ Premium Credit Eligible' : 'Standard Appetite'}
+                  {metrics.complianceScore >= 90
+                    ? '✓ Documentation Threshold Met'
+                    : 'Remediation In Progress'}
                 </span>
               </div>
             </div>
 
             <div className="bg-slate-950 border border-slate-800 p-4 rounded-xl space-y-1.5">
               <span className="text-xs text-slate-400 uppercase">Tort Liability Shield</span>
-              <div className={`text-3xl font-black ${metrics.isShieldActive ? 'text-emerald-400' : 'text-red-500'}`}>
+              <div
+                className={`text-3xl font-black ${
+                  metrics.isShieldActive ? 'text-emerald-400' : 'text-red-500'
+                }`}
+              >
                 {metrics.formattedExposure}
               </div>
               <span className="text-[10px] text-slate-400 block">
-                {metrics.isShieldActive ? 'Zero Punitive Breach' : 'Action Required'}
+                {metrics.isShieldActive ? 'Zero Unremedied Exposure Logged' : 'Action Required'}
               </span>
             </div>
 
@@ -294,22 +323,28 @@ export const UnderwriterReportView: React.FC<UnderwriterReportViewProps> = ({
             </div>
 
             <div className="bg-slate-950 border border-cyan-500/30 p-4 rounded-xl space-y-1.5">
-              <span className="text-xs text-cyan-400 font-bold uppercase">Loss-Ratio Standing</span>
+              <span className="text-xs text-cyan-400 font-bold uppercase">Loss-Control Posture</span>
               <div className="text-3xl font-black text-white">
-                {metrics.isShieldActive ? '15% CREDIT' : 'SURCHARGE RISK'}
+                {metrics.isShieldActive ? 'VERIFIED' : 'EXPOSURE OPEN'}
               </div>
-              <span className="text-[10px] text-slate-400 block">Tier-1 Loss Defense Standing</span>
+              <span className="text-[10px] text-slate-400 block">
+                {metrics.isShieldActive
+                  ? 'Subject to Underwriter / Carrier Review'
+                  : 'Open Recall Documentation Pending'}
+              </span>
             </div>
           </div>
         </div>
 
         {/* VERIFIED AUDIT LOG TABLE */}
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-4">
-          <div className="flex justify-between items-center">
+          <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2">
             <h2 className="text-sm uppercase font-bold text-slate-200 tracking-wider">
               Audited Vehicle Roster &amp; Remedy Attestations
             </h2>
-            <span className="text-slate-500 text-xs">Live Telematics Sync Active</span>
+            <span className="text-slate-500 text-xs">
+              NHTSA &amp; Fleetio Sync Active · Samsara &amp; Geotab Telematics Upcoming
+            </span>
           </div>
 
           <div className="border border-slate-800 rounded-xl overflow-hidden text-xs">
@@ -351,7 +386,7 @@ export const UnderwriterReportView: React.FC<UnderwriterReportViewProps> = ({
                         <td className="p-3">
                           <span
                             className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
-                              status === 'CLEARED'
+                              status === 'CLEARED' || status === 'CLOSED'
                                 ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
                                 : status === 'SCHEDULED'
                                 ? 'bg-amber-950 text-amber-400 border border-amber-800'
@@ -375,7 +410,7 @@ export const UnderwriterReportView: React.FC<UnderwriterReportViewProps> = ({
                             >
                               View Invoice ↗
                             </a>
-                          ) : status === 'CLEARED' ? (
+                          ) : status === 'CLEARED' || status === 'CLOSED' ? (
                             <span className="text-slate-400">NHTSA Zero-Defect Record</span>
                           ) : (
                             <span className="text-rose-400">Pending Shop Action</span>
@@ -392,7 +427,7 @@ export const UnderwriterReportView: React.FC<UnderwriterReportViewProps> = ({
 
         {/* LEGAL ATTESTATION BANNER */}
         <div className="p-4 bg-slate-950/60 border border-slate-800/80 rounded-xl text-[11px] text-slate-400 leading-relaxed">
-          <strong className="text-slate-300">UNDERWRITER ATTESTATION:</strong> This read-only portal reflects continuous, autonomous ingestion from NHTSA federal safety campaign databases. Open recall defects that are unremedied represent uninsurable punitive liability risks under standard commercial gross negligence doctrines.
+          <strong className="text-slate-300">UNDERWRITER ATTESTATION:</strong> This read-only report summarizes NHTSA recall status and available shop/custody records as of retrieval. It does not constitute carrier underwriting approval, binding coverage, or guaranteed premium credits; final rate treatment remains solely with the issuing insurer.
         </div>
       </div>
     </div>
