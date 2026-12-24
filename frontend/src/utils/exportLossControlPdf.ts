@@ -8,9 +8,17 @@ export interface PdfVehicleTask {
   campaign_number: string;
   component?: string;
   severity?: 'NUCLEAR' | 'HIGH' | 'MEDIUM' | 'LOW' | string;
-  compliance_status: 'OPEN' | 'SCHEDULED' | 'CLEARED' | string;
+  compliance_status: 'OPEN' | 'SCHEDULED' | 'CLEARED' | 'CLOSED' | string;
   fleetio_work_order?: string;
   additional_campaigns_count?: number;
+}
+
+export interface ExportLossControlPdfOptions {
+  companyName?: string;
+  providedTasks?: PdfVehicleTask[];
+  preparedBy?: string;
+  isPaid?: boolean;
+  isDemoMode?: boolean;
 }
 
 interface ScoredRecall {
@@ -20,8 +28,40 @@ interface ScoredRecall {
   severity: 'NUCLEAR' | 'HIGH' | 'MEDIUM';
 }
 
+const DEMO_FALLBACK_VIN = '1FUJGLDR5MLKE1234';
 const NUCLEAR_KEYWORDS = ['brake', 'steering', 'fuel', 'fire', 'axle', 'wheel', 'throttle'];
 const HIGH_KEYWORDS = ['air bag', 'airbag', 'suspension', 'tire', 'driveshaft', 'seat belt'];
+
+const DEFAULT_DEMO_BASELINE: PdfVehicleTask[] = [
+  {
+    unit_number: 'UNIT-101',
+    vin: DEMO_FALLBACK_VIN,
+    make_model: 'FREIGHTLINER CASCADIA 2023',
+    campaign_number: '23V-891 — STEERING AXLE DRAG LINK',
+    component: 'NHTSA Priority Safety Campaign • Action Required',
+    severity: 'NUCLEAR',
+    compliance_status: 'OPEN',
+    fleetio_work_order: 'WO-FLT-889102',
+  },
+  {
+    unit_number: 'UNIT-204',
+    vin: '1FT8W1Y85PKA54321',
+    make_model: 'FORD TRANSIT VAN 2022',
+    campaign_number: '24V-012 — REAR DRIVESHAFT FLEX COUPLING',
+    component: 'NHTSA Priority Safety Campaign • Action Required',
+    severity: 'HIGH',
+    compliance_status: 'SCHEDULED',
+  },
+  {
+    unit_number: 'UNIT-309',
+    vin: '5YJ3E1EA7MF987654',
+    make_model: 'VOLVO VNL 860 2023',
+    campaign_number: '23V-838 — AIR BRAKE ACTUATOR DIAPHRAGM',
+    component: 'NHTSA Priority Safety Campaign • Action Required',
+    severity: 'HIGH',
+    compliance_status: 'CLEARED',
+  },
+];
 
 function escapeHtml(value: string): string {
   return value
@@ -30,6 +70,13 @@ function escapeHtml(value: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+function normalizeStatus(status?: string): 'CLEARED' | 'SCHEDULED' | 'OPEN' {
+  const upper = (status || 'OPEN').toUpperCase();
+  if (upper === 'CLEARED' || upper === 'CLOSED') return 'CLEARED';
+  if (upper === 'SCHEDULED' || upper === 'IN PROGRESS') return 'SCHEDULED';
+  return 'OPEN';
 }
 
 export function formatExportVin(vin: string, isPaid: boolean): string {
@@ -52,87 +99,81 @@ export async function exportLossControlPdf(
   companyName: string = 'Standard Company',
   providedTasks?: PdfVehicleTask[],
   preparedBy?: string,
-  isPaid: boolean = false
+  isPaid: boolean = false,
+  isDemoMode: boolean = false
 ) {
   let tasks: PdfVehicleTask[] = providedTasks || [];
+  let effectiveDemoMode = isDemoMode;
 
   if (!providedTasks || providedTasks.length === 0) {
-    const defaultBaseline: PdfVehicleTask[] = [
-      {
-        unit_number: 'UNIT-101',
-        vin: '1FUJGLDR5MLKE1234',
-        make_model: 'FREIGHTLINER CASCADIA 2023',
-        campaign_number: '23V-891 — STEERING AXLE DRAG LINK',
-        component: 'NHTSA Priority Safety Campaign • Action Required',
-        severity: 'NUCLEAR',
-        compliance_status: 'OPEN',
-        fleetio_work_order: 'WO-FLT-889102',
-      },
-      {
-        unit_number: 'UNIT-204',
-        vin: '1FT8W1Y85PKA54321',
-        make_model: 'FORD TRANSIT VAN 2022',
-        campaign_number: '24V-012 — REAR DRIVESHAFT FLEX COUPLING',
-        component: 'NHTSA Priority Safety Campaign • Action Required',
-        severity: 'HIGH',
-        compliance_status: 'SCHEDULED',
-      },
-      {
-        unit_number: 'UNIT-309',
-        vin: '5YJ3E1EA7MF987654',
-        make_model: 'VOLVO VNL 860 2023',
-        campaign_number: '23V-838 — AIR BRAKE ACTUATOR DIAPHRAGM',
-        component: 'NHTSA Priority Safety Campaign • Action Required',
-        severity: 'HIGH',
-        compliance_status: 'CLEARED',
-      },
-    ];
-
     try {
       const {
         data: { user },
       } = await supabase.auth.getUser();
+
       if (user) {
         const { data: dbVehicles } = await supabase
           .from('monitored_vehicles')
-          .select('*')
+          .select(
+            'id, vin, unit_number, year, make, model, campaign_id, nhtsa_campaign_number, safety_recall_details, severity, compliance_status, status, work_order_id, fleetio_work_order'
+          )
           .eq('profile_id', user.id);
 
         if (dbVehicles && dbVehicles.length > 0) {
-          const dbTasks: PdfVehicleTask[] = dbVehicles.map((v) => ({
-            unit_number: `UNIT-${v.vin.slice(-4)}`,
-            vin: v.vin,
-            make_model:
-              `${v.year || ''} ${v.make || ''} ${v.model || ''}`.toUpperCase().trim() ||
-              'AUDITED VEHICLE UNIT',
-            campaign_number:
-              v.vin === '1FUJGLDR5MLKE1234'
-                ? '23V-891 — STEERING AXLE DRAG LINK'
-                : 'NHTSA MONITORED • ZERO OPEN RECALLS',
-            severity: v.vin === '1FUJGLDR5MLKE1234' ? 'NUCLEAR' : 'LOW',
-            compliance_status: v.vin === '1FUJGLDR5MLKE1234' ? 'OPEN' : 'CLEARED',
-          }));
+          tasks = dbVehicles.map((v: any) => {
+            const vin = String(v.vin || '').toUpperCase();
+            const isDemoOverrideVin = isDemoMode && vin === DEMO_FALLBACK_VIN;
+            const status = normalizeStatus(
+              isDemoOverrideVin ? 'OPEN' : v.compliance_status || v.status
+            );
 
-          const existingVins = new Set(defaultBaseline.map((t) => t.vin));
-          const uniqueNew = dbTasks.filter((t) => !existingVins.has(t.vin));
-          tasks = [...defaultBaseline, ...uniqueNew];
+            return {
+              id: v.id,
+              unit_number: v.unit_number || `UNIT-${vin.slice(-4)}`,
+              vin,
+              make_model:
+                `${v.year || ''} ${v.make || ''} ${v.model || ''}`.toUpperCase().trim() ||
+                'AUDITED VEHICLE UNIT',
+              campaign_number: isDemoOverrideVin
+                ? '23V-891 — STEERING AXLE DRAG LINK'
+                : v.campaign_id || v.nhtsa_campaign_number || 'NHTSA MONITORED • ZERO OPEN RECALLS',
+              component: isDemoOverrideVin
+                ? 'NHTSA Priority Safety Campaign • Action Required'
+                : v.safety_recall_details || 'Continuous NHTSA Safety Ingestion Active',
+              severity: isDemoOverrideVin
+                ? 'NUCLEAR'
+                : (v.severity || (status === 'CLEARED' ? 'LOW' : 'HIGH')).toUpperCase(),
+              compliance_status: status,
+              fleetio_work_order: v.work_order_id || v.fleetio_work_order,
+            };
+          });
+        } else if (isDemoMode) {
+          tasks = DEFAULT_DEMO_BASELINE;
         } else {
-          tasks = defaultBaseline;
+          tasks = [];
         }
+      } else if (isDemoMode) {
+        tasks = DEFAULT_DEMO_BASELINE;
       } else {
-        tasks = defaultBaseline;
+        effectiveDemoMode = true;
+        tasks = DEFAULT_DEMO_BASELINE;
       }
     } catch {
-      tasks = defaultBaseline;
+      if (isDemoMode) {
+        tasks = DEFAULT_DEMO_BASELINE;
+      } else {
+        tasks = [];
+      }
     }
   }
 
   // Calculate Exposure Metrics (capped at highest severity per unique VIN so exposure stays realistic)
   const exposureByVin = new Map<string, number>();
   tasks.forEach((task) => {
-    if (task.compliance_status === 'OPEN') {
-      const risk =
-        task.severity === 'NUCLEAR' ? 250000 : task.severity === 'HIGH' ? 50000 : 10000;
+    const status = normalizeStatus(task.compliance_status);
+    if (status === 'OPEN') {
+      const sev = (task.severity || '').toUpperCase();
+      const risk = sev === 'NUCLEAR' || sev === 'CRITICAL' ? 250000 : sev === 'HIGH' ? 50000 : 10000;
       const prev = exposureByVin.get(task.vin) || 0;
       if (risk > prev) {
         exposureByVin.set(task.vin, risk);
@@ -145,7 +186,7 @@ export async function exportLossControlPdf(
     exposure += val;
   });
 
-  const uniqueVinCount = new Set(tasks.map((t) => t.vin)).size || tasks.length;
+  const uniqueVinCount = new Set(tasks.map((t) => t.vin)).size;
   const isShieldActive = exposure === 0;
   const formattedExposure = `$${exposure.toLocaleString()}`;
   const auditDate = new Date().toLocaleDateString('en-US', {
@@ -163,9 +204,13 @@ export async function exportLossControlPdf(
   const watermarkBannerHtml = isPaid
     ? ''
     : `
-      <div class="watermark-stamp">SAMPLE PREVIEW • ACTIVATE TO BIND</div>
+      <div class="watermark-stamp">${effectiveDemoMode ? 'SAMPLE PREVIEW' : 'UNVERIFIED PREVIEW'}</div>
       <div class="preview-notice">
-        WATERMARKED SANDBOX PREVIEW — Last 6 VIN digits masked. Activate your RecallLogic account (Agency or Fleet Plan) to issue unmasked, carrier-valid Underwriter Certificates.
+        ${
+          effectiveDemoMode
+            ? 'SAMPLE SANDBOX PREVIEW — Includes illustrative demo records; VINs masked until account activation.'
+            : 'PREVIEW EXPORT — Last 6 VIN digits masked. Activate your RecallLogic account to issue unmasked Underwriter Reports.'
+        }
       </div>
     `;
 
@@ -245,8 +290,8 @@ export async function exportLossControlPdf(
           <div class="logo-area">${safePreparedBy ? safePreparedBy.toUpperCase() : 'RECALLLOGIC'}</div>
           <div class="logo-sub">${
             safePreparedBy
-              ? 'Co-Branded Underwriter Loss-Control Certificate • Powered by RecallLogic'
-              : 'InsurTech Loss-Control Compliance Certificate'
+              ? 'Co-Branded Underwriter Loss-Control Summary • Powered by RecallLogic'
+              : 'InsurTech Loss-Control Summary Report'
           }</div>
         </div>
         <div class="cert-meta">
@@ -261,21 +306,21 @@ export async function exportLossControlPdf(
         <div class="kpi-card">
           <div class="kpi-label">Audited Power Units</div>
           <div class="kpi-val">${uniqueVinCount} Units</div>
-          <div style="font-size: 6.5pt; color: #64748b; margin-top: 1px;">Federal NHTSA vPIC &amp; ODI Verified</div>
+          <div style="font-size: 6.5pt; color: #64748b; margin-top: 1px;">Federal NHTSA vPIC &amp; ODI Check</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">Punitive Exposure Rating</div>
+          <div class="kpi-label">Unremedied Exposure Rating</div>
           <div class="kpi-val ${isShieldActive ? 'status-pass' : 'status-warn'}">
-            ${isShieldActive ? 'SHIELDED ($0)' : formattedExposure}
+            ${isShieldActive ? 'NO OPEN EXPOSURE ($0)' : formattedExposure}
           </div>
-          <div style="font-size: 6.5pt; color: #64748b; margin-top: 1px;">Uninsurable Tort Defense</div>
+          <div style="font-size: 6.5pt; color: #64748b; margin-top: 1px;">Indicative Recall Severity Model</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">Underwriter Credit Standing</div>
+          <div class="kpi-label">Underwriter Review Posture</div>
           <div class="kpi-val ${isShieldActive ? 'status-pass' : 'status-warn'}">
-            ${isShieldActive ? '15% CREDIT ELIGIBLE' : 'ACTION REQUIRED'}
+            ${isShieldActive ? 'DOCUMENTATION COMPLETE' : 'ACTION REQUIRED'}
           </div>
-          <div style="font-size: 6.5pt; color: #64748b; margin-top: 1px;">Loss Ratio Defense Tier</div>
+          <div style="font-size: 6.5pt; color: #64748b; margin-top: 1px;">Subject to Carrier / Underwriter Review</div>
         </div>
       </div>
 
@@ -294,9 +339,13 @@ export async function exportLossControlPdf(
           </tr>
         </thead>
         <tbody>
-          ${tasks
-            .map(
-              (t) => `
+          ${
+            tasks.length === 0
+              ? `<tr><td colspan="5" style="text-align:center;color:#64748b;padding:12px;">No vehicles registered for this account.</td></tr>`
+              : tasks
+                  .map((t) => {
+                    const status = normalizeStatus(t.compliance_status);
+                    return `
             <tr>
               <td><strong>${escapeHtml(t.unit_number)}</strong></td>
               <td style="font-family: monospace; font-size: 7.5pt;">${escapeHtml(
@@ -320,32 +369,35 @@ export async function exportLossControlPdf(
               </td>
               <td>
                 <span class="badge ${
-                  t.compliance_status === 'CLEARED'
+                  status === 'CLEARED'
                     ? 'badge-cleared'
-                    : t.compliance_status === 'SCHEDULED'
+                    : status === 'SCHEDULED'
                     ? 'badge-sched'
                     : 'badge-open'
                 }">
-                  ${escapeHtml(t.compliance_status)}
+                  ${escapeHtml(status)}
                 </span>
               </td>
             </tr>
-          `
-            )
-            .join('')}
+          `;
+                  })
+                  .join('')
+          }
         </tbody>
       </table>
 
       <div class="legal-box">
-        <strong>UNDERWRITER &amp; LEGAL DEFENSE ATTESTATION:</strong>
-        This certificate verifies automated VIN-level recall surveillance against federal NHTSA safety defect feeds and partner fleet maintenance ecosystems. Resolving open Class-1 safety campaigns establishes documented due diligence against gross-negligence and punitive liability claims.
+        <strong>UNDERWRITER &amp; DOCUMENTATION NOTICE:</strong>
+        This report reflects NHTSA recall matching and available fleet/work-order records as of ${escapeHtml(
+          auditDate
+        )}. It does not constitute carrier underwriting approval, binding coverage, legal advice, or guaranteed premium credits; final rate treatment and credit eligibility remain solely with the issuing insurer.
       </div>
 
       <div class="sig-row">
-        <div>Verified By: <strong>${
+        <div>Generated By: <strong>${
           safePreparedBy
             ? `${safePreparedBy} • Powered by RecallLogic`
-            : 'RecallLogic Autonomous Loss-Control Engine'
+            : 'RecallLogic Loss-Control Reporting'
         }</strong></div>
         <div>Validation Hash: <code>${
           isPaid
@@ -376,8 +428,9 @@ export async function scrubVinsAndExportPdf(params: {
   accountName: string;
   preparedBy?: string;
   isPaid?: boolean;
+  isDemoMode?: boolean;
 }): Promise<PdfVehicleTask[]> {
-  const { vins, accountName, preparedBy, isPaid = false } = params;
+  const { vins, accountName, preparedBy, isPaid = false, isDemoMode = false } = params;
   const tasks: PdfVehicleTask[] = [];
 
   for (let idx = 0; idx < vins.length; idx++) {
@@ -470,6 +523,12 @@ export async function scrubVinsAndExportPdf(params: {
     }
   }
 
-  await exportLossControlPdf(accountName || 'Prospective Commercial Fleet', tasks, preparedBy, isPaid);
+  await exportLossControlPdf(
+    accountName || 'Prospective Commercial Fleet',
+    tasks,
+    preparedBy,
+    isPaid,
+    isDemoMode
+  );
   return tasks;
 }
