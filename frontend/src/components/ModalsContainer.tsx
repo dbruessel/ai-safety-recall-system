@@ -6,26 +6,27 @@ interface ModalsContainerProps {
   showUpgradeModal: boolean;
   onCloseUpgradeModal: () => void;
   blockedVinCount: number;
-  selectedPlanType?: 'standard' | 'professional' | 'enterprise'; // Added to support dynamic tier selection
-  userId?: string;                                               // Retained on interface for backward compatibility
+  selectedPlanType?: 'standard' | 'professional' | 'enterprise';
+  userId?: string;
 
   showShareModal: boolean;
   onCloseShareModal: () => void;
   shareableVerificationUrl: string;
 
-  // Optional Samsara Telematics Integration Modal Props
+  // Optional Samsara & Geotab Telematics (Upcoming) Modal Props
   showSamsaraModal?: boolean;
   onCloseSamsaraModal?: () => void;
   onSamsaraSyncSuccess?: () => void;
   organizationId?: string;
   clientName?: string;
+  isDemoMode?: boolean;
 }
 
 export default function ModalsContainer({
   showUpgradeModal,
   onCloseUpgradeModal,
   blockedVinCount,
-  selectedPlanType = 'professional', // Default fallback
+  selectedPlanType = 'professional',
   userId,
   showShareModal,
   onCloseShareModal,
@@ -35,6 +36,7 @@ export default function ModalsContainer({
   onSamsaraSyncSuccess,
   organizationId,
   clientName,
+  isDemoMode = false,
 }: ModalsContainerProps) {
   const [brokerEmail, setBrokerEmail] = useState('');
   const [loading, setLoading] = useState(false);
@@ -111,14 +113,14 @@ export default function ModalsContainer({
             <div className="space-y-1">
               <div className="flex justify-between items-start">
                 <h3 className="text-sm font-black text-white font-mono uppercase flex items-center gap-2">
-                  <span>🛡️</span> Verified Safety Intelligence Certificate
+                  <span>🛡️</span> Shareable Audit Summary Link
                 </h3>
                 <span className="text-[10px] font-mono bg-emerald-950 text-emerald-400 border border-emerald-900 px-2 py-0.5 rounded uppercase font-bold">
                   Active
                 </span>
               </div>
               <p className="text-xs text-slate-400">
-                Share this cryptographic audit URL with commercial underwriters to validate your safety posture.
+                Share this read-only audit URL with brokers or underwriters for review (subject to carrier evaluation).
               </p>
             </div>
 
@@ -161,7 +163,7 @@ export default function ModalsContainer({
               </div>
               {shareSuccess && (
                 <p className="text-emerald-400 text-[10px] font-mono">
-                  ✓ Verified Safety Intelligence ledger transmitted to insurance provider.
+                  ✓ Audit link queued in preview UI — copy the URL above to share directly.
                 </p>
               )}
             </form>
@@ -179,7 +181,7 @@ export default function ModalsContainer({
         </div>
       )}
 
-      {/* SAMSARA ENTERPRISE TELEMATICS INTEGRATION MODAL */}
+      {/* SAMSARA & GEOTAB TELEMATICS (UPCOMING) MODAL */}
       {showSamsaraModal && onCloseSamsaraModal && (
         <SamsaraIntegrationModal
           isOpen={showSamsaraModal}
@@ -188,6 +190,7 @@ export default function ModalsContainer({
           organizationId={organizationId}
           profileId={userId}
           clientName={clientName}
+          isDemoMode={isDemoMode}
         />
       )}
     </>
