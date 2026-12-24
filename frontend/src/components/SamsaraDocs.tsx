@@ -11,19 +11,30 @@ export const SamsaraDocs: React.FC = () => {
           ← Back to RecallLogic
         </a>
 
+        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-950/80 border border-amber-700/60 text-amber-300 text-xs font-mono mb-4">
+          UPCOMING · MARKETPLACE CERTIFICATION
+        </div>
+
         <h1 className="text-3xl font-bold tracking-tight mb-4">
-          Connecting Samsara to RecallLogic
+          Samsara &amp; Geotab Telematics Integration Guide
         </h1>
-        <p className="text-slate-300 text-lg mb-10 leading-relaxed">
-          RecallLogic integrates directly with Samsara to monitor active vehicle VINs against
-          federal NHTSA safety recalls, correlate driver DVIR inspection defects and OBD
-          odometer telemetry, and generate underwriter-ready Loss Control PDFs—with{' '}
-          <strong>zero disruption</strong> to your drivers, ELDs, or gateway hardware.
+        <p className="text-slate-300 text-lg mb-6 leading-relaxed">
+          Automated telematics sync for <strong>Samsara &amp; Geotab</strong> is{' '}
+          <strong>upcoming</strong> while Marketplace certification and pilot validation are in
+          progress. Active NHTSA recall checks, CSV/VIN roster imports, and Fleetio 2-way
+          work-order workflows are available today.
         </p>
+
+        <div className="bg-slate-900/90 border border-amber-700/50 rounded-xl p-4 mb-10 text-sm text-slate-200 leading-relaxed">
+          <strong className="text-amber-300">Pilot &amp; Readiness Note:</strong> The steps
+          below document the planned read-only API token scopes and webhook architecture for
+          approved pilot accounts. Do not treat this page as a guarantee of live self-serve
+          telematics ingestion or carrier underwriting credit.
+        </div>
 
         <section className="mb-10">
           <h2 className="text-xl font-semibold text-white mb-3">
-            1. Generate a Read-Only Samsara API Token
+            1. Planned Read-Only Samsara API Token Setup (Pilot)
           </h2>
           <ol className="list-decimal list-inside space-y-2.5 text-slate-300">
             <li>
@@ -36,11 +47,12 @@ export const SamsaraDocs: React.FC = () => {
             <li>
               Click <strong>+ Add an API Token</strong>, label it{' '}
               <code className="text-sky-400">RecallLogic</code>, select{' '}
-              <strong>Granular Scopes (Read-Only)</strong>, and copy your generated token.
+              <strong>Granular Scopes (Read-Only)</strong>, and copy your token for pilot
+              coordination.
             </li>
           </ol>
           <p className="text-sm text-slate-400 mt-3">
-            Required Read Scopes: <strong>Read Vehicles</strong>,{' '}
+            Planned Read Scopes: <strong>Read Vehicles</strong>,{' '}
             <strong>Read Vehicle Statistics</strong> (for OBD odometer mileage), and{' '}
             <strong>Read DVIRs</strong> (for pre/post-trip defect correlation).
           </p>
@@ -48,27 +60,27 @@ export const SamsaraDocs: React.FC = () => {
 
         <section className="mb-10">
           <h2 className="text-xl font-semibold text-white mb-3">
-            2. Connect Your Account in RecallLogic
+            2. Staging &amp; Pilot Onboarding in RecallLogic
           </h2>
           <ul className="list-disc list-inside space-y-2.5 text-slate-300">
             <li>
               <strong>Fleet Admins:</strong> Open{' '}
-              <strong>Fleet Portal → Connect Samsara</strong>, select{' '}
-              <strong>Path 2: Direct API Entry</strong>, paste your Samsara API Token, and
-              click <strong>Connect &amp; Sync Samsara</strong>.
+              <strong>Fleet Portal → Telematics (Upcoming)</strong>, select{' '}
+              <strong>Path 2: Token Preview</strong> to stage pilot credentials, or manage
+              active closeouts via CSV rosters and Fleetio work orders.
             </li>
             <li>
               <strong>Commercial Insurance Brokers:</strong> Select{' '}
-              <strong>Path 1: Request Client Access</strong>, enter your client&apos;s Fleet
-              Safety or IT Director email, and send a 1-click delegation link.
+              <strong>Path 1: Pilot Invite</strong> to coordinate upcoming telematics
+              testing with your client&apos;s Fleet Safety or IT Director.
             </li>
             <li>
-              <strong>Real-Time DVIR Webhooks (Optional):</strong> In Samsara{' '}
-              <strong>Settings → Webhooks</strong>, add{' '}
+              <strong>Webhook Callback Endpoint (Pilot / Sandbox):</strong> For approved
+              pilot testing, reference{' '}
               <code className="text-sky-400">
                 https://ai-safety-recall-system.onrender.com/api/v1/integrations/samsara/webhook
               </code>{' '}
-              and subscribe to <code className="text-sky-400">DvirSubmitted</code>,{' '}
+              with planned subscriptions for <code className="text-sky-400">DvirSubmitted</code>,{' '}
               <code className="text-sky-400">VehicleCreated</code>, and{' '}
               <code className="text-sky-400">VehicleUpdated</code>.
             </li>
@@ -77,22 +89,21 @@ export const SamsaraDocs: React.FC = () => {
 
         <section className="mb-10">
           <h2 className="text-xl font-semibold text-white mb-3">
-            3. How Telematics &amp; DVIR Recall Correlation Works
+            3. Planned Telematics &amp; DVIR Correlation Architecture
           </h2>
           <ul className="list-disc list-inside space-y-2.5 text-slate-300">
             <li>
-              <strong>NHTSA VIN Anchoring:</strong> Pulls active power unit VINs from your
-              Samsara gateway inventory and audits them continuously against live NHTSA safety
-              recall campaigns.
+              <strong>NHTSA VIN Anchoring:</strong> Designed to pair active power unit VINs
+              with federal NHTSA recall campaigns and shop closeout records.
             </li>
             <li>
-              <strong>DVIR &amp; Odometer Risk Enrichment:</strong> Cross-references driver
-              pre/post-trip DVIR safety defects and active OBD mileage against open recalls to
-              flag high-exposure <code className="text-sky-400">Do Not Drive</code> or
-              safety-critical campaigns for immediate remediation.
+              <strong>DVIR &amp; Odometer Context:</strong> Planned to cross-reference
+              read-only DVIR defect reports and odometer readings alongside manual or
+              Fleetio work-order verification once enabled.
             </li>
             <li>
-              <strong>Support:</strong> Need help connecting? Contact{' '}
+              <strong>Support &amp; Certification Status:</strong> Questions about pilot
+              eligibility or rollout timing? Contact{' '}
               <a href="mailto:support@recalllogic.ai" className="text-sky-400 underline">
                 support@recalllogic.ai
               </a>
