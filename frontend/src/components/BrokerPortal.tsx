@@ -91,7 +91,6 @@ interface BrokerPortalProps {
 const API_BASE_URL =
   import.meta.env.VITE_API_URL || "https://ai-safety-recall-system.onrender.com";
 
-const CAMPAIGN_G_ID = "campaign_g_warm_brokers_pilot";
 const DEMO_BROKER_PROFILE_ID = "a65b6eb7-8cf0-438d-ae82-a791dc455825";
 const FREE_SANDBOX_VIN_CAP = 5;
 
@@ -202,7 +201,7 @@ const SAMPLE_ACCOUNT_VINS: Record<
 };
 
 const sanitizeInboundQueryValue = (raw?: string | null): string => {
-  if (!raw) return '';
+  if (!raw) return "";
   let decoded = raw;
   try {
     decoded = decodeURIComponent(raw);
@@ -210,44 +209,43 @@ const sanitizeInboundQueryValue = (raw?: string | null): string => {
     decoded = raw;
   }
   return decoded
-    .replace(/\]\(https?:.*$/i, '')
-    .replace(/[\]\)]+$/g, '')
+    .replace(/\]\(https?:.*$/i, "")
+    .replace(/[\]\)]+$/g, "")
     .trim();
 };
 
 const isValidResolvedEmail = (val?: string | null): boolean => {
-  const clean = (val || '').trim().toLowerCase();
-  if (!clean || !clean.includes('@')) return false;
-  if (clean.includes('{{') || clean.includes('}}') || clean.includes('{') || clean.includes('}')) {
+  const clean = (val || "").trim().toLowerCase();
+  if (!clean || !clean.includes("@")) return false;
+  if (clean.includes("{{") || clean.includes("}}") || clean.includes("{") || clean.includes("}")) {
     return false;
   }
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean);
 };
 
 const isValidResolvedCompany = (val?: string | null): boolean => {
-  const clean = (val || '').trim();
+  const clean = (val || "").trim();
   if (!clean) return false;
-  if (clean.includes('{{') || clean.includes('}}') || clean.includes('{') || clean.includes('}')) {
+  if (clean.includes("{{") || clean.includes("}}") || clean.includes("{") || clean.includes("}")) {
     return false;
   }
   const lower = clean.toLowerCase();
-  if (lower === 'undefined' || lower === 'null' || lower === 'company' || lower === 'email') {
+  if (lower === "undefined" || lower === "null" || lower === "company" || lower === "email") {
     return false;
   }
   return true;
 };
 
 const parseCleanSearchParams = (): URLSearchParams => {
-  const normalized = (window.location.search || '')
-    .replace(/&;+/g, '&')
-    .replace(/^\?&;+/, '?')
-    .replace(/\]\(https?:.*$/i, '');
+  const normalized = (window.location.search || "")
+    .replace(/&;+/g, "&")
+    .replace(/^\?&;+/, "?")
+    .replace(/\]\(https?:.*$/i, "");
   const params = new URLSearchParams(normalized);
-  // Also normalize keys with leading semicolon such as ";email" or ";company"
   const entries = Array.from(params.entries());
   for (const [k, v] of entries) {
-    if (k.startsWith(';')) {
-      const cleanKey = k.replace(/^;+/, '');
+    if (k.startsWith(";")) {
+      const cleanKey = k.replace(/^;+/, "");
       if (cleanKey && !params.get(cleanKey)) {
         params.set(cleanKey, v);
       }
@@ -285,7 +283,7 @@ function getWatermarkHtml(isPaid: boolean): string {
       SAMPLE PREVIEW • ACTIVATE TO BIND
     </div>
     <div style="background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;padding:8px 12px;border-radius:6px;font-size:11px;font-weight:700;margin-bottom:14px;text-align:center;">
-      WATERMARKED SANDBOX PREVIEW — Last 6 VIN digits masked. Activate your RecallLogic Brokerage Practice to unlock unmasked VINs and carrier-valid Underwriter Certificates.
+      WATERMARKED SANDBOX PREVIEW — Last 6 VIN digits masked. Activate your RecallLogic Brokerage Practice ($995/mo) to unlock unmasked VINs and Underwriter Submission Packets.
     </div>
   `;
 }
@@ -373,7 +371,7 @@ function getAccountCustodyCompleteness(account: ClientAccount) {
       field_context: {
         present: hasFieldContext,
         label: "Field Context (DVIR & Faults)",
-        reason: "Pending DVIR/fault log or no-fault window attestation",
+        reason: "Pending no-fault window attestation (Samsara & Geotab upcoming)",
       },
       closeout: {
         present: hasCloseout,
@@ -444,12 +442,12 @@ function buildBrokerAccountCustodyTrail(
       timestamp: chain.hasFieldContext ? "Context Linked" : "Attestation Needed",
       stageLabel: "03 · FIELD CONTEXT (DVIR & FAULTS)",
       title: chain.hasFieldContext
-        ? `DVIR & Operating Context Logged • Score ${account.safetyScore}/100`
-        : `Pending DVIR / No-Fault Window Attestation • Score ${account.safetyScore}/100`,
+        ? `Operating Window Context Logged • Score ${account.safetyScore}/100`
+        : `Pending No-Fault Window Attestation • Score ${account.safetyScore}/100`,
       detail: chain.hasFieldContext
-        ? `Inspection and fault-window context paired to monitored VINs to support underwriting review.`
-        : `Pair DVIR defect logs, fault codes, or an explicit no-fault operating window attestation prior to carrier submission.`,
-      source: "DVIR & Telemetry Context",
+        ? `Inspection and operating-window context paired to monitored VINs to support underwriting review.`
+        : `Log an explicit no-fault operating window attestation today (automated Samsara & Geotab DVIR/fault sync upcoming).`,
+      source: "Operating Window Context",
       tone: chain.hasFieldContext ? "sky" : "amber",
     },
     {
@@ -464,7 +462,7 @@ function buildBrokerAccountCustodyTrail(
       detail:
         openCount > 0 || account.openRecalls > 0
           ? `Package verified closeouts alongside open-defect remediation dates in the Underwriter Submission Packet to support schedule-rating / loss-control credit review.`
-          : `Clean 4-link custody chain ready for carrier submission and renewal rate-credit defense.`,
+          : `Clean 4-link custody chain ready for carrier submission and renewal underwriting review.`,
       source: "Underwriter Packet",
       tone: account.openRecalls === 0 ? "emerald" : "sky",
     },
@@ -482,19 +480,6 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     userProfile &&
       (userProfile as any).subscription_status === "active"
   );
-
-  const isPilotOffer = React.useMemo(() => {
-    const params = new URLSearchParams(window.location.search);
-    const campaign = (
-      params.get("utm_campaign") ||
-      params.get("campaign") ||
-      sessionStorage.getItem("rl_utm_campaign") ||
-      ""
-    )
-      .trim()
-      .toLowerCase();
-    return params.get("pilot") === "true" || campaign === CAMPAIGN_G_ID;
-  }, []);
 
   const [clientAccounts, setClientAccounts] = useState<ClientAccount[]>([]);
   const [importedAccountVins, setImportedAccountVins] = useState<
@@ -521,7 +506,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     name: "Vanguard Freight Lines",
   });
 
-  // Top 3-step workflow bar state
+  // Top workflow bar refs
   const radarSectionRef = useRef<HTMLDivElement | null>(null);
   const workflowWorkspaceRef = useRef<HTMLDivElement | null>(null);
   const triageSectionRef = useRef<HTMLDivElement | null>(null);
@@ -559,7 +544,6 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
   const [isGeneratingTeaser, setIsGeneratingTeaser] = useState<boolean>(false);
   const [teaserResult, setTeaserResult] = useState<TeaserAuditResult | null>(null);
   const [copiedTeaserLink, setCopiedTeaserLink] = useState<boolean>(false);
-  const [isPilotModalOpen, setIsPilotModalOpen] = useState<boolean>(false);
   const [copiedAmsAccountId, setCopiedAmsAccountId] = useState<string | null>(null);
   const [copiedCsvAccountId, setCopiedCsvAccountId] = useState<string | null>(null);
   const [conditionalCommitments, setConditionalCommitments] = useState<Record<string, boolean>>({});
@@ -663,7 +647,6 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
   useEffect(() => {
     document.title = "RecallLogic — Survive a Claim, Renewal, or Audit";
 
-    // Purge legacy localStorage campaign keys so promo pricing never persists across sessions
     try {
       localStorage.removeItem("rl_utm_campaign");
       localStorage.removeItem("rl_utm_source");
@@ -1077,10 +1060,11 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       }, 600);
     }
   };
+
   const totalManagedVins = clientAccounts.reduce((acc, curr) => acc + curr.totalVins, 0);
   const totalFinancialExposure = clientAccounts.reduce((acc, curr) => acc + (curr.financialExposureUsd || 0), 0);
-  const nuclearAlerts = clientAccounts.filter(a => a.hasNuclearRecall);
-  const actionNeededCount = clientAccounts.filter(a => a.openRecalls > 0 || a.hasNuclearRecall).length;
+  const nuclearAlerts = clientAccounts.filter((a) => a.hasNuclearRecall);
+  const actionNeededCount = clientAccounts.filter((a) => a.openRecalls > 0 || a.hasNuclearRecall).length;
   const hasImportedAccounts = clientAccounts.some(
     (a) => a.tier.includes("ACORD") || a.tier.includes("DIFF")
   );
@@ -1112,16 +1096,21 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     0
   );
 
-  const avgRecallDeduction = Math.round(clientAccounts.reduce((acc, curr) => acc + (curr.recallPenalty || 0), 0) / (clientAccounts.length || 1));
-  const avgMaintDeduction = Math.round(clientAccounts.reduce((acc, curr) => acc + (curr.maintenancePenalty || 0), 0) / (clientAccounts.length || 1));
+  const avgRecallDeduction = Math.round(
+    clientAccounts.reduce((acc, curr) => acc + (curr.recallPenalty || 0), 0) / (clientAccounts.length || 1)
+  );
+  const avgMaintDeduction = Math.round(
+    clientAccounts.reduce((acc, curr) => acc + (curr.maintenancePenalty || 0), 0) / (clientAccounts.length || 1)
+  );
 
   const displayBrokerageName =
     leadBrokerage && leadBrokerage !== "Independent Brokerage / MGA" ? leadBrokerage : "Apex Risk Brokers";
 
-  const brokerSlug = displayBrokerageName
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "") || "broker-partner";
+  const brokerSlug =
+    displayBrokerageName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "broker-partner";
 
   const buildBrokerInviteUrl = () => {
     const inviteUrl = new URL("/signup", window.location.origin);
@@ -1404,7 +1393,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
             </div>
             <div style="text-align: right;">
               <div style="font-weight: 800; font-size: 15px;">RecallLogic</div>
-              <div class="meta">Defensibility &amp; Chain of Custody Certificate</div>
+              <div class="meta">Chain of Custody Summary Report</div>
               <div class="meta">Issued: ${today}</div>
             </div>
           </div>
@@ -1440,7 +1429,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
             </span>
           </div>
 
-          <div class="section-title">2. VIN Custody Certificate &amp; Federal NHTSA Audit Sample</div>
+          <div class="section-title">2. VIN Custody Ledger &amp; Federal NHTSA Audit Sample</div>
           <table>
             <thead>
               <tr>
@@ -1493,17 +1482,17 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
                       .join("")}
                   </tbody>
                 </table>`
-              : `<p style="color: #059669; font-weight: 600;">Zero open NHTSA safety recalls remain on this schedule. All units verified clean for carrier binding.</p>`
+              : `<p style="color: #059669; font-weight: 600;">Zero open NHTSA safety recalls remain on this schedule. All units verified clean for carrier review.</p>`
           }
 
           <div style="margin-top: 20px; padding: 12px 14px; background: #f1f5f9; border-radius: 6px; font-size: 12px;">
-            <strong>Live Underwriter Verification Portal:</strong> Carriers and loss-control engineers may inspect real-time closeout status at:<br/>
+            <strong>Live Underwriter Verification Portal:</strong> Carriers and loss-control engineers may inspect current closeout status at:<br/>
             <span style="font-family: monospace; color: #0369a1;">${fleetAuditUrl}</span>
           </div>
 
           <div class="footer">
             <span>Underwriter Submission Packet • Prepared by ${displayBrokerageName}</span>
-            <span>Last mile of defensibility — proves whether a fleet can survive a claim, renewal, or audit</span>
+            <span>Supporting loss-control documentation — subject to carrier underwriting review</span>
           </div>
           <script>window.onload = () => { window.print(); };</script>
         </body>
@@ -1678,13 +1667,13 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
               <div class="card-val danger">${teaserResult.flaggedUnits} Units Flagged</div>
             </div>
             <div class="card">
-              <div class="card-label">Unmitigated Liability Exposure</div>
+              <div class="card-label">Modeled Liability Exposure</div>
               <div class="card-val danger">${teaserResult.estimatedExposure}</div>
             </div>
           </div>
 
           <h2 style="font-size: 15px; margin-bottom: 6px;">Federal NHTSA Safety Campaigns Identified (Pre-Submission Scrub)</h2>
-          <p class="sub" style="margin-top: 0;">Operating commercial vehicles with unresolved safety recalls creates immediate CSA Vehicle Maintenance exposure and heightened post-accident plaintiff liability.</p>
+          <p class="sub" style="margin-top: 0;">Operating commercial vehicles with unresolved safety recalls creates CSA Vehicle Maintenance exposure and post-accident liability scrutiny.</p>
 
           <table>
             <thead>
@@ -1713,7 +1702,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
           </table>
 
           <div style="margin-top: 24px; padding: 16px; background: #eff6ff; border-left: 4px solid #2563eb; border-radius: 4px; font-size: 13px;">
-            <strong>Next Step for Commercial Auto Renewal:</strong> ${displayBrokerageName} has provisioned an interactive Fleet Custody Workspace for ${teaserResult.prospectName} to verify active VINs, route open defects to shop work orders, and generate a 2-page Underwriter Custody Certificate prior to carrier marketing:<br/>
+            <strong>Next Step for Commercial Auto Renewal:</strong> ${displayBrokerageName} has provisioned an interactive Fleet Custody Workspace for ${teaserResult.prospectName} to verify active VINs, route open defects to shop work orders, and generate an Underwriter Submission Summary prior to carrier marketing:<br/>
             <span style="color: #1d4ed8; font-family: monospace;">${teaserResult.shareUrl}</span>
           </div>
 
@@ -1809,12 +1798,13 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       accountName: inspectedAccount.name,
       preparedBy: displayBrokerageName,
       isPaid: isPaidActive,
+      isDemoMode: !isPaidActive,
     });
     const openCount = tasks.filter((t) => t.compliance_status === "OPEN").length;
 
     if (lockedCount > 0) {
       setQuickScrubNote(
-        `Free sandbox previewed ${vinsToCheck.length} of ${allVins.length} VINs (${openCount} open recall(s) found; watermarked PDF exported). Activate Brokerage Practice to scrub all ${allVins.length} VINs.`
+        `Free sandbox previewed ${vinsToCheck.length} of ${allVins.length} VINs (${openCount} open recall(s) found; watermarked PDF exported). Activate Brokerage Practice ($995/mo) to scrub all ${allVins.length} VINs.`
       );
       openPricingWithTelemetry("quick_vin_scrub_cap_gate", {
         startCheckoutSession: true,
@@ -1822,7 +1812,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     } else {
       setQuickScrubNote(
         `Scrubbed ${vinsToCheck.length} VIN(s) for ${inspectedAccount.name}: ${openCount} open recall(s) found. ${
-          isPaidActive ? "Underwriter certificate exported." : "Watermarked sample certificate exported."
+          isPaidActive ? "Underwriter report exported." : "Watermarked sample report exported."
         }`
       );
       if (!isPaidActive) {
@@ -1884,7 +1874,8 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       "Vanguard Freight Lines",
       undefined,
       cleanBrokerage,
-      isPaidActive
+      isPaidActive,
+      !isPaidActive
     );
 
     setLeadSubmitted(true);
@@ -1936,6 +1927,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
         accountName: targetAccount,
         preparedBy: displayBrokerageName,
         isPaid: isPaidActive,
+        isDemoMode: !isPaidActive,
       });
 
       const openCount = tasks.filter((t) => t.compliance_status === "OPEN").length;
@@ -1953,7 +1945,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       if (!isPaidActive) {
         if (lockedCount > 0) {
           setQuickScrubNote(
-            `Free sandbox previewed ${vinsToScrub.length} of ${parsedVinList.length} VINs with a sample watermark. Activate Brokerage Practice to scrub all ${parsedVinList.length} VINs and remove watermarks.`
+            `Free sandbox previewed ${vinsToScrub.length} of ${parsedVinList.length} VINs with a sample watermark. Activate Brokerage Practice ($995/mo) to scrub all ${parsedVinList.length} VINs and remove watermarks.`
           );
         }
         setTimeout(() => {
@@ -1971,22 +1963,22 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     if (hasNuclear || score < 60) {
       return {
         label: "OPEN CUSTODY EXPOSURE • High Priority Review",
-        colorClass: "bg-red-950 text-red-300 border-red-700/80"
+        colorClass: "bg-red-950 text-red-300 border-red-700/80",
       };
     } else if (score >= 85) {
       return {
         label: "VERIFIED CUSTODY • Loss-Control Evidence Ready",
-        colorClass: "bg-emerald-950 text-emerald-300 border-emerald-700/80"
+        colorClass: "bg-emerald-950 text-emerald-300 border-emerald-700/80",
       };
     } else if (score >= 70) {
       return {
         label: "PARTIAL CUSTODY • Baseline Underwriting",
-        colorClass: "bg-amber-950 text-amber-300 border-amber-700/80"
+        colorClass: "bg-amber-950 text-amber-300 border-amber-700/80",
       };
     } else {
       return {
         label: "ELEVATED EXPOSURE • Closeout Tracking Needed",
-        colorClass: "bg-orange-950 text-orange-300 border-orange-700/80"
+        colorClass: "bg-orange-950 text-orange-300 border-orange-700/80",
       };
     }
   };
@@ -1998,7 +1990,6 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
         portal="broker"
         companyName={displayBrokerageName}
         isPaidActive={isPaidActive}
-        isPilotOffer={isPilotOffer}
         exposedCount={actionNeededCount}
         onActivateClick={() =>
           openPricingWithTelemetry("sticky_activate_banner", {
@@ -2027,7 +2018,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
               RecallLogic proves whether your accounts can survive a claim, renewal, or audit—so you can focus on renewals and BOR wins.
             </p>
             <p className="text-slate-400 text-xs mt-0.5">
-              Pre-bind &amp; renewal VIN scrubs, 1-click escalations, and VIN-level closeout proof across Fleetio, Geotab, and Samsara (rolling out in phases).
+              Pre-bind &amp; renewal VIN scrubs, 1-click client escalations, and verified Fleetio shop closeout proof—with Samsara &amp; Geotab telematics upcoming pending Marketplace certification.
             </p>
           </div>
 
@@ -2107,15 +2098,14 @@ ${displayBrokerageName}`
             </div>
           </div>
         </div>
-
       </div>
 
-      {/* BEFORE / AFTER PROOF & 30-DAY CREDIT-APPLIED PILOT STRIP */}
-      <div className="mb-5 rounded-2xl bg-gradient-to-r from-slate-900 via-[#0B1424] to-amber-950/25 border border-amber-500/40 p-5 shadow-xl space-y-4">
+      {/* BEFORE / AFTER PROOF & BROKERAGE ACTIVATION STRIP */}
+      <div className="mb-5 rounded-2xl bg-gradient-to-r from-slate-900 via-[#0B1424] to-cyan-950/25 border border-cyan-500/40 p-5 shadow-xl space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-800/90 pb-3.5">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-amber-300">
+              <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-cyan-300">
                 First-10-Seconds Proof · Zero Manual Re-Keying
               </span>
               <span className="px-2 py-0.5 rounded bg-slate-950 text-cyan-300 border border-cyan-500/30 text-[10px] font-mono">
@@ -2180,24 +2170,23 @@ ${displayBrokerageName}`
               >
                 Open Sample Packet ↗
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  void trackAction("broker", "broker_pilot_cta_clicked", {
-                    pilot_price: "$495",
-                    credited_to: "Brokerage Practice ($995/mo)",
-                    brokerage_name: displayBrokerageName,
-                  });
-                  setIsPilotModalOpen(true);
-                }}
-                className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold cursor-pointer transition whitespace-nowrap"
-              >
-                Start 30-Day Credit Pilot ($495) →
-              </button>
+              {!isPaidActive && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    openPricingWithTelemetry("before_after_strip_cta", {
+                      planId: "broker",
+                      planName: "Brokerage Practice",
+                      price: "$995",
+                      startCheckoutSession: true,
+                    })
+                  }
+                  className="px-4 py-2 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold cursor-pointer transition whitespace-nowrap"
+                >
+                  Activate Brokerage Plan ($995/mo) →
+                </button>
+              )}
             </div>
-            <span className="text-[10px] text-amber-200/90">
-              $495 pilot applies toward Month 1 ($995/mo) · Invoice-first or card options inside
-            </span>
           </div>
         </div>
 
@@ -2251,7 +2240,7 @@ ${displayBrokerageName}`
               <span className="text-emerald-200/80">Load Sample ↓</span>
             </div>
             <p className="text-slate-100 leading-snug">
-              Extracts &amp; deduplicates VINs from ugly loss runs or mid-term swaps, and frames all scores as <strong>supporting underwriting evidence</strong> (never guaranteed carrier discounts).
+              Extracts &amp; deduplicates VINs from ugly loss runs or mid-term swaps, and frames all scores as <strong>supporting underwriting evidence</strong> (subject to carrier review).
             </p>
           </button>
         </div>
@@ -2583,39 +2572,20 @@ ${displayBrokerageName}`
                 </div>
 
                 {!isPaidActive && (
-                  <div className="space-y-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void trackAction("broker", "broker_pilot_cta_clicked", {
-                          is_high_intent: true,
-                          source: "deal_desk_ams_card",
-                          pilot_price: "$495",
-                          credited_to: "Brokerage Practice ($995/mo)",
-                          brokerage_name: displayBrokerageName,
-                          account_name: inspectedAccount.name,
-                        });
-                        setIsPilotModalOpen(true);
-                      }}
-                      className="w-full py-2.5 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition shadow-md shadow-amber-950/30"
-                    >
-                      Start 30-Day Credit Pilot ($495 · Applies to Month 1) →
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        openPricingWithTelemetry("broker_packet_card_checkout", {
-                          planId: "broker",
-                          planName: "Brokerage Practice",
-                          price: "$995",
-                          startCheckoutSession: true,
-                        })
-                      }
-                      className="w-full py-1.5 px-3 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-amber-500/30 text-amber-200 hover:text-amber-100 text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition"
-                    >
-                      Or Activate Full Brokerage Practice ($995/mo · Up to 5 Fleets) →
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openPricingWithTelemetry("broker_packet_card_checkout", {
+                        planId: "broker",
+                        planName: "Brokerage Practice",
+                        price: "$995",
+                        startCheckoutSession: true,
+                      })
+                    }
+                    className="w-full py-2.5 px-3 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition shadow-md shadow-emerald-950/30"
+                  >
+                    Activate Brokerage Practice ($995/mo · 10 Fleet Workspaces) →
+                  </button>
                 )}
 
                 <button
@@ -2715,7 +2685,7 @@ ${displayBrokerageName}`
                     field_context: {
                       present: portfolioHasFieldContext,
                       label: "Field Context (DVIR & Faults)",
-                      reason: `${pendingFieldContextCount} account(s) pending DVIR / no-fault attestation`,
+                      reason: `${pendingFieldContextCount} account(s) pending no-fault attestation (telematics upcoming)`,
                     },
                     closeout: {
                       present: portfolioHasCloseout,
@@ -2823,13 +2793,13 @@ ${displayBrokerageName}`
                 <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3">
                   <div className="text-cyan-300 font-bold">03 · Field Context (DVIR &amp; Faults)</div>
                   <div className="text-slate-400 mt-1 leading-snug">
-                    Pairs DVIR defect logs, telematics fault codes, or no-fault window attestations with the recall.
+                    Logs no-fault window attestations today; automated Samsara &amp; Geotab DVIR/fault sync is upcoming.
                   </div>
                 </div>
                 <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3">
                   <div className="text-emerald-300 font-bold">04 · Closeout</div>
                   <div className="text-slate-400 mt-1 leading-snug">
-                    Verifies shop work-order completion &amp; meter proof as supporting loss-control documentation (carrier credits subject to underwriter review).
+                    Verifies Fleetio shop work-order completion &amp; meter proof as supporting loss-control documentation (carrier credits subject to underwriter review).
                   </div>
                 </div>
               </div>
@@ -2884,7 +2854,7 @@ ${displayBrokerageName}`
               onClick={() => handleOpenIntegrationModal("vanguard-freight", "Vanguard Freight Lines")}
               className="flex items-center gap-1.5 bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-white px-3 py-1.5 rounded-lg font-medium transition cursor-pointer whitespace-nowrap"
             >
-              <Plug className="w-3.5 h-3.5 text-cyan-400 shrink-0" /> Upload CSV / API
+              <Plug className="w-3.5 h-3.5 text-cyan-400 shrink-0" /> Upload CSV / Fleetio
             </button>
             <button
               type="button"
@@ -3090,7 +3060,7 @@ ${displayBrokerageName}`
               </div>
 
               <div className="mt-3 p-2 bg-cyan-950/50 border border-cyan-800/60 rounded text-[11px] text-cyan-200">
-                <strong>E&amp;O &amp; Underwriting Note:</strong> Operational documentation index only (not an actuarial rate or guaranteed discount). Verifying closeouts strengthens loss-control files submitted for carrier review.
+                <strong>E&amp;O &amp; Underwriting Note:</strong> Operational documentation index only (not an actuarial rate or carrier-approved discount). Verifying closeouts strengthens loss-control files submitted for carrier review.
               </div>
             </div>
           )}
@@ -3132,7 +3102,7 @@ ${displayBrokerageName}`
               </div>
 
               <p className="text-slate-300 mb-3 leading-relaxed">
-                Estimated exposure tied to safety-critical recalls that remain open or lack verified shop closeout in the custody chain.
+                Modeled exposure tied to safety-critical recalls that remain open or lack verified shop closeout in the custody chain.
               </p>
 
               <div className="space-y-2 font-mono text-[11px] bg-slate-950 p-3 rounded-lg border border-slate-800">
@@ -3153,7 +3123,7 @@ ${displayBrokerageName}`
                   <span className="text-red-400 font-bold">$250,000</span>
                 </div>
                 <div className="flex justify-between text-red-400 border-t border-slate-800 pt-1 font-bold">
-                  <span>TOTAL OPEN EXPOSURE:</span>
+                  <span>TOTAL MODELED EXPOSURE:</span>
                   <span>${totalFinancialExposure.toLocaleString()} USD</span>
                 </div>
               </div>
@@ -3297,7 +3267,7 @@ ${displayBrokerageName}`
                       <div>
                         <span className="font-bold text-cyan-300">Custody &amp; Renewal Action:</span>
                         <p className="text-slate-300 mt-0.5 leading-normal">
-                          Completing and verifying <strong className="text-white font-mono">{account.nuclearCampaign || "active recall"}</strong> before the <strong className="text-amber-300">{account.renewalDays ?? 30}-day renewal deadline</strong> closes <strong className="text-red-300">${(account.financialExposureUsd || 0).toLocaleString()}</strong> in open recall exposure.
+                          Completing and verifying <strong className="text-white font-mono">{account.nuclearCampaign || "active recall"}</strong> before the <strong className="text-amber-300">{account.renewalDays ?? 30}-day renewal deadline</strong> closes <strong className="text-red-300">${(account.financialExposureUsd || 0).toLocaleString()}</strong> in modeled open recall exposure.
                         </p>
                       </div>
                     </div>
@@ -3608,12 +3578,12 @@ ${displayBrokerageName}`
                 {isPaidActive ? (
                   <>
                     Paste up to <strong>25 commercial VINs</strong> (one per line or comma-separated) to check federal NHTSA recall records and generate an unmasked{" "}
-                    <strong className="text-emerald-400">{displayBrokerageName}</strong> Custody Certificate PDF.
+                    <strong className="text-emerald-400">{displayBrokerageName}</strong> Custody Report PDF.
                   </>
                 ) : (
                   <>
                     Free sandbox previews up to <strong>{FREE_SANDBOX_VIN_CAP} VINs</strong> with a sample watermark. Activate your{" "}
-                    <strong className="text-emerald-400">Brokerage Practice</strong> to scrub 25+ VINs at once and export unmasked Underwriter PDFs.
+                    <strong className="text-emerald-400">Brokerage Practice ($995/mo)</strong> to scrub 25+ VINs at once and export unmasked Underwriter PDFs.
                   </>
                 )}
               </p>
@@ -3697,7 +3667,7 @@ ${displayBrokerageName}`
                   <>
                     <FileText className="w-4 h-4" />
                     {isPaidActive
-                      ? `Run Live NHTSA Scrub & Export Certificate PDF (${parsedVinList.length} VINs)`
+                      ? `Run Live NHTSA Scrub & Export Report PDF (${parsedVinList.length} VINs)`
                       : `Run Free Preview Scrub (${Math.min(
                           parsedVinList.length,
                           FREE_SANDBOX_VIN_CAP
@@ -3733,11 +3703,11 @@ ${displayBrokerageName}`
             ) : (
               <form onSubmit={handleSubmitBrokerLead} className="space-y-4 text-xs">
                 <p className="text-slate-300 leading-relaxed">
-                  Pick your defensibility tier—enter your brokerage details to preview a co-branded Custody PDF and unlock your{" "}
+                  Enter your brokerage details to preview a co-branded Custody PDF and provision your{" "}
                   <strong className="text-emerald-400">
-                    Brokerage Practice ($995/mo — capped pilot/fleet credits · 10+ active fleets graduate to Custom Brokerage)
-                  </strong>{" "}
-                  workspace.
+                    Brokerage Practice ($995/mo · 10 client fleet workspaces)
+                  </strong>
+                  .
                 </p>
                 <div>
                   <label className="block text-slate-400 font-mono uppercase mb-1">Work Email *</label>
@@ -3807,69 +3777,11 @@ ${displayBrokerageName}`
         clientName={activeSelectedClient.name}
       />
 
-      {isPilotModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4 font-mono">
-          <div className="bg-slate-900 border border-amber-500/50 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <div>
-                <span className="text-[10px] font-bold uppercase text-amber-300">
-                  Low-Friction Entry Point
-                </span>
-                <h3 className="text-base font-extrabold text-white mt-0.5">
-                  30-Day Credit-Applied Pilot ($495)
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsPilotModalOpen(false)}
-                className="text-slate-400 hover:text-white cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <ul className="space-y-2 text-xs text-slate-300">
-              <li>✓ 1 ACORD 127 schedule scrub + 1 co-branded BOR teaser</li>
-              <li>✓ 1 unwatermarked underwriter submission packet</li>
-              <li>✓ <strong>100% credited</strong> toward Month 1 of Brokerage Practice ($995/mo)</li>
-              <li>✓ 10+ active fleets graduate to Custom Brokerage terms</li>
-            </ul>
-            <div className="flex flex-col gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsPilotModalOpen(false);
-                  setIsLeadModalOpen(true);
-                }}
-                className="w-full py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs cursor-pointer"
-              >
-                Request $495 Pilot Invoice &amp; Sample PDF →
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsPilotModalOpen(false);
-                  openPricingWithTelemetry("broker_30d_credit_pilot_modal_anchor", {
-                    planId: "broker",
-                    planName: "Brokerage Practice ($995/mo)",
-                    price: "$995",
-                    startCheckoutSession: false,
-                  });
-                }}
-                className="w-full py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 text-xs font-bold cursor-pointer"
-              >
-                Compare Full Plans ($995/mo Brokerage Practice)
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       <PricingUpgradeModal
         isOpen={isPricingOpen}
         onClose={() => setIsPricingOpen(false)}
         portal="broker"
       />
-
     </div>
   );
 };
