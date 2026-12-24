@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { supabase } from '../supabaseClient';
 import { trackEvent, trackAction, getSessionAttribution } from '../utils/telemetry';
 
-const CAMPAIGN_G_ID = 'campaign_g_warm_brokers_pilot';
 const BOOKING_URL =
   import.meta.env.VITE_BOOKING_URL ||
   'https://calendar.app.google/vH4ZoHkb7Yev7mQr6';
@@ -62,17 +61,12 @@ function getActiveCampaignAttribution() {
     ''
   ).trim();
 
-  const isPilotParam = params.get('pilot') === 'true';
-
   return {
     ...attribution,
     utm_campaign: utmCampaign,
     utm_source: utmSource,
     utm_medium: utmMedium,
     referringBroker,
-    isCampaignG:
-      isPilotParam ||
-      utmCampaign.toLowerCase() === CAMPAIGN_G_ID,
   };
 }
 
@@ -133,29 +127,18 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
 
   if (!isOpen) return null;
 
-  const activeAttr = getActiveCampaignAttribution();
   const isBrokerView = portal === 'broker';
-  // Only show the $99 fleet intro offer if explicitly on the fleet portal
-  const showFleetIntro99 = !isBrokerView && activeAttr.isCampaignG;
 
   const plans: TierPlan[] = [
     {
       id: 'growth',
       name: 'Growth Fleet',
       subtitle: 'Compliance Essentials',
-      price: showFleetIntro99 ? '$99' : '$495',
-      billing: showFleetIntro99 ? '/ 30-day pilot' : '/mo',
-      badge: showFleetIntro99 ? '30-DAY PILOT OFFER' : undefined,
-      badgeClass: showFleetIntro99 ? 'bg-emerald-400 text-slate-950' : undefined,
-      buttonText: showFleetIntro99
-        ? 'Activate $99 30-Day Pilot →'
-        : 'Select Growth Fleet',
-      buttonClass: showFleetIntro99
-        ? 'bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-bold'
-        : 'bg-slate-800 hover:bg-slate-700 text-slate-200',
-      cardClass: showFleetIntro99
-        ? 'border-emerald-400/80 bg-gradient-to-b from-emerald-950/40 to-slate-900/90'
-        : 'border-slate-800 bg-slate-900/90',
+      price: '$495',
+      billing: '/mo',
+      buttonText: 'Select Growth Fleet',
+      buttonClass: 'bg-slate-800 hover:bg-slate-700 text-slate-200',
+      cardClass: 'border-slate-800 bg-slate-900/90',
       features: [
         'Up to 100 Power Units',
         'Continuous NHTSA Defect Feed',
@@ -242,8 +225,6 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
     companyToUse: string
   ) => {
     const attribution = getActiveCampaignAttribution();
-    const isFleetIntro99Checkout =
-      portal !== 'broker' && attribution.isCampaignG && plan.id === 'growth';
     const backendTierKey = plan.id as 'growth' | 'enterprise' | 'broker';
 
     setLoadingTier(plan.id);
@@ -263,7 +244,7 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
           plan_id: backendTierKey,
           ui_plan_id: plan.id,
           plan_name: plan.name,
-          price: isFleetIntro99Checkout ? '$99' : plan.price,
+          price: plan.price,
           prospect_email: cleanEmail,
           prospect_company: cleanCompany,
           customer_email: cleanEmail,
@@ -285,9 +266,7 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
           {
             email: cleanEmail,
             brokerage_name: cleanCompany,
-            portfolio_size: `Checkout: ${plan.name} (${
-              isFleetIntro99Checkout ? '$99 intro' : plan.price
-            })${
+            portfolio_size: `Checkout: ${plan.name} (${plan.price})${
               attribution.referringBroker
                 ? ` [via ${attribution.referringBroker}]`
                 : ''
@@ -324,16 +303,11 @@ export const PricingUpgradeModal: React.FC<PricingUpgradeModalProps> = ({
             tier: backendTierKey,
             ui_plan: plan.id,
             company_name: cleanCompany,
-            utm_campaign:
-              attribution.utm_campaign ||
-              (attribution.isCampaignG ? CAMPAIGN_G_ID : undefined),
-            campaign:
-              attribution.utm_campaign ||
-              (attribution.isCampaignG ? CAMPAIGN_G_ID : undefined),
+            utm_campaign: attribution.utm_campaign || undefined,
+            campaign: attribution.utm_campaign || undefined,
             utm_source: attribution.utm_source || undefined,
             utm_medium: attribution.utm_medium || undefined,
             referring_broker: attribution.referringBroker || undefined,
-            offer_type: isFleetIntro99Checkout ? 'fleet_intro_99' : undefined,
             success_url: successUrl,
             cancel_url: cancelUrl,
           }),
