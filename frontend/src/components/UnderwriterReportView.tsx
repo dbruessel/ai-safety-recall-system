@@ -280,7 +280,9 @@ export const UnderwriterReportView: React.FC<UnderwriterReportViewProps> = ({
               </span>
               <button
                 type="button"
-                onClick={() => exportLossControlPdf(companyName, tasks as any)}
+                oonClick={() =>
+  exportLossControlPdf(companyName, tasks as any, undefined, false, isDemoMode)
+}
                 className="px-4 py-2 bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs uppercase font-extrabold rounded-xl transition shadow-lg cursor-pointer flex items-center gap-1.5"
               >
                 <span>Export Official PDF ↗</span>
