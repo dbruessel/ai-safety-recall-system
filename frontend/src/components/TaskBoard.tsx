@@ -1042,7 +1042,7 @@ const buildVehicleCustodyTimeline = (vehicle: MonitoredVehicle): CustodyAuditEve
         detail: `Odometer currently at ${(vehicle.odometer_miles || 250000).toLocaleString()} mi (${
           vehicle.last_location || vehicle.terminal || 'Active Route'
         }).`,
-        source: `${vehicle.telematics_provider || 'Telematics'} (Preview / Upcoming)',
+        source: `${vehicle.telematics_provider || 'Telematics'} (Preview / Upcoming)`,
       });
     }
 

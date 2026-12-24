@@ -22,6 +22,7 @@ interface SamsaraIntegrationModalProps {
   organizationId?: string;
   profileId?: string;
   clientName?: string;
+  isDemoMode?: boolean;
 }
 
 export const SamsaraIntegrationModal: React.FC<SamsaraIntegrationModalProps> = ({
@@ -31,6 +32,7 @@ export const SamsaraIntegrationModal: React.FC<SamsaraIntegrationModalProps> = (
   organizationId,
   profileId,
   clientName,
+  isDemoMode = false,
 }) => {
   // Default to Path 2 when client arrives via connect_samsara invite parameter
   const [activeTab, setActiveTab] = useState<'request' | 'direct'>(() => {
@@ -42,20 +44,14 @@ export const SamsaraIntegrationModal: React.FC<SamsaraIntegrationModalProps> = (
   });
 
   const [targetFleet, setTargetFleet] = useState<string>(
-    clientName || organizationId || 'Dennis Enterprise Fleet'
+    clientName || organizationId || 'Fleet Account'
   );
-
-  const isDemoFleet =
-    targetFleet.toLowerCase().includes('dennis') ||
-    targetFleet.toLowerCase().includes('demo');
 
   // Path 1 (Request Client Access) Form State
-  const [contactName, setContactName] = useState<string>('Dennis Vance');
-  const [destinationEmail, setDestinationEmail] = useState<string>(
-    'safety@dennisfleet.com'
-  );
+  const [contactName, setContactName] = useState<string>('');
+  const [destinationEmail, setDestinationEmail] = useState<string>('');
   const [carrierGoal, setCarrierGoal] = useState<string>(
-    'Travelers Commercial Auto (15% Credit Defense)'
+    'Commercial Auto Renewal Documentation'
   );
   const [isSendingInvite, setIsSendingInvite] = useState<boolean>(false);
   const [inviteSuccess, setInviteSuccess] = useState<boolean>(false);
@@ -64,10 +60,8 @@ export const SamsaraIntegrationModal: React.FC<SamsaraIntegrationModalProps> = (
   const [copiedWebhook, setCopiedWebhook] = useState<boolean>(false);
 
   // Path 2 (Direct API Entry) Form State
-  const [samsaraApiToken, setSamsaraApiToken] = useState<string>(
-    () =>
-      localStorage.getItem('samsara_api_token') ||
-      (isDemoFleet ? 'samsara_api_demo_token_9841' : '')
+  const [samsaraApiToken, setSamsaraApiToken] = useState<string>(() =>
+    isDemoMode ? 'samsara_api_demo_token_9841' : ''
   );
   const [showKeyGuide, setShowKeyGuide] = useState<boolean>(false);
   const [isConnecting, setIsConnecting] = useState<boolean>(false);
@@ -86,15 +80,9 @@ export const SamsaraIntegrationModal: React.FC<SamsaraIntegrationModalProps> = (
       params.get('org') || params.get('fleet') || clientName || organizationId;
     if (org) {
       setTargetFleet(org);
-      if (
-        org.toLowerCase().includes('dennis') ||
-        org.toLowerCase().includes('demo')
-      ) {
-        setSamsaraApiToken(
-          localStorage.getItem('samsara_api_token') ||
-            'samsara_api_demo_token_9841'
-        );
-      }
+    }
+    if (isDemoMode) {
+      setSamsaraApiToken((prev) => prev || 'samsara_api_demo_token_9841');
     }
     if (
       params.get('connect_samsara') === 'true' ||
@@ -102,14 +90,14 @@ export const SamsaraIntegrationModal: React.FC<SamsaraIntegrationModalProps> = (
     ) {
       setActiveTab('direct');
     }
-  }, [isOpen, clientName, organizationId]);
+  }, [isOpen, clientName, organizationId, isDemoMode]);
 
   if (!isOpen) return null;
 
   const currentBrokerName =
-    sessionStorage.getItem('broker_name') || 'Apex Risk Brokers';
+    sessionStorage.getItem('broker_name') || 'Brokerage Partner';
   const currentBrokerId =
-    sessionStorage.getItem('broker_id') || 'apex-risk';
+    sessionStorage.getItem('broker_id') || 'broker-partner';
 
   const directAuthUrl = `${window.location.origin}/signup?broker=${encodeURIComponent(
     currentBrokerId
@@ -146,18 +134,18 @@ export const SamsaraIntegrationModal: React.FC<SamsaraIntegrationModalProps> = (
 
       setInviteSuccess(true);
     } catch (err: any) {
-      console.error('Failed to dispatch Samsara client invite:', err);
+      console.error('Failed to dispatch Samsara pilot/access invite:', err);
       setInviteError(err.message || 'Failed to dispatch invitation.');
     } finally {
       setIsSendingInvite(false);
     }
   };
 
-  // Handle Path 2: Direct Samsara API Token Verification & Sync
+  // Handle Path 2: Direct Samsara API Token Verification & Pilot Queue
   const handleDirectConnect = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!samsaraApiToken.trim()) {
-      setConnectionError('A Samsara Read-Only API Token is required.');
+      setConnectionError('A Samsara Read-Only API Token is required for pilot testing.');
       return;
     }
 
@@ -165,7 +153,6 @@ export const SamsaraIntegrationModal: React.FC<SamsaraIntegrationModalProps> = (
     setConnectionError(null);
 
     const cleanToken = samsaraApiToken.trim();
-    localStorage.setItem('samsara_api_token', cleanToken);
 
     try {
       const response = await fetch(
@@ -179,15 +166,16 @@ export const SamsaraIntegrationModal: React.FC<SamsaraIntegrationModalProps> = (
             api_token: cleanToken,
             organization_id: organizationId || null,
             profile_id: profileId || null,
+            preview_mode: isDemoMode,
           }),
         }
       );
 
       if (!response.ok) {
-        if (isDemoFleet && cleanToken.includes('demo')) {
-          await new Promise((resolve) => setTimeout(resolve, 1000));
+        if (isDemoMode && cleanToken.includes('demo')) {
+          await new Promise((resolve) => setTimeout(resolve, 600));
           setSyncMessage(
-            'Sandbox Samsara telematics stream verified (48 power units & live odometer feed).'
+            'Demo preview only: simulated Samsara telematics payload (not a live carrier sync).'
           );
           setConnectionSuccess(true);
           onSuccess?.();
@@ -203,14 +191,14 @@ export const SamsaraIntegrationModal: React.FC<SamsaraIntegrationModalProps> = (
       const data = await response.json().catch(() => ({}));
       setSyncMessage(
         data.message ||
-          'Samsara fleet VINs and OBD odometer telemetry queued for continuous NHTSA audit.'
+          'Samsara pilot credentials submitted for validation. Live self-serve sync is upcoming.'
       );
       setConnectionSuccess(true);
       onSuccess?.();
     } catch (err: any) {
       console.error('Samsara sync error:', err);
       setConnectionError(
-        err.message || 'Failed to connect to Samsara API.'
+        err.message || 'Failed to validate Samsara API token.'
       );
     } finally {
       setIsConnecting(false);
@@ -236,21 +224,21 @@ export const SamsaraIntegrationModal: React.FC<SamsaraIntegrationModalProps> = (
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
-      <div className="relative w-full max-w-xl bg-[#0C1220] border border-cyan-500/40 rounded-2xl shadow-2xl shadow-cyan-950/60 overflow-hidden text-slate-100 font-sans">
+      <div className="relative w-full max-w-xl bg-[#0C1220] border border-amber-500/40 rounded-2xl shadow-2xl shadow-slate-950/80 overflow-hidden text-slate-100 font-sans">
         {/* HEADER */}
         <div className="p-6 border-b border-slate-800 bg-[#070B14] flex items-start justify-between">
           <div>
-            <div className="flex items-center gap-2">
-              <Radio className="w-5 h-5 text-cyan-400" />
+            <div className="flex items-center gap-2 flex-wrap">
+              <Radio className="w-5 h-5 text-amber-400" />
               <h2 className="text-lg font-bold text-white tracking-tight">
-                Samsara Telematics &amp; DVIR Sync
+                Samsara &amp; Geotab Telematics
               </h2>
-              <span className="text-[10px] bg-cyan-950 text-cyan-300 px-2 py-0.5 rounded border border-cyan-700/60 font-mono">
-                ENTERPRISE
+              <span className="text-[10px] bg-amber-950/80 text-amber-300 px-2 py-0.5 rounded border border-amber-700/60 font-mono">
+                UPCOMING · MARKETPLACE CERTIFICATION
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-1 font-mono">
-              Real-time VIN telemetry, OBD odometer tracking &amp; DVIR defect recall correlation.
+              Fleetio 2-way work orders &amp; CSV rosters are live today; automated telematics sync is rolling out in phases.
             </p>
           </div>
           <button
@@ -285,7 +273,7 @@ export const SamsaraIntegrationModal: React.FC<SamsaraIntegrationModalProps> = (
               }`}
             >
               <Mail className="w-3.5 h-3.5" />
-              <span>Path 1: Request Client Access</span>
+              <span>Path 1: Pilot Invite</span>
               <span className="text-[9px] bg-cyan-900/60 text-cyan-300 px-1.5 py-0.5 rounded border border-cyan-700/60 font-mono">
                 BROKER
               </span>
@@ -301,27 +289,25 @@ export const SamsaraIntegrationModal: React.FC<SamsaraIntegrationModalProps> = (
               }`}
             >
               <Key className="w-3.5 h-3.5" />
-              <span>Path 2: Direct API Entry</span>
-              <span className="text-[9px] bg-emerald-950 text-emerald-400 px-1.5 py-0.5 rounded border border-emerald-800 font-mono">
-                CLIENT
+              <span>Path 2: Token Preview</span>
+              <span className="text-[9px] bg-amber-950 text-amber-300 px-1.5 py-0.5 rounded border border-amber-800 font-mono">
+                PILOT
               </span>
             </button>
           </div>
 
-          {/* ==================================================== */}
-          {/* PATH 1: BROKER CLIENT INVITATION DISPATCH            */}
-          {/* ==================================================== */}
+          {/* PATH 1: BROKER CLIENT INVITATION DISPATCH */}
           {activeTab === 'request' && (
             <div className="space-y-4">
               <p className="text-xs text-slate-400 leading-relaxed bg-[#070B14] p-3 rounded-lg border border-slate-800">
-                Delegates Samsara API token entry to the fleet&apos;s safety or IT director. They receive a 1-click authorization link to connect their Samsara gateway in under 60 seconds.
+                Shares a pilot-onboarding link with the fleet&apos;s safety or IT director to coordinate upcoming Samsara telematics testing alongside active NHTSA and Fleetio workflows.
               </p>
 
               {inviteSuccess ? (
                 <div className="bg-emerald-950/40 border border-emerald-700/60 rounded-xl p-5 text-center space-y-3">
                   <CheckCircle2 className="w-10 h-10 text-emerald-400 mx-auto" />
                   <h4 className="text-sm font-bold text-emerald-200">
-                    Loss-Control Audit Request Dispatched
+                    Pilot Onboarding Request Sent
                   </h4>
                   <p className="text-xs text-emerald-300/80 font-mono">
                     Invitation delivered to{' '}
@@ -358,7 +344,7 @@ export const SamsaraIntegrationModal: React.FC<SamsaraIntegrationModalProps> = (
                         type="email"
                         value={destinationEmail}
                         onChange={(e) => setDestinationEmail(e.target.value)}
-                        placeholder="safety@dennisfleet.com"
+                        placeholder="safety@fleet-domain.com"
                         className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-500 font-mono"
                         required
                       />
@@ -367,13 +353,13 @@ export const SamsaraIntegrationModal: React.FC<SamsaraIntegrationModalProps> = (
 
                   <div>
                     <label className="block text-[11px] font-mono text-slate-400 mb-1 uppercase">
-                      Renewal Credit Objective
+                      Renewal Documentation Goal
                     </label>
                     <input
                       type="text"
                       value={carrierGoal}
                       onChange={(e) => setCarrierGoal(e.target.value)}
-                      placeholder="Travelers Commercial Auto (15% Credit Defense)"
+                      placeholder="Commercial Auto Renewal Documentation"
                       className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-500 font-mono"
                     />
                   </div>
@@ -383,10 +369,10 @@ export const SamsaraIntegrationModal: React.FC<SamsaraIntegrationModalProps> = (
                       Dispatched Email Preview:
                     </span>
                     <p className="text-cyan-300 font-semibold truncate">
-                      Subject: Action Required: Authorize Samsara Access for {targetFleet}
+                      Subject: Upcoming Samsara Pilot Coordination for {targetFleet}
                     </p>
                     <p className="text-slate-400 text-[10px] italic">
-                      &quot;{currentBrokerName} has provisioned an Underwriter Loss-Control Audit for {targetFleet}. Authorizing read-only Samsara access eliminates punitive liability and defends a 15% rate credit at renewal.&quot;
+                      &quot;{currentBrokerName} invited {targetFleet} to coordinate upcoming read-only Samsara telematics testing alongside RecallLogic&apos;s NHTSA and Fleetio recall-custody workflow.&quot;
                     </p>
                   </div>
 
@@ -408,7 +394,7 @@ export const SamsaraIntegrationModal: React.FC<SamsaraIntegrationModalProps> = (
                       ) : (
                         <Copy className="w-3.5 h-3.5" />
                       )}
-                      <span>{copiedLink ? 'Link Copied!' : 'Copy Direct Link'}</span>
+                      <span>{copiedLink ? 'Link Copied!' : 'Copy Pilot Link'}</span>
                     </button>
 
                     <div className="flex items-center gap-2">
@@ -430,7 +416,7 @@ export const SamsaraIntegrationModal: React.FC<SamsaraIntegrationModalProps> = (
                             <span>Dispatching...</span>
                           </>
                         ) : (
-                          <span>Send Client Request ↗</span>
+                          <span>Send Pilot Invite ↗</span>
                         )}
                       </button>
                     </div>
@@ -440,26 +426,24 @@ export const SamsaraIntegrationModal: React.FC<SamsaraIntegrationModalProps> = (
             </div>
           )}
 
-          {/* ==================================================== */}
-          {/* PATH 2: CLIENT DIRECT API TOKEN ENTRY                */}
-          {/* ==================================================== */}
+          {/* PATH 2: CLIENT DIRECT API TOKEN PREVIEW */}
           {activeTab === 'direct' && (
             <div className="space-y-4">
-              {isDemoFleet ? (
-                <div className="bg-cyan-950/40 border border-cyan-500/50 rounded-xl p-3.5 flex items-start gap-3">
-                  <Sparkles className="w-5 h-5 text-cyan-400 shrink-0 mt-0.5" />
+              {isDemoMode ? (
+                <div className="bg-amber-950/40 border border-amber-500/50 rounded-xl p-3.5 flex items-start gap-3">
+                  <Sparkles className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
                   <div className="text-xs">
-                    <strong className="text-cyan-300 block font-semibold">
-                      Connected Sandbox Active: Dennis Enterprise Fleet
+                    <strong className="text-amber-300 block font-semibold">
+                      Demo Preview Mode: Simulated Telematics Fixture
                     </strong>
                     <span className="text-slate-300 text-[11px] leading-tight block mt-0.5">
-                      Your Samsara Read-Only API Token is pre-configured for demo telemetry verification. Click below to run the NHTSA &amp; DVIR audit.
+                      Uses a placeholder token for UI walkthroughs only. Production Samsara sync is upcoming pending Marketplace certification.
                     </span>
                   </div>
                 </div>
               ) : (
                 <p className="text-xs text-slate-400 leading-relaxed bg-[#070B14] p-3 rounded-lg border border-slate-800">
-                  Enter a read-only API Token from your Samsara dashboard. RecallLogic continuously syncs vehicle VINs, OBD odometer readings, and DVIR safety defects against NHTSA campaigns.
+                  Samsara telematics sync is currently in pilot/certification. You can stage a read-only token for partner validation, or use CSV rosters and Fleetio work orders for active tracking today.
                 </p>
               )}
 
@@ -467,7 +451,7 @@ export const SamsaraIntegrationModal: React.FC<SamsaraIntegrationModalProps> = (
                 <div className="bg-emerald-950/40 border border-emerald-700/60 rounded-xl p-5 text-center space-y-3">
                   <CheckCircle2 className="w-10 h-10 text-emerald-400 mx-auto" />
                   <h4 className="text-sm font-bold text-emerald-200">
-                    Samsara Telematics Sync Connected!
+                    Pilot Preview Recorded
                   </h4>
                   <p className="text-xs text-emerald-300/80 font-mono">
                     {syncMessage}
@@ -476,7 +460,7 @@ export const SamsaraIntegrationModal: React.FC<SamsaraIntegrationModalProps> = (
                     onClick={handleCompleteAndClose}
                     className="mt-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs px-5 py-2.5 rounded-lg transition cursor-pointer font-mono shadow-lg shadow-emerald-950"
                   >
-                    Enter Fleet Operations Workspace →
+                    Return to Fleet Workspace →
                   </button>
                 </div>
               ) : (
@@ -484,7 +468,7 @@ export const SamsaraIntegrationModal: React.FC<SamsaraIntegrationModalProps> = (
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <label className="text-[11px] font-mono text-slate-400 uppercase">
-                        Samsara API Token
+                        Samsara Read-Only API Token (Pilot)
                       </label>
                       <button
                         type="button"
@@ -492,7 +476,7 @@ export const SamsaraIntegrationModal: React.FC<SamsaraIntegrationModalProps> = (
                         className="text-[10px] text-cyan-400 hover:text-cyan-300 flex items-center gap-1 font-mono cursor-pointer"
                       >
                         <HelpCircle className="w-3 h-3" />
-                        <span>Where do I find this?</span>
+                        <span>Token scope guide</span>
                       </button>
                     </div>
                     <input
@@ -505,11 +489,11 @@ export const SamsaraIntegrationModal: React.FC<SamsaraIntegrationModalProps> = (
                     />
                   </div>
 
-                  {/* REAL-TIME WEBHOOK ENDPOINT FOR DVIR EVENTS */}
+                  {/* WEBHOOK ENDPOINT FOR PILOT VALIDATION */}
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <label className="text-[11px] font-mono text-slate-400 uppercase">
-                        DVIR Webhook Callback URL (Optional)
+                        Webhook Callback URL (Pilot / Sandbox)
                       </label>
                       <button
                         type="button"
@@ -529,16 +513,15 @@ export const SamsaraIntegrationModal: React.FC<SamsaraIntegrationModalProps> = (
                     </div>
                   </div>
 
-                  {/* 3-STEP GUIDE FOR REAL CLIENTS */}
                   {showKeyGuide && (
                     <div className="bg-[#070B14] border border-cyan-800/40 rounded-lg p-3 text-xs space-y-1.5 text-slate-300 font-mono">
                       <strong className="text-cyan-400 block text-[11px]">
-                        How to generate a read-only Samsara token in 30 seconds:
+                        Planned read-only scopes for pilot validation:
                       </strong>
                       <ol className="list-decimal pl-4 space-y-1 text-[11px] text-slate-400">
-                        <li>Log into Samsara Cloud and open <strong>Settings &gt; API Tokens</strong>.</li>
-                        <li>Click <strong>+ Add an API Token</strong> (Name: <em>RecallLogic Audit</em>).</li>
-                        <li>Grant read scopes: <strong>Read Vehicles</strong>, <strong>Read Vehicle Statistics</strong>, and <strong>Read DVIRs</strong>.</li>
+                        <li>Open Samsara Cloud <strong>Settings &gt; API Tokens</strong>.</li>
+                        <li>Create a read-only token scoped to vehicles, stats, and DVIRs.</li>
+                        <li>Confirm certification availability with RecallLogic before production rollout.</li>
                       </ol>
                     </div>
                   )}
@@ -547,10 +530,10 @@ export const SamsaraIntegrationModal: React.FC<SamsaraIntegrationModalProps> = (
                     <Lock className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
                     <div>
                       <strong className="text-white block text-[11px] font-mono">
-                        Read-Only Enclave Protocol
+                        Read-Only Scope Principle
                       </strong>
                       <span className="text-[10px] text-slate-400 leading-tight block mt-0.5">
-                        Access is strictly read-only for VIN inventory, OBD odometer readings, and DVIR safety defect logs. Zero ELD driver disruption or hardware changes required.
+                        Designed for read-only VIN, odometer, and DVIR correlation once enabled—no hardware swaps required.
                       </span>
                     </div>
                   </div>
@@ -578,13 +561,13 @@ export const SamsaraIntegrationModal: React.FC<SamsaraIntegrationModalProps> = (
                       {isConnecting ? (
                         <>
                           <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                          <span>Verifying Samsara API...</span>
+                          <span>Validating...</span>
                         </>
                       ) : (
                         <span>
-                          {isDemoFleet
-                            ? 'Verify & Sync Samsara (1-Click) ↗'
-                            : 'Connect & Sync Samsara ↗'}
+                          {isDemoMode
+                            ? 'Run Demo Preview ↗'
+                            : 'Validate Pilot Token ↗'}
                         </span>
                       )}
                     </button>
