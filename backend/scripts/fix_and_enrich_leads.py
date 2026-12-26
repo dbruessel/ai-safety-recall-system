@@ -1,24 +1,70 @@
-import os
+import argparse
 import glob
-import pandas as pd
+import json
+import os
+import re
+from datetime import datetime, timezone
 from pathlib import Path
-from supabase import create_client
+from typing import Dict, List, Optional
+
+import pandas as pd
 from dotenv import load_dotenv
+from supabase import create_client
 
 load_dotenv()
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL")
 SUPABASE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
+if not SUPABASE_URL or not SUPABASE_KEY:
+    raise RuntimeError("Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY in environment.")
+
 supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
+SIRCON_URL = (
+    "https://docs.google.com/spreadsheets/d/"
+    "1Gv4IxaeNNcmTZaxhhd65E3ND7Q12SkRJxlnp0L2KIsU/export?format=csv"
+)
 
-def find_file(pattern):
+LEGAL_SUFFIX_RE = re.compile(
+    r"\b(INC|INCORPORATED|LLC|L\.L\.C\.|LTD|CO|COMPANY|CORP|CORPORATION|GROUP|HOLDINGS)\b",
+    re.IGNORECASE,
+)
+
+
+def normalize_company_name(name: Optional[str]) -> str:
+    if not name:
+        return ""
+    cleaned = LEGAL_SUFFIX_RE.sub(" ", name.upper())
+    cleaned = re.sub(r"[^A-Z0-9]+", " ", cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def normalize_phone(raw: Optional[str]) -> str:
+    if not raw:
+        return ""
+    digits = re.sub(r"\D+", "", str(raw))
+    if len(digits) == 11 and digits.startswith("1"):
+        digits = digits[1:]
+    return digits if len(digits) == 10 else ""
+
+
+def clean_name_part(raw: Optional[str]) -> str:
+    if not raw:
+        return ""
+    val = str(raw).strip()
+    if not val or val.lower() in {"nan", "none", "null", "n/a"}:
+        return ""
+    return val.title()
+
+
+def find_file(pattern: str) -> Optional[str]:
     search_path = os.path.join(BASE_DIR, "data", "raw", pattern)
-    matches = glob.glob(search_path)
+    matches = sorted(glob.glob(search_path))
     return matches[0] if matches else None
 
-def fix_and_enrich_leads():
+
+def fix_and_enrich_leads(apply_changes: bool = False, allow_guessed_email: bool = False) -> None:
     officer_file = find_file("*CrprtOffc*")
     corp_file = find_file("*Crprtn*")
 
@@ -26,131 +72,191 @@ def fix_and_enrich_leads():
         print("Error: Raw SOS files not found in data/raw/")
         return
 
-    # 1. Fetch Supabase Records
     print("1/4. Fetching broker records from Supabase...")
-    res = supabase.table("leads").select("id, company_name, domain").eq("type", "broker").execute()
-    leads = res.data
+    res = (
+        supabase.table("leads")
+        .select("id, company_name, domain, email, first_name, last_name, phone")
+        .eq("type", "broker")
+        .execute()
+    )
+    leads: List[Dict] = res.data or []
     if not leads:
         print("No broker leads found in Supabase.")
         return
 
-    target_companies = {l["company_name"].strip().upper(): l for l in leads}
-    print(f"Targeting {len(target_companies)} distinct agencies...")
+    target_by_norm: Dict[str, List[Dict]] = {}
+    for lead in leads:
+        norm = normalize_company_name(lead.get("company_name"))
+        if norm:
+            target_by_norm.setdefault(norm, []).append(lead)
 
-    # 2. Vectorized Read of Corporations File (Grab Corp ID + Phone if available)
+    print(f"Targeting {len(leads)} broker rows across {len(target_by_norm)} normalized agencies...")
+
     print("2/4. Indexing Nevada Corporations file...")
     df_corp = pd.read_csv(
-        corp_file, 
-        header=None, 
-        dtype=str, 
+        corp_file,
+        header=None,
+        dtype=str,
         encoding="latin1",
-        on_bad_lines="skip"
+        on_bad_lines="skip",
     )
-    
-    # Col 0: Corp ID, Col 6: Company Name
-    df_corp["corp_id"] = df_corp[0].str.strip()
-    df_corp["company_name_upper"] = df_corp[6].str.strip().str.upper()
-    
-    df_corp_matched = df_corp[df_corp["company_name_upper"].isin(target_companies.keys())]
-    corp_id_to_name = dict(zip(df_corp_matched["corp_id"], df_corp_matched["company_name_upper"]))
+    df_corp["corp_id"] = df_corp[0].fillna("").str.strip()
+    df_corp["norm_name"] = df_corp[6].fillna("").map(normalize_company_name)
 
-    # 3. Vectorized Read of Officers File (SWAPPED COLUMNS: 3 = Last Name, 4 = First Name)
+    corp_id_to_norms: Dict[str, List[str]] = {}
+    matched_rows = df_corp[df_corp["norm_name"].isin(target_by_norm.keys())]
+    for cid, norm in zip(matched_rows["corp_id"], matched_rows["norm_name"]):
+        if cid:
+            corp_id_to_norms.setdefault(cid, [])
+            if norm not in corp_id_to_norms[cid]:
+                corp_id_to_norms[cid].append(norm)
+
     print("3/4. Parsing Officer Names (Swapping Last -> First) & Phones...")
-    matched_corp_ids = set(corp_id_to_name.keys())
-    
-    name_map = {}
+    matched_corp_ids = set(corp_id_to_norms.keys())
+    name_map: Dict[str, Dict[str, str]] = {}
+
     for chunk in pd.read_csv(
-        officer_file, 
-        header=None, 
-        dtype=str, 
+        officer_file,
+        header=None,
+        dtype=str,
         encoding="latin1",
-        chunksize=100000,
-        on_bad_lines="skip"
+        chunksize=100_000,
+        on_bad_lines="skip",
     ):
-        chunk[0] = chunk[0].str.strip()
+        chunk[0] = chunk[0].fillna("").str.strip()
         matched_chunk = chunk[chunk[0].isin(matched_corp_ids)]
-        
+
         for _, row in matched_chunk.iterrows():
             cid = row[0]
-            comp_name = corp_id_to_name.get(cid)
-            
-            # Nevada SOS Format: Index 3 = LAST_NAME, Index 4 = FIRST_NAME
-            last = str(row[3]).strip().title() if pd.notna(row[3]) else ""
-            first = str(row[4]).strip().title() if pd.notna(row[4]) else ""
-            
-            # Extract phone if present in officer records (often in index 10-14)
+            last = clean_name_part(row[3] if len(row) > 3 else "")
+            first = clean_name_part(row[4] if len(row) > 4 else "")
+            if not first:
+                continue
+
             phone_val = ""
             for idx in range(8, len(row)):
-                val = str(row[idx]).strip()
-                if val.replace("-", "").replace("(", "").replace(")", "").replace(" ", "").isdigit() and len(val) >= 10:
-                    phone_val = val
+                candidate = normalize_phone(row[idx])
+                if candidate:
+                    phone_val = candidate
                     break
 
-            if comp_name and first and first.lower() != "nan" and comp_name not in name_map:
-                name_map[comp_name] = {
-                    "first_name": first,
-                    "last_name": last if last.lower() != "nan" else "",
-                    "phone": phone_val
-                }
+            for norm in corp_id_to_norms.get(cid, []):
+                existing = name_map.get(norm)
+                if not existing:
+                    name_map[norm] = {
+                        "first_name": first,
+                        "last_name": last,
+                        "phone": phone_val,
+                    }
+                elif not existing.get("phone") and phone_val:
+                    existing["phone"] = phone_val
 
-    print(f"   ✓ Mapped corrected names for {len(name_map)} agencies.")
+    print(f"   Mapped officer records for {len(name_map)} normalized agencies.")
 
-    # 4. Also Load Sircon Sheet for Domain + Direct Phone Matching
-    sircon_url = "https://docs.google.com/spreadsheets/d/1Gv4IxaeNNcmTZaxhhd65E3ND7Q12SkRJxlnp0L2KIsU/export?format=csv"
-    sircon_map = {}
+    sircon_map: Dict[str, Dict[str, str]] = {}
     try:
-        df_sircon = pd.read_csv(sircon_url, storage_options={'User-Agent': 'Mozilla/5.0'})
+        df_sircon = pd.read_csv(SIRCON_URL, storage_options={"User-Agent": "Mozilla/5.0"})
         df_sircon.columns = [c.strip().lower() for c in df_sircon.columns]
         comp_col = next((c for c in df_sircon.columns if "name" in c), df_sircon.columns[0])
         email_col = next((c for c in df_sircon.columns if "email" in c), None)
         phone_col = next((c for c in df_sircon.columns if "phone" in c), None)
 
         for _, row in df_sircon.iterrows():
-            cn = str(row[comp_col]).strip().upper()
-            em = str(row[email_col]).strip() if email_col else ""
-            ph = str(row[phone_col]).strip() if phone_col else ""
-            
-            dom = em.split("@")[-1].lower() if "@" in em else ""
-            sircon_map[cn] = {"domain": dom, "phone": ph if ph.lower() != "nan" else ""}
-    except Exception as e:
-        print(f"Sircon fetch note: {e}")
+            norm = normalize_company_name(row.get(comp_col))
+            if not norm:
+                continue
+            em = str(row.get(email_col, "") or "").strip().lower() if email_col else ""
+            ph = normalize_phone(row.get(phone_col)) if phone_col else ""
+            dom = em.split("@")[-1] if "@" in em else ""
 
-    # 5. Push Corrected Data to Supabase
-    print("4/4. Correcting Supabase records...")
+            entry = sircon_map.setdefault(norm, {"domain": "", "phone": "", "email": ""})
+            if dom and not entry["domain"]:
+                entry["domain"] = dom
+            if ph and not entry["phone"]:
+                entry["phone"] = ph
+            if "@" in em and not entry["email"]:
+                entry["email"] = em
+    except Exception as exc:
+        print(f"Sircon fetch note: {exc}")
+
+    print("4/4. Building enrichment diff...")
+    audit_entries = []
     updated_count = 0
-    for comp_name, lead_info in target_companies.items():
-        officer = name_map.get(comp_name, {})
-        s_info = sircon_map.get(comp_name, {})
+
+    for norm, lead_rows in target_by_norm.items():
+        officer = name_map.get(norm, {})
+        s_info = sircon_map.get(norm, {})
 
         first = officer.get("first_name", "")
         last = officer.get("last_name", "")
         phone = officer.get("phone", "") or s_info.get("phone", "")
-        domain = lead_info.get("domain", "") or s_info.get("domain", "")
+        sircon_email = s_info.get("email", "")
+        domain = s_info.get("domain", "")
 
-        updates = {}
-        if first:
-            updates["first_name"] = first
-        if last:
-            updates["last_name"] = last
-        if phone:
-            updates["phone"] = phone
-        if domain:
-            updates["domain"] = domain
+        for lead in lead_rows:
+            existing_domain = (lead.get("domain") or "").strip().lower()
+            resolved_domain = existing_domain or domain
+            updates: Dict[str, str] = {}
 
-        # Re-construct correct email with First.Last
-        if domain and first:
-            fn = first.lower().replace(" ", "")
-            ln = last.lower().replace(" ", "")
-            if fn and ln:
-                updates["email"] = f"{fn}.{ln}@{domain}"
-            elif fn:
-                updates["email"] = f"{fn}@{domain}"
+            if first and first != (lead.get("first_name") or ""):
+                updates["first_name"] = first
+            if last and last != (lead.get("last_name") or ""):
+                updates["last_name"] = last
+            if phone and phone != normalize_phone(lead.get("phone")):
+                updates["phone"] = phone
+            if resolved_domain and resolved_domain != existing_domain:
+                updates["domain"] = resolved_domain
 
-        if updates:
-            supabase.table("leads").update(updates).eq("id", lead_info["id"]).execute()
-            updated_count += 1
+            existing_email = (lead.get("email") or "").strip().lower()
+            if sircon_email and not existing_email:
+                updates["email"] = sircon_email
+            elif allow_guessed_email and resolved_domain and first and not existing_email:
+                fn = re.sub(r"[^a-z0-9]+", "", first.lower())
+                ln = re.sub(r"[^a-z0-9]+", "", last.lower())
+                guessed = f"{fn}.{ln}@{resolved_domain}" if fn and ln else f"{fn}@{resolved_domain}"
+                updates["email"] = guessed
 
-    print(f"✓ FINISHED! Successfully corrected {updated_count} broker records in Supabase.")
+            if not updates:
+                continue
+
+            audit_entries.append(
+                {
+                    "lead_id": lead["id"],
+                    "company_name": lead.get("company_name"),
+                    "updates": updates,
+                }
+            )
+
+            if apply_changes:
+                resp = supabase.table("leads").update(updates).eq("id", lead["id"]).execute()
+                if getattr(resp, "data", None):
+                    updated_count += 1
+                else:
+                    print(f"Warning: Supabase update returned empty data for lead {lead['id']}")
+
+    out_dir = BASE_DIR / "data" / "audit"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    audit_path = out_dir / f"broker_enrichment_{stamp}.json"
+    audit_path.write_text(json.dumps(audit_entries, indent=2), encoding="utf-8")
+
+    mode_label = "APPLIED" if apply_changes else "DRY-RUN"
+    print(
+        f"Done ({mode_label}). Planned {len(audit_entries)} updates; "
+        f"updated {updated_count} rows. Audit log: {audit_path}"
+    )
+
 
 if __name__ == "__main__":
-    fix_and_enrich_leads()
+    parser = argparse.ArgumentParser(description="Fix and enrich broker leads in Supabase.")
+    parser.add_argument("--apply", action="store_true", help="Write updates to Supabase.")
+    parser.add_argument(
+        "--allow-guessed-email",
+        action="store_true",
+        help="Populate email with guessed first.last@domain when missing (off by default).",
+    )
+    args = parser.parse_args()
+    fix_and_enrich_leads(
+        apply_changes=args.apply,
+        allow_guessed_email=args.allow_guessed_email,
+    )
