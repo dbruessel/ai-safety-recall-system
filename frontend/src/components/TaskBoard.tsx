@@ -23,6 +23,7 @@ import { exportLossControlPdf, PdfVehicleTask } from '../utils/exportLossControl
 import { PricingUpgradeModal } from './PricingUpgradeModal';
 import { StickyActivateBanner } from './StickyActivateBanner';
 import { CustodyChainWrapper, CustodyLinkKey, CustodyCompletenessSummary } from './CustodyChainWrapper';
+import { FourthLayerStack } from './FourthLayerStack';
 
 export interface CustodyAuditEvent {
   id: string;
@@ -105,8 +106,6 @@ interface IngestionJobTracker {
   summaryText?: string;
   matchedVehicles: MonitoredVehicle[];
 }
-
-const CAMPAIGN_G_ID = 'campaign_g_warm_brokers_pilot';
 
 const FLEETIO_ACCOUNT_SLUG =
   import.meta.env.VITE_FLEETIO_ACCOUNT_TOKEN || 'f4b32bc5ea';
@@ -1417,19 +1416,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
       String(authProfile?.tier || userTier || '').toLowerCase()
     );
 
-  const isPilotOffer = useMemo(() => {
-    const params = new URLSearchParams(window.location.search);
-    const campaign = (
-      params.get('utm_campaign') ||
-      params.get('campaign') ||
-      sessionStorage.getItem('rl_utm_campaign') ||
-      ''
-    )
-      .trim()
-      .toLowerCase();
-    return params.get('pilot') === 'true' || campaign === CAMPAIGN_G_ID;
-  }, []);
-
   const [vehicles, setVehicles] = useState<MonitoredVehicle[]>(
     resolvedFleetInfo.initialVehicles
   );
@@ -1568,7 +1554,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
 
       setIsPricingOpen(true);
     },
-    [activePersona, isPilotOffer, resolvedFleetInfo.companyName]
+    [activePersona, resolvedFleetInfo.companyName]
   );
 
   const resolveFleetioOrgId = useCallback(() => {
@@ -3214,7 +3200,6 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
         portal="fleet"
         companyName={resolvedFleetInfo.companyName}
         isPaidActive={isPaidFleet}
-        isPilotOffer={isPilotOffer}
         exposedCount={filteredCriticalCount}
         onActivateClick={() => openFleetPricingModal('sticky_activate_banner', true)}
         className="rounded-xl border border-cyan-500/40 top-12 z-30 shadow-lg"
@@ -3382,6 +3367,9 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
           </div>
         </div>
       )}
+
+      {/* 4-CATEGORY POSITIONING STRIP: WRENCH + TRUCK + PAPERWORK -> SHIELD */}
+      <FourthLayerStack portal="fleet" variant="compact" />
 
       {/* SECTION 2: FRONT-AND-CENTER 4-LINK CHAIN OF CUSTODY & INTEGRATION VALUE */}
       <div className="rounded-2xl bg-[#070D19] border border-cyan-500/40 p-5 space-y-4 shadow-xl">
