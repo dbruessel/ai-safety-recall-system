@@ -35,6 +35,7 @@ import { PricingUpgradeModal } from "./PricingUpgradeModal";
 import { BrokerScheduleImportModal } from "./BrokerScheduleImportModal";
 import { StickyActivateBanner } from "./StickyActivateBanner";
 import { CustodyChainWrapper } from "./CustodyChainWrapper";
+import { FourthLayerStack } from "./FourthLayerStack";
 import { useAuth } from "../context/AuthContext";
 import { trackEvent, trackAction, initEngagementFlushListeners } from "../utils/telemetry";
 import { supabase } from "../supabaseClient";
@@ -2099,6 +2100,9 @@ ${displayBrokerageName}`
           </div>
         </div>
       </div>
+
+      {/* 4-CATEGORY POSITIONING STRIP: WRENCH + TRUCK + PAPERWORK -> SHIELD */}
+      <FourthLayerStack portal="broker" variant="compact" className="mb-5" />
 
       {/* BEFORE / AFTER PROOF & BROKERAGE ACTIVATION STRIP */}
       <div className="mb-5 rounded-2xl bg-gradient-to-r from-slate-900 via-[#0B1424] to-cyan-950/25 border border-cyan-500/40 p-5 shadow-xl space-y-4">
