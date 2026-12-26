@@ -15,6 +15,7 @@ import {
 } from '../utils/exportLossControlPdf';
 import { StickyActivateBanner } from './StickyActivateBanner';
 import { CustodyChainWrapper } from './CustodyChainWrapper';
+import { FourthLayerStack } from './FourthLayerStack';
 
 const BOOKING_URL =
   import.meta.env.VITE_BOOKING_URL ||
@@ -1252,7 +1253,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </nav>
       </div>
 
-      {/* HERO + ABOVE-THE-FOLD 4-LINK CHAIN OF CUSTODY & INTEGRATION ROADMAP */}
+      {/* HERO + 4TH LAYER BILLBOARD + ABOVE-THE-FOLD 4-LINK CHAIN OF CUSTODY */}
       <section className="relative z-10 pt-7 pb-6 px-4 max-w-6xl mx-auto space-y-6">
         <div className="text-center space-y-3 max-w-4xl mx-auto">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-950/80 border border-cyan-800/80 text-[11px] font-mono text-cyan-300 font-bold uppercase tracking-wider">
@@ -1304,6 +1305,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </button>
           </div>
         </div>
+
+        {/* THE MISSING 4TH LAYER BILLBOARD: WRENCH + TRUCK + PAPERWORK -> SHIELD */}
+        <FourthLayerStack portal="landing" variant="full" />
 
         {/* ABOVE-THE-FOLD 4-LINK CHAIN OF CUSTODY EXPLAINER */}
         <div className="rounded-2xl bg-[#070D19] border border-cyan-500/40 p-5 space-y-4 shadow-xl font-mono">
