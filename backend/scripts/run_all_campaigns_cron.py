@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import os
 import re
 import time
@@ -6,7 +7,7 @@ import urllib.parse
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import requests
 from dotenv import load_dotenv
@@ -30,10 +31,17 @@ from soda_nhtsa_enricher import (
 
 SUPABASE_URL = os.getenv("SUPABASE_URL") or os.getenv("NEXT_PUBLIC_SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY") or os.getenv("SUPABASE_KEY")
-MILLIONVERIFIER_API_KEY = os.getenv("MILLIONVERIFIER_API_KEY", "")
-INSTANTLY_API_KEY = os.getenv("INSTANTLY_API_KEY", "")
-RESEND_API_KEY = os.getenv("RESEND_API_KEY", "")
+MILLIONVERIFIER_API_KEY = os.getenv("MILLIONVERIFIER_API_KEY", "").strip()
+INSTANTLY_API_KEY = os.getenv("INSTANTLY_API_KEY", "").strip()
+RESEND_API_KEY = os.getenv("RESEND_API_KEY", "").strip()
 DIGEST_TO_EMAIL = os.getenv("RESEND_REPLY_TO", "dennis@recalllogic.ai")
+
+PAUSE_CAMPAIGN_A = os.getenv("PAUSE_CAMPAIGN_A", "true").strip().lower() in {"1", "true", "yes"}
+ENABLED_CAMPAIGNS = {
+    c.strip().upper()
+    for c in os.getenv("ENABLED_CAMPAIGNS", "A,B,C,D").split(",")
+    if c.strip()
+}
 
 if not SUPABASE_URL or not SUPABASE_KEY:
     raise RuntimeError("Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY in environment.")
@@ -44,7 +52,6 @@ if not MILLIONVERIFIER_API_KEY:
 
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
-# All 4 Instantly Campaign IDs (loaded from backend/.env)
 CAMPAIGN_IDS = {
     "A": os.getenv("INSTANTLY_CAMPAIGN_A_ID", "0a1d7fef-9ad5-4b2f-983e-866e04dea218").strip(),
     "B": os.getenv("INSTANTLY_CAMPAIGN_B_ID", "9ae676a7-a882-4ac5-92b0-12b24b2974d9").strip(),
@@ -54,6 +61,15 @@ CAMPAIGN_IDS = {
 
 EXCLUDED_COMPONENT_KEYWORDS = ("LABEL", "PLACARD", "OWNER'S MANUAL", "INFORMATIONAL")
 
+NON_PC_BROKER_REGEX = re.compile(
+    r"\b("
+    r"benefit|benefits|multicare|medicare|medicaid|health|healthcare|dental|vision|"
+    r"life\s+ins|family\s+life|supplemental|annuit|wealth|retirement|pension|financial\s+planning|"
+    r"title\s+agency|escrow|realty|mortgage|bail\s+bond|bail\s+bonds|pet\s+ins|travel\s+ins"
+    r")",
+    re.IGNORECASE,
+)
+
 GENERIC_INBOXES = {
     "admin", "dispatch", "accounting", "accounts", "info", "ap", "acctg",
     "apinvoices", "contact", "order", "orders", "purchasing", "sales",
@@ -61,7 +77,7 @@ GENERIC_INBOXES = {
     "inquiries", "billing", "service", "support", "help", "operations",
     "ops", "quote", "hr", "compliance", "staff", "maintenance", "hq",
     "towing", "safety", "mcs", "dot", "fmcsa", "permits", "dispatching",
-    "underwriting", "submissions", "programs", "mga", "claims", "loss"
+    "underwriting", "submissions", "programs", "mga", "claims", "loss",
 }
 
 COMMON_SHORT_NAMES = {
@@ -76,7 +92,7 @@ COMMON_SHORT_NAMES = {
     "william", "kaitlyn", "haley", "moti", "nancy", "katie", "marybeth",
     "tanner", "joann", "david", "troy", "meghan", "laurie", "ed", "adrienne",
     "justin", "shawna", "cortney", "wayne", "eric", "benji", "pamela", "rick",
-    "sol", "phil", "goran", "ronen", "melissa"
+    "sol", "phil", "goran", "ronen", "melissa",
 }
 
 NICKNAMES = {
@@ -142,6 +158,11 @@ def is_generic_role_email(email: str) -> bool:
     return False
 
 
+def is_non_pc_broker(company_name: str, email: str) -> bool:
+    domain_root = email.split("@")[-1].split(".")[0] if "@" in email else ""
+    return bool(NON_PC_BROKER_REGEX.search(f"{company_name or ''} {domain_root}"))
+
+
 def clean_company_name(name: str, email: str = "") -> str:
     s = ""
     if name and str(name).strip().lower() != "nan":
@@ -163,12 +184,14 @@ def clean_company_name(name: str, email: str = "") -> str:
     return s
 
 
-def extract_aligned_names(raw_first: str, raw_last: str, email: str):
+def extract_aligned_names(raw_first: str, raw_last: str, email: str) -> Tuple[str, str]:
     if not email or "@" not in email or is_generic_role_email(email):
         return "", ""
     local = email.split("@")[0].lower().strip()
     fn = (raw_first or "").strip().split(",")[0].strip().title()
     ln = (raw_last or "").strip().split(",")[0].strip().title()
+    if ln.lower() == "nan":
+        ln = ""
 
     if fn and fn.lower() != "nan":
         fn_lower = fn.lower()
@@ -201,7 +224,7 @@ def verify_email_mv(email: str) -> str:
             params={"api": MILLIONVERIFIER_API_KEY, "email": email, "timeout": 10},
             timeout=15,
         )
-        return str(resp.json().get("result", "unknown"))
+        return str(resp.json().get("result", "unknown")).strip().lower()
     except Exception:
         return "error"
 
@@ -225,130 +248,159 @@ def push_to_instantly_v2(
         "skip_if_in_workspace": True,
         "custom_variables": custom_vars,
     }
-    resp = http.post(
-        "https://api.instantly.ai/api/v2/leads",
-        headers={
-            "Authorization": f"Bearer {INSTANTLY_API_KEY}",
-            "Content-Type": "application/json",
-        },
-        json=payload,
-        timeout=20,
-    )
-    if resp.ok:
-        return resp.json().get("id") or "pushed"
-    print(f"   [INSTANTLY ERROR {resp.status_code}] {email}: {resp.text[:160]}")
+    for attempt in range(3):
+        resp = http.post(
+            "https://api.instantly.ai/api/v2/leads",
+            headers={
+                "Authorization": f"Bearer {INSTANTLY_API_KEY}",
+                "Content-Type": "application/json",
+            },
+            json=payload,
+            timeout=20,
+        )
+        if resp.ok:
+            return resp.json().get("id") or "pushed"
+        if resp.status_code == 429 and attempt < 2:
+            time.sleep(2 ** (attempt + 1))
+            continue
+        print(f"   [INSTANTLY ERROR {resp.status_code}] {email}: {resp.text[:160]}")
+        return None
     return None
 
 
-def get_existing_supabase_keys():
-    existing_emails = set()
-    existing_dots = set()
-    res = supabase.table("leads").select("email,custom_variables").execute()
-    for r in res.data or []:
-        if r.get("email"):
-            existing_emails.add(r["email"].strip().lower())
-        dot = (r.get("custom_variables") or {}).get("dot_number")
-        if dot:
-            existing_dots.add(str(dot).strip())
-    return existing_emails, existing_dots
+def get_existing_supabase_keys(page_size: int = 1000) -> Tuple[Set[str], Set[str]]:
+    existing_emails: Set[str] = set()
+    existing_dots: Set[str] = set()
 
-
-def get_resume_max_units(min_units: int, max_units: int) -> int:
-    """
-    Finds the lowest power_units already ingested in this bracket so daily runs
-    continue downward through fresh FMCSA fleets instead of re-scanning offset 0.
-    """
-    try:
+    start = 0
+    while True:
         res = (
             supabase.table("leads")
-            .select("fleet_size")
-            .eq("lead_type", "fleet_owner")
-            .gte("fleet_size", min_units)
-            .lte("fleet_size", max_units)
-            .order("fleet_size", desc=False)
-            .limit(1)
+            .select("email,custom_variables")
+            .order("id")
+            .range(start, start + page_size - 1)
             .execute()
         )
-        if res.data and res.data[0].get("fleet_size"):
-            lowest_seen = int(res.data[0]["fleet_size"])
-            resume_cap = min(max_units, lowest_seen + 2)
-            if resume_cap > min_units:
-                return resume_cap
-    except Exception as e:
-        print(f"   [WARN] Could not compute resume cursor ({e}), using max_units={max_units}")
-    return max_units
+        batch = res.data or []
+        for r in batch:
+            if r.get("email"):
+                existing_emails.add(r["email"].strip().lower())
+            dot = (r.get("custom_variables") or {}).get("dot_number")
+            if dot:
+                existing_dots.add(str(dot).strip())
+        if len(batch) < page_size:
+            break
+        start += page_size
+
+    start = 0
+    while True:
+        try:
+            res = (
+                supabase.table("broker_leads")
+                .select("email")
+                .order("email")
+                .range(start, start + page_size - 1)
+                .execute()
+            )
+            batch = res.data or []
+        except Exception:
+            break
+        for r in batch:
+            if r.get("email"):
+                existing_emails.add(r["email"].strip().lower())
+        if len(batch) < page_size:
+            break
+        start += page_size
+
+    return existing_emails, existing_dots
 
 
 def fetch_fmcsa_segment(
     min_units: int,
     max_units: int,
     target_candidates: int,
-    existing_emails: set,
-    existing_dots: set,
-    page_size: int = 200,
-    max_pages: int = 40,
-) -> List[Dict[str, Any]]:
-    collected = []
-    offset = 0
-    effective_max = get_resume_max_units(min_units, max_units)
-    print(f"   -> Querying FMCSA SODA ({min_units}..{effective_max} power units, resuming from {effective_max})...")
+    existing_emails: Set[str],
+    existing_dots: Set[str],
+    page_size: int = 400,
+    max_pages: int = 12,
+) -> Tuple[List[Dict[str, Any]], str]:
+    collected: List[Dict[str, Any]] = []
+    day_slot = datetime.now(timezone.utc).timetuple().tm_yday % 12
+    offset = day_slot * page_size
+
+    if (max_units - min_units) <= 25:
+        unit_literals = ",".join(f"'{u}'" for u in range(min_units, max_units + 1))
+        unit_predicate = f"power_units IN ({unit_literals})"
+    else:
+        unit_predicate = f"power_units::number >= {min_units} AND power_units::number <= {max_units}"
 
     where_clause = (
         f"status_code = 'A' AND carrier_operation = 'A' "
-        f"AND power_units::number >= {min_units} AND power_units::number <= {effective_max} "
-        f"AND email_address IS NOT NULL"
+        f"AND {unit_predicate} AND email_address IS NOT NULL"
     )
-    consecutive_503_pages = 0
+
+    consecutive_failures = 0
     current_page_size = page_size
-    for page_num in range(max_pages):
+    status_note = "ok"
+    wrapped = False
+
+    for _ in range(max_pages):
         if len(collected) >= target_candidates:
             break
 
         rows = None
-        last_err = None
-        for attempt in range(1, 5):
+        last_err: Optional[Exception] = None
+        for attempt in range(1, 4):
             try:
-                rows = soda_get("az4n-8mr2", {
-                    "$select": "dot_number,legal_name,dba_name,power_units,email_address,phy_city,phy_state,phone",
-                    "$where": where_clause,
-                    "$order": "power_units::number DESC",
-                    "$limit": current_page_size,
-                    "$offset": offset,
-                })
+                rows = soda_get(
+                    "az4n-8mr2",
+                    {
+                        "$select": "dot_number,legal_name,dba_name,power_units,email_address,phy_city,phy_state,phone",
+                        "$where": where_clause,
+                        "$order": "dot_number DESC",
+                        "$limit": current_page_size,
+                        "$offset": offset,
+                    },
+                )
                 last_err = None
                 break
             except Exception as exc:
                 last_err = exc
                 err_str = str(exc)
-                is_transient = any(code in err_str for code in ("503", "502", "504", "429", "Service unavailable", "service-unavailable", "timed out", "Connection"))
-                if not is_transient or attempt == 4:
+                if not any(tok in err_str for tok in ("429", "502", "503", "504", "timed out", "Connection")):
                     break
-                sleep_sec = min(20.0, (2 ** attempt) + (0.25 * attempt))
-                print(f"   [SODA RETRY {attempt}/4] offset={offset} power_units={min_units}..{effective_max} ({err_str[:120]}) -> sleeping {sleep_sec:.1f}s")
+                sleep_sec = min(20.0, 2 ** attempt)
+                print(f"   [SODA RETRY {attempt}/3] offset={offset} ({err_str[:110]}) -> sleeping {sleep_sec:.1f}s")
                 time.sleep(sleep_sec)
 
         if last_err is not None:
-            print(f"   [SODA WARN] Giving up on page at offset={offset} ({min_units}..{effective_max} units) after retries: {last_err}")
-            consecutive_503_pages += 1
-            # If SODA is throttling large slices, shrink page_size once and try advancing offset rather than aborting the whole bracket
-            if current_page_size > 50:
-                current_page_size = 50
+            consecutive_failures += 1
+            status_note = f"SODA throttled/error ({str(last_err)[:75]})"
+            if current_page_size > 150:
+                current_page_size = 150
                 continue
-            if consecutive_503_pages >= 3:
-                print(f"   [SODA CIRCUIT] Skipping remaining pages in {min_units}..{effective_max} after {consecutive_503_pages} failed slices; keeping {len(collected)} candidate(s) collected so far.")
+            if consecutive_failures >= 3:
                 break
             offset += current_page_size
             continue
 
-        consecutive_503_pages = 0
+        consecutive_failures = 0
         if not rows:
+            if offset > 0 and not wrapped:
+                offset = 0
+                wrapped = True
+                continue
             break
 
         for r in rows:
             email = clean_email(r.get("email_address") or "")
             dot = str(r.get("dot_number") or "").strip()
-            pu = int(float(r.get("power_units") or 0))
-            if not email or not dot or not (min_units <= pu <= effective_max):
+            try:
+                pu = int(float(r.get("power_units") or 0))
+            except (ValueError, TypeError):
+                continue
+
+            if not email or not dot or not (min_units <= pu <= max_units):
                 continue
             if email in existing_emails or dot in existing_dots:
                 continue
@@ -357,20 +409,26 @@ def fetch_fmcsa_segment(
 
             existing_emails.add(email)
             existing_dots.add(dot)
-            collected.append({
-                "dot_number": dot,
-                "company_name": clean_company_name(r.get("dba_name") or r.get("legal_name"), email),
-                "email": email,
-                "power_units": pu,
-                "city": (r.get("phy_city") or "").title(),
-                "state": (r.get("phy_state") or "").upper(),
-                "phone": (r.get("phone") or "").strip(),
-            })
+            state_raw = (r.get("phy_state") or "").strip().upper()
+            city_raw = (r.get("phy_city") or "").strip().title()
+            collected.append(
+                {
+                    "dot_number": dot,
+                    "company_name": clean_company_name(r.get("dba_name") or r.get("legal_name"), email),
+                    "email": email,
+                    "power_units": pu,
+                    "city": city_raw or None,
+                    "state": state_raw if len(state_raw) == 2 else "US",
+                    "phone": (r.get("phone") or "").strip(),
+                }
+            )
             if len(collected) >= target_candidates:
                 break
 
-        offset += page_size
-    return collected
+        offset += current_page_size
+
+    status_note = f"{len(collected)} candidates" if collected else (status_note if status_note != "ok" else "0 net-new candidates")
+    return collected, status_note
 
 
 def enrich_and_push_fleet_track(
@@ -379,30 +437,34 @@ def enrich_and_push_fleet_track(
     fleets: List[Dict[str, Any]],
     daily_cap: int,
     dry_run: bool = False,
-) -> int:
+) -> Tuple[int, str]:
     if not fleets:
         print(f"[Campaign {track_label}] 0 net-new candidate fleets found.")
-        return 0
+        return 0, "0 net-new FMCSA candidates"
     if not campaign_id:
         print(f"[Campaign {track_label}] Skipped: Campaign ID not set.")
-        return 0
+        return 0, "Missing campaign ID"
 
-    print(f"[Campaign {track_label}] Checking SODA inspections & vPIC VINs for {len(fleets)} candidate fleets...")
     dot_vins = fetch_inspected_vins_for_dots([f["dot_number"] for f in fleets])
     all_vins = list({v for vlist in dot_vins.values() for v in vlist})
-    vin_mmy = decode_vins_batch(all_vins)
+    if not all_vins:
+        return 0, f"0 inspected VINs across {len(fleets)} fleets"
 
+    vin_mmy = decode_vins_batch(all_vins)
     mmy_cache = {}
     for mmy in vin_mmy.values():
         key = (mmy["make"], mmy["model"], mmy["year"])
         if key not in mmy_cache:
             raw_recalls = match_nhtsa_recalls(*key)
             mmy_cache[key] = [
-                r for r in raw_recalls
+                r
+                for r in raw_recalls
                 if not any(bad in (r.get("component") or "").upper() for bad in EXCLUDED_COMPONENT_KEYWORDS)
             ]
 
     pushed_count = 0
+    mv_rejected = 0
+    mv_transient = 0
     utm_camp = f"campaign_{track_label.lower()}_cron"
 
     for fleet in fleets:
@@ -444,25 +506,33 @@ def enrich_and_push_fleet_track(
 
         first_name, last_name = extract_aligned_names("", "", fleet["email"])
         company = fleet["company_name"]
+        state_val = fleet["state"] or "US"
 
         if dry_run:
-            print(f"   [DRY-RUN {track_label}] {company} ({fleet['email']} | {fleet['power_units']} units) -> {top_hook}")
+            print(f"   [DRY-RUN {track_label}] {company} ({fleet['email']} | {state_val} | {fleet['power_units']}u) -> {top_hook}")
             pushed_count += 1
             continue
 
         mv_res = verify_email_mv(fleet["email"])
+        if mv_res in {"error", "unknown", ""}:
+            mv_transient += 1
+            continue
+
         is_ok = mv_res == "ok"
+        if not is_ok:
+            mv_rejected += 1
+
         encoded_company = urllib.parse.quote(company, safe="")
         encoded_email = urllib.parse.quote(fleet["email"], safe="")
         sandbox_url = (
-            f"https://recalllogic.ai/fleet?demo=true&org={encoded_company}"
-            f"&email={encoded_email}&utm_source=instantly&utm_campaign={utm_camp}"
+            f"https://recalllogic.ai/fleet?demo=true&org={encoded_company}&company={encoded_company}"
+            f"&email={encoded_email}&utm_source=instantly&utm_medium=email&utm_campaign={utm_camp}"
         )
 
         custom_vars = {
             "dot_number": fleet["dot_number"],
             "power_units": str(fleet["power_units"]),
-            "state": fleet["state"],
+            "state": state_val,
             "inspected_vins_count": str(len(vins)),
             "affected_vins_count": str(len(affected_vins)),
             "distinct_recall_campaigns": str(len(distinct_camps)),
@@ -470,76 +540,80 @@ def enrich_and_push_fleet_track(
             "encoded_sandbox_url": sandbox_url,
         }
 
-        instantly_id = push_to_instantly_v2(
-            campaign_id, fleet["email"], first_name, last_name, company, custom_vars
-        ) if is_ok else None
+        instantly_id = (
+            push_to_instantly_v2(campaign_id, fleet["email"], first_name, last_name, company, custom_vars)
+            if is_ok
+            else None
+        )
 
-        supabase.table("leads").upsert({
-            "email": fleet["email"],
-            "first_name": first_name or None,
-            "last_name": last_name or None,
-            "company_name": company,
-            "domain": fleet["email"].split("@")[-1],
-            "fleet_size": fleet["power_units"],
-            "city": fleet["city"] or None,
-            "state": fleet["state"] or None,
-            "phone": fleet["phone"] or None,
-            "lead_type": "fleet_owner",
-            "mv_result": mv_res,
-            "mv_verified_at": datetime.now(timezone.utc).isoformat(),
-            "qc_status": "approved" if is_ok else "rejected",
-            "health_status": "ready_to_contact" if is_ok else "do_not_contact",
-            "campaign_status": "in_campaign" if instantly_id else "staged",
-            "deal_stage": "prospect",
-            "pushed_to_instantly": bool(instantly_id),
-            "instantly_lead_id": instantly_id,
-            "instantly_campaign_id": campaign_id if instantly_id else None,
-            "custom_variables": custom_vars,
-        }, on_conflict="email").execute()
+        supabase.table("leads").upsert(
+            {
+                "email": fleet["email"],
+                "first_name": first_name or None,
+                "last_name": last_name or None,
+                "company_name": company,
+                "domain": fleet["email"].split("@")[-1],
+                "fleet_size": fleet["power_units"],
+                "city": fleet["city"],
+                "state": state_val,
+                "phone": fleet["phone"] or None,
+                "lead_type": "fleet_owner",
+                "mv_result": mv_res,
+                "mv_verified_at": datetime.now(timezone.utc).isoformat(),
+                "qc_status": "approved" if is_ok else "rejected",
+                "health_status": "ready_to_contact" if is_ok else "do_not_contact",
+                "campaign_status": "in_campaign" if instantly_id else ("staged" if is_ok else "unqualified"),
+                "deal_stage": "prospect",
+                "pushed_to_instantly": bool(instantly_id),
+                "instantly_lead_id": instantly_id,
+                "instantly_campaign_id": campaign_id if instantly_id else None,
+                "custom_variables": custom_vars,
+            },
+            on_conflict="email",
+        ).execute()
 
         if instantly_id:
             pushed_count += 1
-            print(f"   [PUSHED {track_label}] {company} ({fleet['email']}) -> {top_hook}")
         time.sleep(0.15)
 
-    return pushed_count
+    return pushed_count, f"pushed={pushed_count}, mv_rejected={mv_rejected}, mv_transient={mv_transient}"
 
 
-def build_recall_fleet_pools() -> Dict[str, List[Dict[str, Any]]]:
-    """Builds state-indexed pools of high-recall fleets to personalize Campaign B & Campaign C hooks."""
+def build_national_fleet_pool() -> List[Dict[str, Any]]:
     res = (
         supabase.table("leads")
         .select("company_name,state,fleet_size,custom_variables")
         .eq("lead_type", "fleet_owner")
         .eq("qc_status", "approved")
-        .limit(300)
+        .limit(400)
         .execute()
     )
-    pools: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    pool: List[Dict[str, Any]] = []
+    seen_names: Set[str] = set()
     for r in res.data or []:
         cv = r.get("custom_variables") or {}
         dot = str(cv.get("dot_number") or "").strip()
-        hook = str(cv.get("top_recall_hook") or "").replace("—", "-").replace("â€”", "-").strip()
+        hook = str(cv.get("top_recall_hook") or "").replace("—", "-").strip()
         affected = int(cv.get("affected_vins_count") or 1)
         campaigns = int(cv.get("distinct_recall_campaigns") or 1)
         pu = int(cv.get("power_units") or r.get("fleet_size") or 25)
-        st = str(r.get("state") or "NV").strip().upper()
-        if dot and hook:
-            item = {
-                "fleet_name": clean_company_name(r.get("company_name") or "Regional Carrier"),
-                "state": st,
-                "dot_number": dot,
-                "power_units": pu,
-                "affected_vins": max(affected, 1),
-                "open_recalls": max(campaigns, affected, 1),
-                "top_recall_hook": hook,
-            }
-            pools[st].append(item)
-            pools["NATIONAL"].append(item)
-
-    for k in pools:
-        pools[k].sort(key=lambda x: x["open_recalls"], reverse=True)
-    return pools
+        st = str(r.get("state") or "US").strip().upper() or "US"
+        fleet_name = clean_company_name(r.get("company_name") or "US Carrier")
+        if dot and hook and fleet_name.upper() not in seen_names:
+            seen_names.add(fleet_name.upper())
+            pool.append(
+                {
+                    "fleet_name": fleet_name,
+                    "state": st,
+                    "dot_number": dot,
+                    "power_units": pu,
+                    "affected_vins": max(affected, 1),
+                    "open_recalls": max(campaigns, affected, 1),
+                    "top_recall_hook": hook,
+                }
+            )
+    pool.sort(key=lambda x: x["open_recalls"], reverse=True)
+    return pool
 
 
 def drain_staged_intermediary_track(
@@ -547,17 +621,11 @@ def drain_staged_intermediary_track(
     lead_types: List[str],
     campaign_id: str,
     daily_cap: int,
-    fleet_pools: Dict[str, List[Dict[str, Any]]],
+    national_pool: List[Dict[str, Any]],
     dry_run: bool = False,
-) -> int:
-    """
-    Drains staged unpushed Commercial Brokers (Campaign B) or US Commercial Auto MGAs
-    & Program Admins (Campaign C) from Supabase `leads`, validates via MillionVerifier,
-    attaches live state-matched fleet recall hooks, and pushes to Instantly.
-    """
+) -> Tuple[int, str]:
     if not campaign_id:
-        print(f"[Campaign {track_label}] Skipped: Set INSTANTLY_CAMPAIGN_{track_label}_ID in environment.")
-        return 0
+        return 0, "Missing campaign ID"
 
     candidates = []
     for lt in lead_types:
@@ -566,56 +634,67 @@ def drain_staged_intermediary_track(
             .select("*")
             .eq("lead_type", lt)
             .not_.eq("pushed_to_instantly", True)
-            .neq("health_status", "do_not_contact")
-            .limit(daily_cap * 3)
+            .or_("health_status.is.null,health_status.neq.do_not_contact")
+            .order("id")
+            .limit(daily_cap * 4)
             .execute()
         )
         candidates.extend(res.data or [])
 
     if not candidates:
-        print(f"[Campaign {track_label}] 0 unpushed staged leads in Supabase (lead_types={lead_types}).")
-        return 0
+        return 0, f"Staging queue empty for {lead_types}"
 
-    national_pool = fleet_pools.get("NATIONAL") or [{
-        "fleet_name": "Las Vegas Freight & Logistics",
-        "state": "NV",
-        "dot_number": "2841902",
-        "power_units": 38,
-        "affected_vins": 7,
-        "open_recalls": 4,
-        "top_recall_hook": "2023 Freightliner Cascadia - NHTSA 23V891 (Steering Axle Drag Link)",
-    }]
+    fallback_pool = national_pool[:20] or [
+        {
+            "fleet_name": "Interstate Freight & Logistics",
+            "state": "US",
+            "dot_number": "2841902",
+            "power_units": 38,
+            "affected_vins": 7,
+            "open_recalls": 4,
+            "top_recall_hook": "2023 Freightliner Cascadia - NHTSA 23V891 (Steering Axle Drag Link)",
+        }
+    ]
 
-    agency_counters: Dict[str, int] = defaultdict(int)
     pushed_count = 0
+    icp_filtered = 0
+    mv_rejected = 0
     utm_camp = f"campaign_{track_label.lower()}_cron"
 
-    for lead in candidates:
+    for idx_lead, lead in enumerate(candidates):
         if pushed_count >= daily_cap:
             break
 
         email = clean_email(lead.get("email") or "")
         if not email or is_generic_role_email(email):
             if not dry_run:
-                supabase.table("leads").update({"health_status": "do_not_contact"}).eq("id", lead["id"]).execute()
+                supabase.table("leads").update(
+                    {"health_status": "do_not_contact", "campaign_status": "unqualified"}
+                ).eq("id", lead["id"]).execute()
             continue
 
         company = clean_company_name(lead.get("company_name") or "", email)
-        first_name, last_name = extract_aligned_names(
-            lead.get("first_name") or "", lead.get("last_name") or "", email
-        )
-        state = str(lead.get("state") or "NV").strip().upper()[:2] or "NV"
+        if track_label == "B" and is_non_pc_broker(company, email):
+            icp_filtered += 1
+            if not dry_run:
+                supabase.table("leads").update(
+                    {"qc_status": "rejected", "health_status": "do_not_contact", "campaign_status": "unqualified"}
+                ).eq("id", lead["id"]).execute()
+            continue
 
-        pool = fleet_pools.get(state) or national_pool
-        fleet = pool[agency_counters[company] % len(pool)]
-        agency_counters[company] += 1
+        first_name, last_name = extract_aligned_names(lead.get("first_name") or "", lead.get("last_name") or "", email)
+        state_raw = str(lead.get("state") or "").strip().upper()
+        state = state_raw[:2] if len(state_raw) >= 2 else "US"
+
+        seed = int(hashlib.md5(f"{company}:{email}".encode("utf-8")).hexdigest()[:6], 16)
+        fleet = fallback_pool[(seed + idx_lead) % len(fallback_pool)]
 
         exposure_str = f"${fleet['affected_vins'] * 250000:,.0f}"
         encoded_company = urllib.parse.quote(company, safe="")
         encoded_email = urllib.parse.quote(email, safe="")
         sandbox_url = (
-            f"https://recalllogic.ai/broker?demo=true&company={encoded_company}"
-            f"&email={encoded_email}&utm_source=instantly&utm_campaign={utm_camp}"
+            f"https://recalllogic.ai/broker?company={encoded_company}"
+            f"&email={encoded_email}&utm_source=instantly&utm_medium=email&utm_campaign={utm_camp}"
         )
 
         custom_vars = {
@@ -635,68 +714,63 @@ def drain_staged_intermediary_track(
             pushed_count += 1
             continue
 
-        mv_res = lead.get("mv_result")
-        if not mv_res:
+        mv_res = (lead.get("mv_result") or "").strip().lower()
+        if not mv_res or mv_res in {"error", "unknown"}:
             mv_res = verify_email_mv(email)
             time.sleep(0.15)
-
+        if mv_res in {"error", "unknown", ""}:
+            continue
         if mv_res != "ok":
-            supabase.table("leads").update({
-                "mv_result": mv_res,
-                "qc_status": "rejected",
-                "health_status": "do_not_contact",
-            }).eq("id", lead["id"]).execute()
+            mv_rejected += 1
+            supabase.table("leads").update(
+                {"mv_result": mv_res, "qc_status": "rejected", "health_status": "do_not_contact", "campaign_status": "unqualified"}
+            ).eq("id", lead["id"]).execute()
             continue
 
-        instantly_id = push_to_instantly_v2(
-            campaign_id, email, first_name, last_name, company, custom_vars
-        )
+        instantly_id = push_to_instantly_v2(campaign_id, email, first_name, last_name, company, custom_vars)
         if instantly_id:
-            supabase.table("leads").update({
-                "mv_result": "ok",
-                "qc_status": "approved",
-                "health_status": "ready_to_contact",
-                "pushed_to_instantly": True,
-                "instantly_lead_id": instantly_id,
-                "instantly_campaign_id": campaign_id,
-                "campaign_status": "in_campaign",
-                "first_name": first_name or None,
-                "last_name": last_name or None,
-                "company_name": company,
-                "custom_variables": {**(lead.get("custom_variables") or {}), **custom_vars},
-            }).eq("id", lead["id"]).execute()
+            supabase.table("leads").update(
+                {
+                    "mv_result": "ok",
+                    "qc_status": "approved",
+                    "health_status": "ready_to_contact",
+                    "pushed_to_instantly": True,
+                    "instantly_lead_id": instantly_id,
+                    "instantly_campaign_id": campaign_id,
+                    "campaign_status": "in_campaign",
+                    "first_name": first_name or None,
+                    "last_name": last_name or None,
+                    "company_name": company,
+                    "custom_variables": {**(lead.get("custom_variables") or {}), **custom_vars},
+                }
+            ).eq("id", lead["id"]).execute()
             pushed_count += 1
-            print(f"   [PUSHED {track_label}] {company} ({email} | {state}) -> {fleet['fleet_name']}")
         time.sleep(0.15)
 
-    return pushed_count
+    return pushed_count, f"pushed={pushed_count}, non_pc_filtered={icp_filtered}, mv_rejected={mv_rejected}"
 
 
-def send_resend_digest(summary: Dict[str, int], dry_run: bool = False):
+def send_resend_digest(summary: Dict[str, int], diagnostics: Dict[str, str], dry_run: bool = False):
     if dry_run or not RESEND_API_KEY:
         return
     total = sum(summary.values())
     rows_html = "".join(
-        f"<tr><td style='padding:8px 14px;border-bottom:1px solid #1e293b;'><strong>Campaign {k}</strong></td>"
-        f"<td style='padding:8px 14px;border-bottom:1px solid #1e293b;'>{v} verified leads pushed</td></tr>"
+        f"<tr><td style='padding:8px 12px;border-bottom:1px solid #1e293b;'><strong>Campaign {k}</strong></td>"
+        f"<td style='padding:8px 12px;border-bottom:1px solid #1e293b;'>{v} pushed</td>"
+        f"<td style='padding:8px 12px;border-bottom:1px solid #1e293b;color:#94a3b8;font-size:12px;'>{diagnostics.get(k, '')}</td></tr>"
         for k, v in summary.items()
     )
     html = f"""
     <div style="font-family:sans-serif;background:#060911;color:#e2e8f0;padding:24px;border-radius:8px;">
       <h2 style="color:#38bdf8;margin-top:0;">RecallLogic Daily Outbound Sync Complete</h2>
-      <p>Automated cron run pushed <strong>{total}</strong> net-new MillionVerifier-verified leads into Instantly:</p>
-      <table style="border-collapse:collapse;width:100%;max-width:480px;background:#0c1220;border:1px solid #1e293b;">
-        {rows_html}
-      </table>
+      <p>Pushed <strong>{total}</strong> verified leads across enabled campaigns:</p>
+      <table style="border-collapse:collapse;width:100%;max-width:680px;background:#0c1220;border:1px solid #1e293b;">{rows_html}</table>
     </div>
     """
     try:
         requests.post(
             "https://api.resend.com/emails",
-            headers={
-                "Authorization": f"Bearer {RESEND_API_KEY}",
-                "Content-Type": "application/json",
-            },
+            headers={"Authorization": f"Bearer {RESEND_API_KEY}", "Content-Type": "application/json"},
             json={
                 "from": os.getenv("RESEND_FROM_EMAIL", "RecallLogic Automation <dennis@recalllogic.ai>"),
                 "to": [DIGEST_TO_EMAIL],
@@ -716,66 +790,58 @@ def run_all_campaigns(
     cap_d: int = 20,
     dry_run: bool = False,
 ):
-    print("=== RECALLLOGIC 4-CAMPAIGN DAILY OUTBOUND FEEDER ===")
+    print(f"=== RECALLLOGIC US OUTBOUND FEEDER (ENABLED={sorted(ENABLED_CAMPAIGNS)}, PAUSE_A={PAUSE_CAMPAIGN_A}) ===")
     existing_emails, existing_dots = get_existing_supabase_keys()
-    print(f"Loaded {len(existing_emails)} existing emails and {len(existing_dots)} DOTs from Supabase.\n")
+    diagnostics: Dict[str, str] = {}
 
-    # Campaign A: US Enterprise Fleets (25-500 power units)
-    try:
-        fleets_a = fetch_fmcsa_segment(
-            min_units=25, max_units=500, target_candidates=cap_a * 3,
-            existing_emails=existing_emails, existing_dots=existing_dots,
-        )
-        pushed_a = enrich_and_push_fleet_track("A", CAMPAIGN_IDS["A"], fleets_a, daily_cap=cap_a, dry_run=dry_run)
-    except Exception as exc:
-        print(f"[Campaign A] Sync warning (continuing remaining campaigns): {exc}")
+    if "A" not in ENABLED_CAMPAIGNS or PAUSE_CAMPAIGN_A or cap_a <= 0:
         pushed_a = 0
+        diagnostics["A"] = "Paused (PAUSE_CAMPAIGN_A=true or disabled)"
+    else:
+        fleets_a, fetch_a = fetch_fmcsa_segment(25, 500, cap_a * 3, existing_emails, existing_dots)
+        pushed_a, push_a = enrich_and_push_fleet_track("A", CAMPAIGN_IDS["A"], fleets_a, cap_a, dry_run=dry_run)
+        diagnostics["A"] = f"{fetch_a} | {push_a}"
 
-    # Campaign D: US Regional Fleets (5-24 power units)
-    try:
-        fleets_d = fetch_fmcsa_segment(
-            min_units=5, max_units=24, target_candidates=cap_d * 3,
-            existing_emails=existing_emails, existing_dots=existing_dots,
-        )
-        pushed_d = enrich_and_push_fleet_track("D", CAMPAIGN_IDS["D"], fleets_d, daily_cap=cap_d, dry_run=dry_run)
-    except Exception as exc:
-        print(f"[Campaign D] Sync warning (continuing remaining campaigns): {exc}")
+    if "D" not in ENABLED_CAMPAIGNS or cap_d <= 0:
         pushed_d = 0
+        diagnostics["D"] = "Disabled"
+    else:
+        fleets_d, fetch_d = fetch_fmcsa_segment(5, 24, cap_d * 3, existing_emails, existing_dots)
+        pushed_d, push_d = enrich_and_push_fleet_track("D", CAMPAIGN_IDS["D"], fleets_d, cap_d, dry_run=dry_run)
+        diagnostics["D"] = f"{fetch_d} | {push_d}"
 
-    # Build recall-enriched fleet pools for Broker (B) & MGA/Program Admin (C) hooks
-    fleet_pools = build_recall_fleet_pools()
+    national_pool = build_national_fleet_pool()
 
-    # Campaign B: Commercial Trucking Insurance Brokers
-    pushed_b = drain_staged_intermediary_track(
-        "B", ["commercial_broker", "broker"], CAMPAIGN_IDS["B"],
-        daily_cap=cap_b, fleet_pools=fleet_pools, dry_run=dry_run,
-    )
+    if "B" not in ENABLED_CAMPAIGNS or cap_b <= 0:
+        pushed_b = 0
+        diagnostics["B"] = "Disabled"
+    else:
+        pushed_b, diagnostics["B"] = drain_staged_intermediary_track(
+            "B", ["commercial_broker", "broker"], CAMPAIGN_IDS["B"], cap_b, national_pool, dry_run=dry_run
+        )
 
-    # Campaign C: US MGAs & Program Admins (Commercial Auto)
-    pushed_c = drain_staged_intermediary_track(
-        "C", ["mga", "program_admin", "commercial_mga"], CAMPAIGN_IDS["C"],
-        daily_cap=cap_c, fleet_pools=fleet_pools, dry_run=dry_run,
-    )
+    if "C" not in ENABLED_CAMPAIGNS or cap_c <= 0:
+        pushed_c = 0
+        diagnostics["C"] = "Disabled"
+    else:
+        pushed_c, diagnostics["C"] = drain_staged_intermediary_track(
+            "C", ["mga", "program_admin", "commercial_mga"], CAMPAIGN_IDS["C"], cap_c, national_pool, dry_run=dry_run
+        )
 
     summary = {"A": pushed_a, "B": pushed_b, "C": pushed_c, "D": pushed_d}
     print(f"\n=== DAILY SUMMARY: {summary} ===")
-    send_resend_digest(summary, dry_run=dry_run)
+    for k, diag in diagnostics.items():
+        print(f"   Campaign {k}: {diag}")
+    send_resend_digest(summary, diagnostics, dry_run=dry_run)
     return summary
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Unified 4-Campaign Daily Outbound Feeder (A, B, C, D).")
-    parser.add_argument("--cap-a", type=int, default=15, help="Daily cap for Campaign A (25+ unit fleets)")
-    parser.add_argument("--cap-b", type=int, default=15, help="Daily cap for Campaign B (Commercial Brokers)")
-    parser.add_argument("--cap-c", type=int, default=15, help="Daily cap for Campaign C (US MGAs & Program Admins)")
-    parser.add_argument("--cap-d", type=int, default=20, help="Daily cap for Campaign D (5-24 unit fleets)")
-    parser.add_argument("--dry-run", action="store_true", help="Preview batch without calling MillionVerifier or Instantly")
+    parser = argparse.ArgumentParser(description="Unified 4-Campaign US Outbound Feeder (A, B, C, D).")
+    parser.add_argument("--cap-a", type=int, default=15)
+    parser.add_argument("--cap-b", type=int, default=15)
+    parser.add_argument("--cap-c", type=int, default=15)
+    parser.add_argument("--cap-d", type=int, default=20)
+    parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
-
-    run_all_campaigns(
-        cap_a=args.cap_a,
-        cap_b=args.cap_b,
-        cap_c=args.cap_c,
-        cap_d=args.cap_d,
-        dry_run=args.dry_run,
-    )
+    run_all_campaigns(args.cap_a, args.cap_b, args.cap_c, args.cap_d, dry_run=args.dry_run)
