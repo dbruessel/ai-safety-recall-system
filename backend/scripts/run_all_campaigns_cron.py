@@ -3,6 +3,7 @@ import hashlib
 import inspect
 import json
 import os
+import random
 import re
 import time
 import urllib.parse
@@ -91,6 +92,11 @@ GENERIC_INBOXES = {
     "towing", "safety", "mcs", "dot", "fmcsa", "permits", "dispatching",
     "underwriting", "submissions", "programs", "mga", "claims", "loss",
 }
+
+GENERIC_ROLE_TYPO_REGEX = re.compile(
+    r"^(dispacth|disptach|saftey|safty|acounting|accouting|supprot|suppport|admn|offce|complience|bililng|operatons|logisitcs)[._-]?.*@",
+    re.IGNORECASE,
+)
 
 COMMON_SHORT_NAMES = {
     "mike", "carrie", "jennifer", "tom", "ryan", "sandra", "scott", "todd",
@@ -202,7 +208,7 @@ def load_soda_cursors() -> Dict[str, int]:
                     merged[k] = max(merged.get(k, 0), v)
                 return merged
     except Exception as exc:
-        print(f"   [CURSOR INFO] Supabase {CRON_STATE_TABLE} read fallback to local: {str(exc)[:100]}")
+        print(f"   [CURSOR INFO] Supabase {CRON_STATE_TABLE} read fallback to local: {str(exc)[:140]}")
     return local_cursors
 
 
@@ -218,8 +224,9 @@ def save_soda_cursors(cursors: Dict[str, int]) -> None:
             },
             on_conflict="key",
         ).execute()
+        print(f"   [CURSOR OK] Saved {CRON_STATE_TABLE}:{SODA_CURSOR_STATE_KEY} -> {clean_cursors}")
     except Exception as exc:
-        print(f"   [CURSOR WARN] Supabase {CRON_STATE_TABLE} write failed (kept local): {str(exc)[:110]}")
+        print(f"   [CURSOR WARN] Supabase {CRON_STATE_TABLE} write failed (kept local): {str(exc)[:140]}")
 
 
 def clean_email(raw_email: str) -> str:
@@ -237,7 +244,10 @@ def clean_email(raw_email: str) -> str:
 def is_generic_role_email(email: str) -> bool:
     if not email or "@" not in email:
         return True
-    local = email.split("@")[0].lower().strip()
+    normalized = email.strip().lower()
+    if GENERIC_ROLE_TYPO_REGEX.match(normalized):
+        return True
+    local = normalized.split("@")[0].strip()
     if local in GENERIC_INBOXES:
         return True
     if re.search(
@@ -495,7 +505,7 @@ def fetch_fmcsa_segment(
     dot_last_contacted: Dict[str, datetime],
     cursors: Dict[str, int],
     page_size: int = 150,
-    max_pages: int = 8,
+    max_pages: int = 4,
 ) -> Tuple[List[Dict[str, Any]], str]:
     collected: List[Dict[str, Any]] = []
     offset = cursors.get(track_key, 0)
@@ -523,7 +533,7 @@ def fetch_fmcsa_segment(
             break
 
         if page_idx > 0:
-            time.sleep(2.0)
+            time.sleep(2.5 + random.uniform(0.5, 2.5))
 
         try:
             rows = soda_get(
@@ -540,6 +550,8 @@ def fetch_fmcsa_segment(
             err_str = str(exc)
             status_note = f"SODA throttled/error ({err_str[:75]})"
             print(f"   [SODA CIRCUIT BREAK] {track_key} offset={offset}: {err_str[:120]}")
+            if "429" in err_str or "503" in err_str:
+                time.sleep(8.0 + random.uniform(1.0, 4.0))
             break
 
         if not rows:
@@ -841,7 +853,17 @@ def drain_staged_intermediary_track(
         candidates.extend(res.data or [])
 
     if not candidates:
-        return 0, f"Staging queue empty for {lead_types}"
+        try:
+            total_res = (
+                supabase.table("leads")
+                .select("id", count="exact")
+                .in_("lead_type", lead_types)
+                .execute()
+            )
+            total_rows = total_res.count or 0
+        except Exception:
+            total_rows = -1
+        return 0, f"Staging queue empty for {lead_types} (total rows in DB={total_rows}, all pushed/DNC or 0)"
 
     fallback_pool = national_pool[:20] or [
         {
