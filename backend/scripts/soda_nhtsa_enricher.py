@@ -17,7 +17,8 @@ for env_path in [repo_root / "backend" / ".env", repo_root / ".env.local", repo_
 
 # --- Configuration ---
 SODA_BASE = "https://data.transportation.gov/resource"
-SODA_APP_TOKEN = os.getenv("SODA_APP_TOKEN", "")
+SODA_APP_TOKEN = os.getenv("SODA_APP_TOKEN", "").strip()
+SODA_MIN_INTERVAL_SEC = float(os.getenv("SODA_MIN_INTERVAL_SEC", "1.25"))
 VPIC_BATCH_URL = "https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValuesBatch/"
 
 SUPABASE_URL = os.getenv("SUPABASE_URL") or os.getenv("NEXT_PUBLIC_SUPABASE_URL")
@@ -30,16 +31,18 @@ if not SUPABASE_URL or not SUPABASE_KEY:
 
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
-# Persistent HTTP session with connection pooling + automatic retry on SSL/reset/429/5xx
+
+# Persistent HTTP session: retry ONLY transient socket/SSL drops here so we do not
+# multiply 429/503 bursts underneath caller retry loops.
 def build_http_session() -> requests.Session:
     session = requests.Session()
     retry_strategy = Retry(
-        total=5,
-        connect=5,
-        read=5,
-        backoff_factor=1.0,  # 1s, 2s, 4s, 8s, 16s
-        status_forcelist=[429, 500, 502, 503, 504],
-        allowed_methods=["GET", "POST"],
+        total=3,
+        connect=3,
+        read=3,
+        status=0,
+        backoff_factor=1.0,
+        allowed_methods=frozenset(["GET", "POST"]),
         raise_on_status=False,
     )
     adapter = HTTPAdapter(max_retries=retry_strategy, pool_connections=10, pool_maxsize=10)
@@ -49,6 +52,7 @@ def build_http_session() -> requests.Session:
 
 
 http = build_http_session()
+_last_soda_call_ts = 0.0
 
 LEGACY_ISPS = {
     "gmail.com", "yahoo.com", "aol.com", "hotmail.com", "outlook.com",
@@ -57,13 +61,45 @@ LEGACY_ISPS = {
 }
 
 
-def soda_get(dataset_id: str, params: Dict[str, Any]) -> List[Dict[str, Any]]:
-    headers = {"X-App-Token": SODA_APP_TOKEN} if SODA_APP_TOKEN else {}
-    time.sleep(0.15)
-    resp = http.get(f"{SODA_BASE}/{dataset_id}.json", params=params, headers=headers, timeout=45)
-    if not resp.ok:
-        raise RuntimeError(f"SODA {dataset_id} HTTP {resp.status_code}: {resp.text}")
-    return resp.json()
+def soda_get(dataset_id: str, params: Dict[str, Any], max_attempts: int = 3) -> List[Dict[str, Any]]:
+    global _last_soda_call_ts
+    token = (os.getenv("SODA_APP_TOKEN") or SODA_APP_TOKEN or "").strip()
+    headers = {
+        "Accept": "application/json",
+        "User-Agent": "RecallLogic-Ingest/1.0",
+    }
+    if token:
+        headers["X-App-Token"] = token
+
+    backoff_schedule = [12.0, 25.0, 45.0]
+
+    for attempt in range(max_attempts):
+        elapsed = time.monotonic() - _last_soda_call_ts
+        if elapsed < SODA_MIN_INTERVAL_SEC:
+            time.sleep(SODA_MIN_INTERVAL_SEC - elapsed)
+
+        _last_soda_call_ts = time.monotonic()
+        resp = http.get(f"{SODA_BASE}/{dataset_id}.json", params=params, headers=headers, timeout=45)
+
+        if resp.ok:
+            return resp.json()
+
+        if resp.status_code in (429, 502, 503, 504) and attempt < max_attempts - 1:
+            retry_after = resp.headers.get("Retry-After", "").strip()
+            if retry_after.isdigit():
+                wait_sec = max(float(retry_after), backoff_schedule[attempt])
+            else:
+                wait_sec = backoff_schedule[attempt]
+            print(
+                f"   [SODA {dataset_id}] HTTP {resp.status_code} "
+                f"(attempt {attempt + 1}/{max_attempts}) -> cooling down {wait_sec:.0f}s"
+            )
+            time.sleep(wait_sec)
+            continue
+
+        raise RuntimeError(f"SODA {dataset_id} HTTP {resp.status_code}: {resp.text[:240]}")
+
+    raise RuntimeError(f"SODA {dataset_id} exhausted {max_attempts} attempts")
 
 
 def sanitize_company(name: str) -> str:
@@ -101,7 +137,6 @@ def fetch_target_fleets(limit: int = 50, offset: int = 0) -> List[Dict[str, Any]
         "$offset": offset,
     })
 
-    # Deduplicate against existing Supabase leads
     existing = supabase.table("leads").select("email").execute()
     existing_emails = {r["email"].lower() for r in (existing.data or []) if r.get("email")}
 
@@ -226,7 +261,7 @@ if __name__ == "__main__":
         if matched_recalls:
             top_v, top_mmy, top_r = matched_recalls[0]
             top_hook = (
-                f"{top_mmy['year']} {top_mmy['make'].title()} {top_mmy['model'].title()} â€” "
+                f"{top_mmy['year']} {top_mmy['make'].title()} {top_mmy['model'].title()} - "
                 f"NHTSA {top_r['campaign_number']} ({top_r['component']})"
             )
             enriched_leads.append({
@@ -242,4 +277,3 @@ if __name__ == "__main__":
             f" - USDOT {lead['dot_number']} | {lead['company_name']} ({lead['email']}) "
             f"-> {lead['open_recall_count']} recalls | {lead['top_recall_hook']}"
         )
-

@@ -4,7 +4,6 @@ import os
 import re
 import time
 import urllib.parse
-from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -292,26 +291,6 @@ def get_existing_supabase_keys(page_size: int = 1000) -> Tuple[Set[str], Set[str
             break
         start += page_size
 
-    start = 0
-    while True:
-        try:
-            res = (
-                supabase.table("broker_leads")
-                .select("email")
-                .order("email")
-                .range(start, start + page_size - 1)
-                .execute()
-            )
-            batch = res.data or []
-        except Exception:
-            break
-        for r in batch:
-            if r.get("email"):
-                existing_emails.add(r["email"].strip().lower())
-        if len(batch) < page_size:
-            break
-        start += page_size
-
     return existing_emails, existing_dots
 
 
@@ -321,11 +300,11 @@ def fetch_fmcsa_segment(
     target_candidates: int,
     existing_emails: Set[str],
     existing_dots: Set[str],
-    page_size: int = 400,
-    max_pages: int = 12,
+    page_size: int = 150,
+    max_pages: int = 8,
 ) -> Tuple[List[Dict[str, Any]], str]:
     collected: List[Dict[str, Any]] = []
-    day_slot = datetime.now(timezone.utc).timetuple().tm_yday % 12
+    day_slot = datetime.now(timezone.utc).timetuple().tm_yday % 20
     offset = day_slot * page_size
 
     if (max_units - min_units) <= 25:
@@ -339,52 +318,33 @@ def fetch_fmcsa_segment(
         f"AND {unit_predicate} AND email_address IS NOT NULL"
     )
 
-    consecutive_failures = 0
-    current_page_size = page_size
     status_note = "ok"
     wrapped = False
 
-    for _ in range(max_pages):
+    for page_idx in range(max_pages):
         if len(collected) >= target_candidates:
             break
 
-        rows = None
-        last_err: Optional[Exception] = None
-        for attempt in range(1, 4):
-            try:
-                rows = soda_get(
-                    "az4n-8mr2",
-                    {
-                        "$select": "dot_number,legal_name,dba_name,power_units,email_address,phy_city,phy_state,phone",
-                        "$where": where_clause,
-                        "$order": "dot_number DESC",
-                        "$limit": current_page_size,
-                        "$offset": offset,
-                    },
-                )
-                last_err = None
-                break
-            except Exception as exc:
-                last_err = exc
-                err_str = str(exc)
-                if not any(tok in err_str for tok in ("429", "502", "503", "504", "timed out", "Connection")):
-                    break
-                sleep_sec = min(20.0, 2 ** attempt)
-                print(f"   [SODA RETRY {attempt}/3] offset={offset} ({err_str[:110]}) -> sleeping {sleep_sec:.1f}s")
-                time.sleep(sleep_sec)
+        if page_idx > 0:
+            time.sleep(2.0)
 
-        if last_err is not None:
-            consecutive_failures += 1
-            status_note = f"SODA throttled/error ({str(last_err)[:75]})"
-            if current_page_size > 150:
-                current_page_size = 150
-                continue
-            if consecutive_failures >= 3:
-                break
-            offset += current_page_size
-            continue
+        try:
+            rows = soda_get(
+                "az4n-8mr2",
+                {
+                    "$select": "dot_number,legal_name,dba_name,power_units,email_address,phy_city,phy_state,phone",
+                    "$where": where_clause,
+                    "$order": "dot_number DESC",
+                    "$limit": page_size,
+                    "$offset": offset,
+                },
+            )
+        except Exception as exc:
+            err_str = str(exc)
+            status_note = f"SODA throttled/error ({err_str[:75]})"
+            print(f"   [SODA CIRCUIT BREAK] offset={offset}: {err_str[:120]}")
+            break
 
-        consecutive_failures = 0
         if not rows:
             if offset > 0 and not wrapped:
                 offset = 0
@@ -418,16 +378,20 @@ def fetch_fmcsa_segment(
                     "email": email,
                     "power_units": pu,
                     "city": city_raw or None,
-                    "state": state_raw if len(state_raw) == 2 else "US",
+                    "state": state_raw if len(state_raw) == 2 else None,
                     "phone": (r.get("phone") or "").strip(),
                 }
             )
             if len(collected) >= target_candidates:
                 break
 
-        offset += current_page_size
+        offset += page_size
 
-    status_note = f"{len(collected)} candidates" if collected else (status_note if status_note != "ok" else "0 net-new candidates")
+    status_note = (
+        f"{len(collected)} candidates"
+        if collected
+        else (status_note if status_note != "ok" else "0 net-new candidates")
+    )
     return collected, status_note
 
 
@@ -506,10 +470,10 @@ def enrich_and_push_fleet_track(
 
         first_name, last_name = extract_aligned_names("", "", fleet["email"])
         company = fleet["company_name"]
-        state_val = fleet["state"] or "US"
+        state_val = fleet["state"]
 
         if dry_run:
-            print(f"   [DRY-RUN {track_label}] {company} ({fleet['email']} | {state_val} | {fleet['power_units']}u) -> {top_hook}")
+            print(f"   [DRY-RUN {track_label}] {company} ({fleet['email']} | {state_val or 'NULL'} | {fleet['power_units']}u) -> {top_hook}")
             pushed_count += 1
             continue
 
@@ -532,7 +496,7 @@ def enrich_and_push_fleet_track(
         custom_vars = {
             "dot_number": fleet["dot_number"],
             "power_units": str(fleet["power_units"]),
-            "state": state_val,
+            "state": state_val or "US",
             "inspected_vins_count": str(len(vins)),
             "affected_vins_count": str(len(affected_vins)),
             "distinct_recall_campaigns": str(len(distinct_camps)),
@@ -554,8 +518,8 @@ def enrich_and_push_fleet_track(
                 "company_name": company,
                 "domain": fleet["email"].split("@")[-1],
                 "fleet_size": fleet["power_units"],
-                "city": fleet["city"],
-                "state": state_val,
+                "city": fleet["city"] or None,
+                "state": state_val or None,
                 "phone": fleet["phone"] or None,
                 "lead_type": "fleet_owner",
                 "mv_result": mv_res,
@@ -801,6 +765,7 @@ def run_all_campaigns(
         fleets_a, fetch_a = fetch_fmcsa_segment(25, 500, cap_a * 3, existing_emails, existing_dots)
         pushed_a, push_a = enrich_and_push_fleet_track("A", CAMPAIGN_IDS["A"], fleets_a, cap_a, dry_run=dry_run)
         diagnostics["A"] = f"{fetch_a} | {push_a}"
+        time.sleep(5.0)
 
     if "D" not in ENABLED_CAMPAIGNS or cap_d <= 0:
         pushed_d = 0
@@ -817,7 +782,7 @@ def run_all_campaigns(
         diagnostics["B"] = "Disabled"
     else:
         pushed_b, diagnostics["B"] = drain_staged_intermediary_track(
-            "B", ["commercial_broker", "broker"], CAMPAIGN_IDS["B"], cap_b, national_pool, dry_run=dry_run
+            "B", ["commercial_broker"], CAMPAIGN_IDS["B"], cap_b, national_pool, dry_run=dry_run
         )
 
     if "C" not in ENABLED_CAMPAIGNS or cap_c <= 0:
@@ -825,7 +790,7 @@ def run_all_campaigns(
         diagnostics["C"] = "Disabled"
     else:
         pushed_c, diagnostics["C"] = drain_staged_intermediary_track(
-            "C", ["mga", "program_admin", "commercial_mga"], CAMPAIGN_IDS["C"], cap_c, national_pool, dry_run=dry_run
+            "C", ["mga"], CAMPAIGN_IDS["C"], cap_c, national_pool, dry_run=dry_run
         )
 
     summary = {"A": pushed_a, "B": pushed_b, "C": pushed_c, "D": pushed_d}
