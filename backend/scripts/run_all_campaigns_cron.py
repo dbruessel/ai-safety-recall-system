@@ -6,7 +6,7 @@ import os
 import re
 import time
 import urllib.parse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -20,7 +20,6 @@ for env_path in [repo_root / "backend" / ".env", repo_root / ".env.local", repo_
     if env_path.exists():
         load_dotenv(dotenv_path=env_path, override=False)
 
-import soda_nhtsa_enricher as enricher
 from soda_nhtsa_enricher import (
     decode_vins_batch,
     fetch_inspected_vins_for_dots,
@@ -46,6 +45,13 @@ ENABLED_CAMPAIGNS = {
 }
 INSPECTION_MIN_DATE = os.getenv("INSPECTION_MIN_DATE", "20210101").strip()
 ALLOW_RECALL_FALLBACK = os.getenv("ALLOW_RECALL_FALLBACK", "true").strip().lower() in {"1", "true", "yes"}
+
+SECONDARY_CONTACT_MIN_UNITS = int(os.getenv("SECONDARY_CONTACT_MIN_UNITS", "50"))
+SECONDARY_CONTACT_MAX_PER_DOT = int(os.getenv("SECONDARY_CONTACT_MAX_PER_DOT", "2"))
+SECONDARY_CONTACT_COOLDOWN_DAYS = int(os.getenv("SECONDARY_CONTACT_COOLDOWN_DAYS", "30"))
+
+CRON_STATE_TABLE = os.getenv("CRON_STATE_TABLE", "cron_state").strip()
+SODA_CURSOR_STATE_KEY = os.getenv("SODA_CURSOR_STATE_KEY", "soda_offsets_v1").strip()
 DEFAULT_CURSOR_PATH = Path(__file__).resolve().parent.parent / ".soda_cursor.json"
 SODA_CURSOR_PATH = Path(os.getenv("SODA_CURSOR_PATH", str(DEFAULT_CURSOR_PATH)))
 
@@ -140,7 +146,22 @@ NICKNAMES = {
 RECALL_CACHE: Dict[Tuple[str, str, int], List[Dict[str, Any]]] = {}
 
 
-def load_soda_cursors() -> Dict[str, int]:
+def _parse_iso_dt(value: Any) -> Optional[datetime]:
+    if not value:
+        return None
+    s = str(value).strip()
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except Exception:
+        return None
+
+
+def _load_local_cursors() -> Dict[str, int]:
     try:
         if SODA_CURSOR_PATH.exists():
             data = json.loads(SODA_CURSOR_PATH.read_text(encoding="utf-8"))
@@ -151,12 +172,54 @@ def load_soda_cursors() -> Dict[str, int]:
     return {}
 
 
-def save_soda_cursors(cursors: Dict[str, int]) -> None:
+def _save_local_cursors(cursors: Dict[str, int]) -> None:
     try:
         SODA_CURSOR_PATH.parent.mkdir(parents=True, exist_ok=True)
         SODA_CURSOR_PATH.write_text(json.dumps(cursors, indent=2), encoding="utf-8")
     except Exception as exc:
-        print(f"   [CURSOR WARN] Could not save {SODA_CURSOR_PATH}: {exc}")
+        print(f"   [CURSOR WARN] Could not save local cursor {SODA_CURSOR_PATH}: {exc}")
+
+
+def load_soda_cursors() -> Dict[str, int]:
+    local_cursors = _load_local_cursors()
+    try:
+        res = (
+            supabase.table(CRON_STATE_TABLE)
+            .select("value_json")
+            .eq("key", SODA_CURSOR_STATE_KEY)
+            .limit(1)
+            .execute()
+        )
+        rows = res.data or []
+        if rows:
+            raw = rows[0].get("value_json") or {}
+            if isinstance(raw, str):
+                raw = json.loads(raw)
+            if isinstance(raw, dict):
+                remote_cursors = {str(k): max(0, int(v)) for k, v in raw.items()}
+                merged = {**local_cursors, **remote_cursors}
+                for k, v in local_cursors.items():
+                    merged[k] = max(merged.get(k, 0), v)
+                return merged
+    except Exception as exc:
+        print(f"   [CURSOR INFO] Supabase {CRON_STATE_TABLE} read fallback to local: {str(exc)[:100]}")
+    return local_cursors
+
+
+def save_soda_cursors(cursors: Dict[str, int]) -> None:
+    clean_cursors = {str(k): max(0, int(v)) for k, v in cursors.items()}
+    _save_local_cursors(clean_cursors)
+    try:
+        supabase.table(CRON_STATE_TABLE).upsert(
+            {
+                "key": SODA_CURSOR_STATE_KEY,
+                "value_json": clean_cursors,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            },
+            on_conflict="key",
+        ).execute()
+    except Exception as exc:
+        print(f"   [CURSOR WARN] Supabase {CRON_STATE_TABLE} write failed (kept local): {str(exc)[:110]}")
 
 
 def clean_email(raw_email: str) -> str:
@@ -295,16 +358,24 @@ def push_to_instantly_v2(
     return None
 
 
-def get_existing_supabase_keys(page_size: int = 1000) -> Tuple[Set[str], Set[str]]:
-    """Only suppress emails/DOTs already contacted (pushed_to_instantly=True) or DNC."""
+def get_existing_supabase_keys(
+    page_size: int = 1000,
+) -> Tuple[Set[str], Dict[str, int], Dict[str, datetime]]:
+    """
+    Returns:
+      - suppressed_emails: emails already pushed to Instantly or marked do_not_contact
+      - dot_contact_counts: count of contacted/DNC rows per USDOT
+      - dot_last_contacted: most recent contact/verification timestamp per USDOT
+    """
     suppressed_emails: Set[str] = set()
-    suppressed_dots: Set[str] = set()
+    dot_contact_counts: Dict[str, int] = {}
+    dot_last_contacted: Dict[str, datetime] = {}
 
     start = 0
     while True:
         res = (
             supabase.table("leads")
-            .select("email,pushed_to_instantly,health_status,custom_variables")
+            .select("email,pushed_to_instantly,health_status,last_contacted_at,created_at,custom_variables")
             .order("id")
             .range(start, start + page_size - 1)
             .execute()
@@ -320,12 +391,35 @@ def get_existing_supabase_keys(page_size: int = 1000) -> Tuple[Set[str], Set[str
                 if email:
                     suppressed_emails.add(email)
                 if dot:
-                    suppressed_dots.add(dot)
+                    dot_contact_counts[dot] = dot_contact_counts.get(dot, 0) + 1
+                    dt = _parse_iso_dt(r.get("last_contacted_at")) or _parse_iso_dt(r.get("created_at"))
+                    if dt and (dot not in dot_last_contacted or dt > dot_last_contacted[dot]):
+                        dot_last_contacted[dot] = dt
         if len(batch) < page_size:
             break
         start += page_size
 
-    return suppressed_emails, suppressed_dots
+    return suppressed_emails, dot_contact_counts, dot_last_contacted
+
+
+def can_add_dot_contact(
+    dot: str,
+    power_units: int,
+    dot_contact_counts: Dict[str, int],
+    dot_last_contacted: Dict[str, datetime],
+    now_utc: datetime,
+) -> Tuple[bool, str]:
+    count = dot_contact_counts.get(dot, 0)
+    if count == 0:
+        return True, "new_dot"
+    if power_units < SECONDARY_CONTACT_MIN_UNITS:
+        return False, "dot_below_secondary_min_units"
+    if count >= SECONDARY_CONTACT_MAX_PER_DOT:
+        return False, "dot_max_contacts_reached"
+    last_dt = dot_last_contacted.get(dot)
+    if last_dt and (now_utc - last_dt) < timedelta(days=SECONDARY_CONTACT_COOLDOWN_DAYS):
+        return False, "dot_cooldown_active"
+    return True, "secondary_contact_allowed"
 
 
 def fetch_inspected_vins_with_lookback(dot_numbers: List[str], min_date: str) -> Dict[str, List[str]]:
@@ -397,13 +491,15 @@ def fetch_fmcsa_segment(
     max_units: int,
     target_candidates: int,
     suppressed_emails: Set[str],
-    suppressed_dots: Set[str],
+    dot_contact_counts: Dict[str, int],
+    dot_last_contacted: Dict[str, datetime],
     cursors: Dict[str, int],
     page_size: int = 150,
     max_pages: int = 8,
 ) -> Tuple[List[Dict[str, Any]], str]:
     collected: List[Dict[str, Any]] = []
     offset = cursors.get(track_key, 0)
+    now_utc = datetime.now(timezone.utc)
 
     if (max_units - min_units) <= 25:
         unit_literals = ",".join(f"'{u}'" for u in range(min_units, max_units + 1))
@@ -418,6 +514,7 @@ def fetch_fmcsa_segment(
 
     skipped_email = 0
     skipped_dot = 0
+    secondary_added = 0
     status_note = "ok"
     wrapped = False
 
@@ -466,14 +563,21 @@ def fetch_fmcsa_segment(
             if email in suppressed_emails:
                 skipped_email += 1
                 continue
-            if dot in suppressed_dots:
-                skipped_dot += 1
-                continue
             if not is_valid_corporate_email(email) or is_generic_role_email(email):
                 continue
 
+            allowed, reason = can_add_dot_contact(dot, pu, dot_contact_counts, dot_last_contacted, now_utc)
+            if not allowed:
+                skipped_dot += 1
+                continue
+
+            if reason == "secondary_contact_allowed":
+                secondary_added += 1
+
             suppressed_emails.add(email)
-            suppressed_dots.add(dot)
+            dot_contact_counts[dot] = dot_contact_counts.get(dot, 0) + 1
+            dot_last_contacted[dot] = now_utc
+
             state_raw = (r.get("phy_state") or "").strip().upper()
             city_raw = (r.get("phy_city") or "").strip().title()
             collected.append(
@@ -485,6 +589,7 @@ def fetch_fmcsa_segment(
                     "city": city_raw or None,
                     "state": state_raw if len(state_raw) == 2 else None,
                     "phone": (r.get("phone") or "").strip(),
+                    "contact_tier": "secondary" if reason == "secondary_contact_allowed" else "primary",
                 }
             )
             if len(collected) >= target_candidates:
@@ -493,7 +598,10 @@ def fetch_fmcsa_segment(
         offset += page_size
 
     cursors[track_key] = offset
-    attrition = f"skip_email={skipped_email}, skip_dot={skipped_dot}, next_offset={offset}"
+    attrition = (
+        f"skip_email={skipped_email}, skip_dot={skipped_dot}, "
+        f"secondary_added={secondary_added}, next_offset={offset}"
+    )
     if collected:
         status_note = f"{len(collected)} candidates ({attrition})"
     elif status_note == "ok":
@@ -590,7 +698,7 @@ def enrich_and_push_fleet_track(
 
         if dry_run:
             print(
-                f"   [DRY-RUN {track_label}:{hook_mode}] {company} "
+                f"   [DRY-RUN {track_label}:{hook_mode}:{fleet.get('contact_tier', 'primary')}] {company} "
                 f"({fleet['email']} | {state_val or 'NULL'} | {fleet['power_units']}u) -> {top_hook}"
             )
             pushed_count += 1
@@ -621,6 +729,7 @@ def enrich_and_push_fleet_track(
             "distinct_recall_campaigns": str(len(distinct_camps)),
             "top_recall_hook": top_hook,
             "recall_hook_mode": hook_mode,
+            "contact_tier": fleet.get("contact_tier", "primary"),
             "encoded_sandbox_url": sandbox_url,
         }
 
@@ -630,6 +739,7 @@ def enrich_and_push_fleet_track(
             else None
         )
 
+        now_iso = datetime.now(timezone.utc).isoformat()
         supabase.table("leads").upsert(
             {
                 "email": fleet["email"],
@@ -643,7 +753,8 @@ def enrich_and_push_fleet_track(
                 "phone": fleet["phone"] or None,
                 "lead_type": "fleet_owner",
                 "mv_result": mv_res,
-                "mv_verified_at": datetime.now(timezone.utc).isoformat(),
+                "mv_verified_at": now_iso,
+                "last_contacted_at": now_iso if instantly_id else None,
                 "qc_status": "approved" if is_ok else "rejected",
                 "health_status": "ready_to_contact" if is_ok else "do_not_contact",
                 "campaign_status": "in_campaign" if instantly_id else ("staged" if is_ok else "unqualified"),
@@ -826,6 +937,7 @@ def drain_staged_intermediary_track(
                     "instantly_lead_id": instantly_id,
                     "instantly_campaign_id": campaign_id,
                     "campaign_status": "in_campaign",
+                    "last_contacted_at": datetime.now(timezone.utc).isoformat(),
                     "first_name": first_name or None,
                     "last_name": last_name or None,
                     "company_name": company,
@@ -884,7 +996,7 @@ def run_all_campaigns(
         f"=== RECALLLOGIC US OUTBOUND FEEDER (ENABLED={sorted(ENABLED_CAMPAIGNS)}, "
         f"PAUSE_A={PAUSE_CAMPAIGN_A}, MIN_INSP_DATE={inspection_min_date}, FALLBACK={allow_fallback}) ==="
     )
-    suppressed_emails, suppressed_dots = get_existing_supabase_keys()
+    suppressed_emails, dot_contact_counts, dot_last_contacted = get_existing_supabase_keys()
     cursors = load_soda_cursors()
     diagnostics: Dict[str, str] = {}
 
@@ -892,7 +1004,9 @@ def run_all_campaigns(
         pushed_a = 0
         diagnostics["A"] = "Paused (PAUSE_CAMPAIGN_A=true or disabled)"
     else:
-        fleets_a, fetch_a = fetch_fmcsa_segment("A", 25, 500, cap_a * 3, suppressed_emails, suppressed_dots, cursors)
+        fleets_a, fetch_a = fetch_fmcsa_segment(
+            "A", 25, 500, cap_a * 3, suppressed_emails, dot_contact_counts, dot_last_contacted, cursors
+        )
         pushed_a, push_a = enrich_and_push_fleet_track(
             "A",
             CAMPAIGN_IDS["A"],
@@ -909,7 +1023,9 @@ def run_all_campaigns(
         pushed_d = 0
         diagnostics["D"] = "Disabled"
     else:
-        fleets_d, fetch_d = fetch_fmcsa_segment("D", 5, 24, cap_d * 3, suppressed_emails, suppressed_dots, cursors)
+        fleets_d, fetch_d = fetch_fmcsa_segment(
+            "D", 5, 24, cap_d * 3, suppressed_emails, dot_contact_counts, dot_last_contacted, cursors
+        )
         pushed_d, push_d = enrich_and_push_fleet_track(
             "D",
             CAMPAIGN_IDS["D"],
