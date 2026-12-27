@@ -1,5 +1,7 @@
 import argparse
 import hashlib
+import inspect
+import json
 import os
 import re
 import time
@@ -18,6 +20,7 @@ for env_path in [repo_root / "backend" / ".env", repo_root / ".env.local", repo_
     if env_path.exists():
         load_dotenv(dotenv_path=env_path, override=False)
 
+import soda_nhtsa_enricher as enricher
 from soda_nhtsa_enricher import (
     decode_vins_batch,
     fetch_inspected_vins_for_dots,
@@ -41,6 +44,10 @@ ENABLED_CAMPAIGNS = {
     for c in os.getenv("ENABLED_CAMPAIGNS", "A,B,C,D").split(",")
     if c.strip()
 }
+INSPECTION_MIN_DATE = os.getenv("INSPECTION_MIN_DATE", "20210101").strip()
+ALLOW_RECALL_FALLBACK = os.getenv("ALLOW_RECALL_FALLBACK", "true").strip().lower() in {"1", "true", "yes"}
+DEFAULT_CURSOR_PATH = Path(__file__).resolve().parent.parent / ".soda_cursor.json"
+SODA_CURSOR_PATH = Path(os.getenv("SODA_CURSOR_PATH", str(DEFAULT_CURSOR_PATH)))
 
 if not SUPABASE_URL or not SUPABASE_KEY:
     raise RuntimeError("Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY in environment.")
@@ -129,6 +136,27 @@ NICKNAMES = {
     "patricia": ["pat", "patty", "trish"],
     "jennifer": ["jen", "jenny"],
 }
+
+RECALL_CACHE: Dict[Tuple[str, str, int], List[Dict[str, Any]]] = {}
+
+
+def load_soda_cursors() -> Dict[str, int]:
+    try:
+        if SODA_CURSOR_PATH.exists():
+            data = json.loads(SODA_CURSOR_PATH.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return {str(k): max(0, int(v)) for k, v in data.items()}
+    except Exception:
+        pass
+    return {}
+
+
+def save_soda_cursors(cursors: Dict[str, int]) -> None:
+    try:
+        SODA_CURSOR_PATH.parent.mkdir(parents=True, exist_ok=True)
+        SODA_CURSOR_PATH.write_text(json.dumps(cursors, indent=2), encoding="utf-8")
+    except Exception as exc:
+        print(f"   [CURSOR WARN] Could not save {SODA_CURSOR_PATH}: {exc}")
 
 
 def clean_email(raw_email: str) -> str:
@@ -268,44 +296,114 @@ def push_to_instantly_v2(
 
 
 def get_existing_supabase_keys(page_size: int = 1000) -> Tuple[Set[str], Set[str]]:
-    existing_emails: Set[str] = set()
-    existing_dots: Set[str] = set()
+    """Only suppress emails/DOTs already contacted (pushed_to_instantly=True) or DNC."""
+    suppressed_emails: Set[str] = set()
+    suppressed_dots: Set[str] = set()
 
     start = 0
     while True:
         res = (
             supabase.table("leads")
-            .select("email,custom_variables")
+            .select("email,pushed_to_instantly,health_status,custom_variables")
             .order("id")
             .range(start, start + page_size - 1)
             .execute()
         )
         batch = res.data or []
         for r in batch:
-            if r.get("email"):
-                existing_emails.add(r["email"].strip().lower())
-            dot = (r.get("custom_variables") or {}).get("dot_number")
-            if dot:
-                existing_dots.add(str(dot).strip())
+            email = (r.get("email") or "").strip().lower()
+            pushed = bool(r.get("pushed_to_instantly"))
+            health = (r.get("health_status") or "").strip().lower()
+            dot = str((r.get("custom_variables") or {}).get("dot_number") or "").strip()
+
+            if pushed or health == "do_not_contact":
+                if email:
+                    suppressed_emails.add(email)
+                if dot:
+                    suppressed_dots.add(dot)
         if len(batch) < page_size:
             break
         start += page_size
 
-    return existing_emails, existing_dots
+    return suppressed_emails, suppressed_dots
+
+
+def fetch_inspected_vins_with_lookback(dot_numbers: List[str], min_date: str) -> Dict[str, List[str]]:
+    sig = inspect.signature(fetch_inspected_vins_for_dots)
+    if "min_date" in sig.parameters:
+        return fetch_inspected_vins_for_dots(dot_numbers, min_date=min_date)  # type: ignore[call-arg]
+
+    dot_to_vins: Dict[str, Set[str]] = {d: set() for d in dot_numbers}
+    for i in range(0, len(dot_numbers), 40):
+        chunk = dot_numbers[i:i + 40]
+        in_list = ",".join(f"'{d}'" for d in chunk)
+        try:
+            inspections = soda_get(
+                "fx4q-ay7w",
+                {
+                    "$select": "inspection_id,dot_number",
+                    "$where": f"dot_number IN ({in_list}) AND insp_date >= '{min_date}'",
+                    "$limit": 5000,
+                },
+            )
+        except Exception as exc:
+            print(f"   [INSPECTION LOOKBACK WARN] {str(exc)[:120]}")
+            continue
+
+        insp_to_dot = {
+            str(row["inspection_id"]): str(row["dot_number"])
+            for row in inspections
+            if row.get("inspection_id")
+        }
+        if not insp_to_dot:
+            continue
+
+        insp_ids = list(insp_to_dot.keys())
+        for j in range(0, len(insp_ids), 80):
+            id_chunk = insp_ids[j:j + 80]
+            id_in = ",".join(f"'{iid}'" for iid in id_chunk)
+            units = soda_get(
+                "wt8s-2hbx",
+                {
+                    "$select": "inspection_id,insp_unit_vehicle_id_number",
+                    "$where": f"inspection_id IN ({id_in}) AND insp_unit_vehicle_id_number IS NOT NULL",
+                    "$limit": 5000,
+                },
+            )
+            for u in units:
+                vin = (u.get("insp_unit_vehicle_id_number") or "").strip().upper()
+                dot = insp_to_dot.get(str(u.get("inspection_id")))
+                if dot and len(vin) == 17 and vin.isalnum() and len(dot_to_vins[dot]) < 40:
+                    dot_to_vins[dot].add(vin)
+
+    return {k: list(v) for k, v in dot_to_vins.items() if v}
+
+
+def get_cached_recalls(make: str, model: str, year: int) -> List[Dict[str, Any]]:
+    key = (make, model, year)
+    if key not in RECALL_CACHE:
+        raw_recalls = match_nhtsa_recalls(*key)
+        RECALL_CACHE[key] = [
+            r
+            for r in raw_recalls
+            if not any(bad in (r.get("component") or "").upper() for bad in EXCLUDED_COMPONENT_KEYWORDS)
+        ]
+    return RECALL_CACHE[key]
 
 
 def fetch_fmcsa_segment(
+    track_key: str,
     min_units: int,
     max_units: int,
     target_candidates: int,
-    existing_emails: Set[str],
-    existing_dots: Set[str],
+    suppressed_emails: Set[str],
+    suppressed_dots: Set[str],
+    cursors: Dict[str, int],
     page_size: int = 150,
     max_pages: int = 8,
 ) -> Tuple[List[Dict[str, Any]], str]:
     collected: List[Dict[str, Any]] = []
-    day_slot = datetime.now(timezone.utc).timetuple().tm_yday % 20
-    offset = day_slot * page_size
+    offset = cursors.get(track_key, 0)
 
     if (max_units - min_units) <= 25:
         unit_literals = ",".join(f"'{u}'" for u in range(min_units, max_units + 1))
@@ -318,6 +416,8 @@ def fetch_fmcsa_segment(
         f"AND {unit_predicate} AND email_address IS NOT NULL"
     )
 
+    skipped_email = 0
+    skipped_dot = 0
     status_note = "ok"
     wrapped = False
 
@@ -342,7 +442,7 @@ def fetch_fmcsa_segment(
         except Exception as exc:
             err_str = str(exc)
             status_note = f"SODA throttled/error ({err_str[:75]})"
-            print(f"   [SODA CIRCUIT BREAK] offset={offset}: {err_str[:120]}")
+            print(f"   [SODA CIRCUIT BREAK] {track_key} offset={offset}: {err_str[:120]}")
             break
 
         if not rows:
@@ -350,6 +450,7 @@ def fetch_fmcsa_segment(
                 offset = 0
                 wrapped = True
                 continue
+            offset = 0
             break
 
         for r in rows:
@@ -362,13 +463,17 @@ def fetch_fmcsa_segment(
 
             if not email or not dot or not (min_units <= pu <= max_units):
                 continue
-            if email in existing_emails or dot in existing_dots:
+            if email in suppressed_emails:
+                skipped_email += 1
+                continue
+            if dot in suppressed_dots:
+                skipped_dot += 1
                 continue
             if not is_valid_corporate_email(email) or is_generic_role_email(email):
                 continue
 
-            existing_emails.add(email)
-            existing_dots.add(dot)
+            suppressed_emails.add(email)
+            suppressed_dots.add(dot)
             state_raw = (r.get("phy_state") or "").strip().upper()
             city_raw = (r.get("phy_city") or "").strip().title()
             collected.append(
@@ -387,11 +492,14 @@ def fetch_fmcsa_segment(
 
         offset += page_size
 
-    status_note = (
-        f"{len(collected)} candidates"
-        if collected
-        else (status_note if status_note != "ok" else "0 net-new candidates")
-    )
+    cursors[track_key] = offset
+    attrition = f"skip_email={skipped_email}, skip_dot={skipped_dot}, next_offset={offset}"
+    if collected:
+        status_note = f"{len(collected)} candidates ({attrition})"
+    elif status_note == "ok":
+        status_note = f"0 net-new candidates ({attrition})"
+    else:
+        status_note = f"{status_note} | {attrition}"
     return collected, status_note
 
 
@@ -401,6 +509,8 @@ def enrich_and_push_fleet_track(
     fleets: List[Dict[str, Any]],
     daily_cap: int,
     dry_run: bool = False,
+    allow_fallback: bool = ALLOW_RECALL_FALLBACK,
+    inspection_min_date: str = INSPECTION_MIN_DATE,
 ) -> Tuple[int, str]:
     if not fleets:
         print(f"[Campaign {track_label}] 0 net-new candidate fleets found.")
@@ -409,26 +519,21 @@ def enrich_and_push_fleet_track(
         print(f"[Campaign {track_label}] Skipped: Campaign ID not set.")
         return 0, "Missing campaign ID"
 
-    dot_vins = fetch_inspected_vins_for_dots([f["dot_number"] for f in fleets])
+    dot_vins = fetch_inspected_vins_with_lookback([f["dot_number"] for f in fleets], inspection_min_date)
     all_vins = list({v for vlist in dot_vins.values() for v in vlist})
     if not all_vins:
-        return 0, f"0 inspected VINs across {len(fleets)} fleets"
+        return 0, f"no_inspected_vins across {len(fleets)} fleets (since {inspection_min_date})"
 
     vin_mmy = decode_vins_batch(all_vins)
-    mmy_cache = {}
     for mmy in vin_mmy.values():
-        key = (mmy["make"], mmy["model"], mmy["year"])
-        if key not in mmy_cache:
-            raw_recalls = match_nhtsa_recalls(*key)
-            mmy_cache[key] = [
-                r
-                for r in raw_recalls
-                if not any(bad in (r.get("component") or "").upper() for bad in EXCLUDED_COMPONENT_KEYWORDS)
-            ]
+        get_cached_recalls(mmy["make"], mmy["model"], mmy["year"])
 
     pushed_count = 0
     mv_rejected = 0
     mv_transient = 0
+    no_vin_count = 0
+    no_recall_match_count = 0
+    fallback_used_count = 0
     utm_camp = f"campaign_{track_label.lower()}_cron"
 
     for fleet in fleets:
@@ -437,6 +542,7 @@ def enrich_and_push_fleet_track(
 
         vins = dot_vins.get(fleet["dot_number"], [])
         if not vins:
+            no_vin_count += 1
             continue
 
         seen_vc = set()
@@ -448,7 +554,7 @@ def enrich_and_push_fleet_track(
             mmy = vin_mmy.get(v)
             if not mmy:
                 continue
-            for r in mmy_cache.get((mmy["make"], mmy["model"], mmy["year"]), []):
+            for r in get_cached_recalls(mmy["make"], mmy["model"], mmy["year"]):
                 camp = r["campaign_number"]
                 if (v, camp) in seen_vc:
                     continue
@@ -457,23 +563,36 @@ def enrich_and_push_fleet_track(
                 distinct_camps.add(camp)
                 affected_vins.add(v)
 
-        if not matched:
-            continue
-
-        matched.sort(key=lambda item: (item[2].get("severity_score") or 0, item[1]["year"]), reverse=True)
-        _, top_mmy, top_r = matched[0]
-        comp_clean = (top_r.get("component") or "Safety Component").split(":")[0].strip().title()
-        top_hook = (
-            f"{top_mmy['year']} {top_mmy['make'].title()} {top_mmy['model'].title()} - "
-            f"NHTSA {top_r['campaign_number']} ({comp_clean})"
-        )
-
-        first_name, last_name = extract_aligned_names("", "", fleet["email"])
         company = fleet["company_name"]
         state_val = fleet["state"]
 
+        if matched:
+            matched.sort(key=lambda item: (item[2].get("severity_score") or 0, item[1]["year"]), reverse=True)
+            _, top_mmy, top_r = matched[0]
+            comp_clean = (top_r.get("component") or "Safety Component").split(":")[0].strip().title()
+            top_hook = (
+                f"{top_mmy['year']} {top_mmy['make'].title()} {top_mmy['model'].title()} - "
+                f"NHTSA {top_r['campaign_number']} ({comp_clean})"
+            )
+            hook_mode = "matched_recall"
+        else:
+            no_recall_match_count += 1
+            if not allow_fallback:
+                continue
+            fallback_used_count += 1
+            top_hook = (
+                f"{fleet['power_units']}-Unit Fleet ({state_val or 'US'}) - "
+                f"FMCSA Inspection & Recall Custody Audit"
+            )
+            hook_mode = "fallback_audit"
+
+        first_name, last_name = extract_aligned_names("", "", fleet["email"])
+
         if dry_run:
-            print(f"   [DRY-RUN {track_label}] {company} ({fleet['email']} | {state_val or 'NULL'} | {fleet['power_units']}u) -> {top_hook}")
+            print(
+                f"   [DRY-RUN {track_label}:{hook_mode}] {company} "
+                f"({fleet['email']} | {state_val or 'NULL'} | {fleet['power_units']}u) -> {top_hook}"
+            )
             pushed_count += 1
             continue
 
@@ -501,6 +620,7 @@ def enrich_and_push_fleet_track(
             "affected_vins_count": str(len(affected_vins)),
             "distinct_recall_campaigns": str(len(distinct_camps)),
             "top_recall_hook": top_hook,
+            "recall_hook_mode": hook_mode,
             "encoded_sandbox_url": sandbox_url,
         }
 
@@ -540,7 +660,11 @@ def enrich_and_push_fleet_track(
             pushed_count += 1
         time.sleep(0.15)
 
-    return pushed_count, f"pushed={pushed_count}, mv_rejected={mv_rejected}, mv_transient={mv_transient}"
+    diag = (
+        f"pushed={pushed_count}, fallback={fallback_used_count}, no_vin={no_vin_count}, "
+        f"no_recall_match={no_recall_match_count}, mv_rejected={mv_rejected}, mv_transient={mv_transient}"
+    )
+    return pushed_count, diag
 
 
 def build_national_fleet_pool() -> List[Dict[str, Any]]:
@@ -753,17 +877,31 @@ def run_all_campaigns(
     cap_c: int = 15,
     cap_d: int = 20,
     dry_run: bool = False,
+    allow_fallback: bool = ALLOW_RECALL_FALLBACK,
+    inspection_min_date: str = INSPECTION_MIN_DATE,
 ):
-    print(f"=== RECALLLOGIC US OUTBOUND FEEDER (ENABLED={sorted(ENABLED_CAMPAIGNS)}, PAUSE_A={PAUSE_CAMPAIGN_A}) ===")
-    existing_emails, existing_dots = get_existing_supabase_keys()
+    print(
+        f"=== RECALLLOGIC US OUTBOUND FEEDER (ENABLED={sorted(ENABLED_CAMPAIGNS)}, "
+        f"PAUSE_A={PAUSE_CAMPAIGN_A}, MIN_INSP_DATE={inspection_min_date}, FALLBACK={allow_fallback}) ==="
+    )
+    suppressed_emails, suppressed_dots = get_existing_supabase_keys()
+    cursors = load_soda_cursors()
     diagnostics: Dict[str, str] = {}
 
     if "A" not in ENABLED_CAMPAIGNS or PAUSE_CAMPAIGN_A or cap_a <= 0:
         pushed_a = 0
         diagnostics["A"] = "Paused (PAUSE_CAMPAIGN_A=true or disabled)"
     else:
-        fleets_a, fetch_a = fetch_fmcsa_segment(25, 500, cap_a * 3, existing_emails, existing_dots)
-        pushed_a, push_a = enrich_and_push_fleet_track("A", CAMPAIGN_IDS["A"], fleets_a, cap_a, dry_run=dry_run)
+        fleets_a, fetch_a = fetch_fmcsa_segment("A", 25, 500, cap_a * 3, suppressed_emails, suppressed_dots, cursors)
+        pushed_a, push_a = enrich_and_push_fleet_track(
+            "A",
+            CAMPAIGN_IDS["A"],
+            fleets_a,
+            cap_a,
+            dry_run=dry_run,
+            allow_fallback=allow_fallback,
+            inspection_min_date=inspection_min_date,
+        )
         diagnostics["A"] = f"{fetch_a} | {push_a}"
         time.sleep(5.0)
 
@@ -771,9 +909,20 @@ def run_all_campaigns(
         pushed_d = 0
         diagnostics["D"] = "Disabled"
     else:
-        fleets_d, fetch_d = fetch_fmcsa_segment(5, 24, cap_d * 3, existing_emails, existing_dots)
-        pushed_d, push_d = enrich_and_push_fleet_track("D", CAMPAIGN_IDS["D"], fleets_d, cap_d, dry_run=dry_run)
+        fleets_d, fetch_d = fetch_fmcsa_segment("D", 5, 24, cap_d * 3, suppressed_emails, suppressed_dots, cursors)
+        pushed_d, push_d = enrich_and_push_fleet_track(
+            "D",
+            CAMPAIGN_IDS["D"],
+            fleets_d,
+            cap_d,
+            dry_run=dry_run,
+            allow_fallback=allow_fallback,
+            inspection_min_date=inspection_min_date,
+        )
         diagnostics["D"] = f"{fetch_d} | {push_d}"
+
+    if not dry_run:
+        save_soda_cursors(cursors)
 
     national_pool = build_national_fleet_pool()
 
@@ -808,5 +957,15 @@ if __name__ == "__main__":
     parser.add_argument("--cap-c", type=int, default=15)
     parser.add_argument("--cap-d", type=int, default=20)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--inspection-min-date", type=str, default=INSPECTION_MIN_DATE)
+    parser.add_argument("--no-recall-fallback", action="store_true")
     args = parser.parse_args()
-    run_all_campaigns(args.cap_a, args.cap_b, args.cap_c, args.cap_d, dry_run=args.dry_run)
+    run_all_campaigns(
+        args.cap_a,
+        args.cap_b,
+        args.cap_c,
+        args.cap_d,
+        dry_run=args.dry_run,
+        allow_fallback=not args.no_recall_fallback,
+        inspection_min_date=args.inspection_min_date,
+    )
