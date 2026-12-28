@@ -5,6 +5,7 @@ import json
 import os
 import random
 import re
+import sys
 import time
 import urllib.parse
 from datetime import datetime, timedelta, timezone
@@ -15,12 +16,24 @@ import requests
 from dotenv import load_dotenv
 from supabase import Client, create_client
 
+# Ensure backend/scripts is importable regardless of current working directory
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
 # Load environment variables from backend/.env, .env.local, or .env
 repo_root = Path(__file__).resolve().parents[2]
 for env_path in [repo_root / "backend" / ".env", repo_root / ".env.local", repo_root / ".env"]:
     if env_path.exists():
         load_dotenv(dotenv_path=env_path, override=False)
 
+from soda_cooldown import (
+    clear_soda_cooldown,
+    get_soda_cooldown_remaining,
+    load_cron_state,
+    record_soda_cooldown,
+    save_cron_state,
+)
 from soda_nhtsa_enricher import (
     decode_vins_batch,
     fetch_inspected_vins_for_dots,
@@ -371,12 +384,6 @@ def push_to_instantly_v2(
 def get_existing_supabase_keys(
     page_size: int = 1000,
 ) -> Tuple[Set[str], Dict[str, int], Dict[str, datetime]]:
-    """
-    Returns:
-      - suppressed_emails: emails already pushed to Instantly or marked do_not_contact
-      - dot_contact_counts: count of contacted/DNC rows per USDOT
-      - dot_last_contacted: most recent contact/verification timestamp per USDOT
-    """
     suppressed_emails: Set[str] = set()
     dot_contact_counts: Dict[str, int] = {}
     dot_last_contacted: Dict[str, datetime] = {}
@@ -495,6 +502,16 @@ def get_cached_recalls(make: str, model: str, year: int) -> List[Dict[str, Any]]
     return RECALL_CACHE[key]
 
 
+def _extract_retry_after_sec(err_str: str) -> Optional[float]:
+    match = re.search(r"retry[_ -]?after[^0-9]*([0-9]+(?:\.[0-9]+)?)", err_str, re.IGNORECASE)
+    if not match:
+        return None
+    try:
+        return float(match.group(1))
+    except ValueError:
+        return None
+
+
 def fetch_fmcsa_segment(
     track_key: str,
     min_units: int,
@@ -504,12 +521,21 @@ def fetch_fmcsa_segment(
     dot_contact_counts: Dict[str, int],
     dot_last_contacted: Dict[str, datetime],
     cursors: Dict[str, int],
+    cron_state: Dict[str, Any],
+    ignore_soda_cooldown: bool = False,
     page_size: int = 150,
     max_pages: int = 4,
 ) -> Tuple[List[Dict[str, Any]], str]:
     collected: List[Dict[str, Any]] = []
     offset = cursors.get(track_key, 0)
     now_utc = datetime.now(timezone.utc)
+
+    rem_cooldown = None if ignore_soda_cooldown else get_soda_cooldown_remaining(cron_state)
+    if rem_cooldown is not None:
+        reason = cron_state.get("soda_cooldown_reason") or "persisted SODA cooldown"
+        msg = f"SODA cooldown active ({rem_cooldown / 60:.1f}m left) | next_offset={offset} | {reason}"
+        print(f"   [SODA COOLDOWN SKIP] {track_key} offset={offset}: {msg}")
+        return [], msg
 
     if (max_units - min_units) <= 25:
         unit_literals = ",".join(f"'{u}'" for u in range(min_units, max_units + 1))
@@ -527,6 +553,8 @@ def fetch_fmcsa_segment(
     secondary_added = 0
     status_note = "ok"
     wrapped = False
+    hit_cooldown_error = False
+    got_successful_page = False
 
     for page_idx in range(max_pages):
         if len(collected) >= target_candidates:
@@ -546,11 +574,18 @@ def fetch_fmcsa_segment(
                     "$offset": offset,
                 },
             )
+            got_successful_page = True
         except Exception as exc:
             err_str = str(exc)
             status_note = f"SODA throttled/error ({err_str[:75]})"
             print(f"   [SODA CIRCUIT BREAK] {track_key} offset={offset}: {err_str[:120]}")
-            if "429" in err_str or "503" in err_str:
+            if any(code in err_str for code in ("429", "502", "503", "504")):
+                hit_cooldown_error = True
+                retry_after = getattr(exc, "retry_after_sec", None)
+                if retry_after is None:
+                    retry_after = _extract_retry_after_sec(err_str)
+                record_soda_cooldown(cron_state, f"{track_key} offset={offset}: {err_str}", retry_after_sec=retry_after)
+                save_cron_state(cron_state)
                 time.sleep(8.0 + random.uniform(1.0, 4.0))
             break
 
@@ -609,10 +644,17 @@ def fetch_fmcsa_segment(
 
         offset += page_size
 
-    cursors[track_key] = offset
+    if got_successful_page and not hit_cooldown_error:
+        clear_soda_cooldown(cron_state)
+        save_cron_state(cron_state)
+        cursors[track_key] = offset
+    else:
+        # Preserve cursor on circuit break so failed pages are not skipped
+        cursors[track_key] = cursors.get(track_key, 0)
+
     attrition = (
         f"skip_email={skipped_email}, skip_dot={skipped_dot}, "
-        f"secondary_added={secondary_added}, next_offset={offset}"
+        f"secondary_added={secondary_added}, next_offset={cursors[track_key]}"
     )
     if collected:
         status_note = f"{len(collected)} candidates ({attrition})"
@@ -1013,6 +1055,7 @@ def run_all_campaigns(
     dry_run: bool = False,
     allow_fallback: bool = ALLOW_RECALL_FALLBACK,
     inspection_min_date: str = INSPECTION_MIN_DATE,
+    ignore_soda_cooldown: bool = False,
 ):
     print(
         f"=== RECALLLOGIC US OUTBOUND FEEDER (ENABLED={sorted(ENABLED_CAMPAIGNS)}, "
@@ -1020,6 +1063,7 @@ def run_all_campaigns(
     )
     suppressed_emails, dot_contact_counts, dot_last_contacted = get_existing_supabase_keys()
     cursors = load_soda_cursors()
+    cron_state = load_cron_state()
     diagnostics: Dict[str, str] = {}
 
     if "A" not in ENABLED_CAMPAIGNS or PAUSE_CAMPAIGN_A or cap_a <= 0:
@@ -1027,7 +1071,16 @@ def run_all_campaigns(
         diagnostics["A"] = "Paused (PAUSE_CAMPAIGN_A=true or disabled)"
     else:
         fleets_a, fetch_a = fetch_fmcsa_segment(
-            "A", 25, 500, cap_a * 3, suppressed_emails, dot_contact_counts, dot_last_contacted, cursors
+            "A",
+            25,
+            500,
+            cap_a * 3,
+            suppressed_emails,
+            dot_contact_counts,
+            dot_last_contacted,
+            cursors,
+            cron_state,
+            ignore_soda_cooldown=ignore_soda_cooldown,
         )
         pushed_a, push_a = enrich_and_push_fleet_track(
             "A",
@@ -1046,7 +1099,16 @@ def run_all_campaigns(
         diagnostics["D"] = "Disabled"
     else:
         fleets_d, fetch_d = fetch_fmcsa_segment(
-            "D", 5, 24, cap_d * 3, suppressed_emails, dot_contact_counts, dot_last_contacted, cursors
+            "D",
+            5,
+            24,
+            cap_d * 3,
+            suppressed_emails,
+            dot_contact_counts,
+            dot_last_contacted,
+            cursors,
+            cron_state,
+            ignore_soda_cooldown=ignore_soda_cooldown,
         )
         pushed_d, push_d = enrich_and_push_fleet_track(
             "D",
@@ -1061,6 +1123,7 @@ def run_all_campaigns(
 
     if not dry_run:
         save_soda_cursors(cursors)
+    save_cron_state(cron_state)
 
     national_pool = build_national_fleet_pool()
 
@@ -1097,6 +1160,7 @@ if __name__ == "__main__":
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--inspection-min-date", type=str, default=INSPECTION_MIN_DATE)
     parser.add_argument("--no-recall-fallback", action="store_true")
+    parser.add_argument("--ignore-soda-cooldown", action="store_true")
     args = parser.parse_args()
     run_all_campaigns(
         args.cap_a,
@@ -1106,4 +1170,5 @@ if __name__ == "__main__":
         dry_run=args.dry_run,
         allow_fallback=not args.no_recall_fallback,
         inspection_min_date=args.inspection_min_date,
+        ignore_soda_cooldown=args.ignore_soda_cooldown,
     )
