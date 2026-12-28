@@ -1,13 +1,15 @@
 ﻿import os
+import random
 import re
 import time
-import requests
 from pathlib import Path
-from typing import Dict, List, Any
-from requests.adapters import HTTPAdapter
-from urllib3.util.retry import Retry
+from typing import Any, Dict, List, Optional
+
+import requests
 from dotenv import load_dotenv
-from supabase import create_client, Client
+from requests.adapters import HTTPAdapter
+from supabase import Client, create_client
+from urllib3.util.retry import Retry
 
 # Explicitly search backend/.env, root/.env, and root/.env.local
 repo_root = Path(__file__).resolve().parents[2]
@@ -18,7 +20,8 @@ for env_path in [repo_root / "backend" / ".env", repo_root / ".env.local", repo_
 # --- Configuration ---
 SODA_BASE = "https://data.transportation.gov/resource"
 SODA_APP_TOKEN = os.getenv("SODA_APP_TOKEN", "").strip()
-SODA_MIN_INTERVAL_SEC = float(os.getenv("SODA_MIN_INTERVAL_SEC", "1.25"))
+SODA_MIN_INTERVAL_SEC = float(os.getenv("SODA_MIN_INTERVAL_SEC", "1.5"))
+SODA_MAX_RETRY_AFTER_SEC = float(os.getenv("SODA_MAX_RETRY_AFTER_SEC", "120.0"))
 VPIC_BATCH_URL = "https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValuesBatch/"
 
 SUPABASE_URL = os.getenv("SUPABASE_URL") or os.getenv("NEXT_PUBLIC_SUPABASE_URL")
@@ -53,17 +56,46 @@ def build_http_session() -> requests.Session:
 
 http = build_http_session()
 _last_soda_call_ts = 0.0
+_logged_token_status = False
 
 LEGACY_ISPS = {
     "gmail.com", "yahoo.com", "aol.com", "hotmail.com", "outlook.com",
     "icloud.com", "comcast.net", "sbcglobal.net", "att.net", "verizon.net",
-    "msn.com", "live.com", "bellsouth.net", "earthlink.net", "cox.net"
+    "msn.com", "live.com", "bellsouth.net", "earthlink.net", "cox.net",
 }
 
 
+class SodaRateLimitError(RuntimeError):
+    """Raised when SODA returns 429/502/503/504 and exhausts retry attempts."""
+
+    def __init__(self, message: str, status_code: int, retry_after_sec: Optional[float] = None):
+        super().__init__(message)
+        self.status_code = status_code
+        self.retry_after_sec = retry_after_sec
+
+
+def _get_soda_token() -> str:
+    return (os.getenv("SODA_APP_TOKEN") or SODA_APP_TOKEN or "").strip()
+
+
+def _parse_retry_after(resp: requests.Response, fallback_sec: float) -> float:
+    raw = (resp.headers.get("Retry-After") or "").strip()
+    if raw.isdigit():
+        return min(max(float(raw), fallback_sec), SODA_MAX_RETRY_AFTER_SEC)
+    return min(fallback_sec, SODA_MAX_RETRY_AFTER_SEC)
+
+
 def soda_get(dataset_id: str, params: Dict[str, Any], max_attempts: int = 3) -> List[Dict[str, Any]]:
-    global _last_soda_call_ts
-    token = (os.getenv("SODA_APP_TOKEN") or SODA_APP_TOKEN or "").strip()
+    global _last_soda_call_ts, _logged_token_status
+
+    token = _get_soda_token()
+    if not _logged_token_status:
+        print(
+            f"   [SODA] app_token_present={bool(token)} "
+            f"min_interval={SODA_MIN_INTERVAL_SEC:.2f}s max_retry_after={SODA_MAX_RETRY_AFTER_SEC:.0f}s"
+        )
+        _logged_token_status = True
+
     headers = {
         "Accept": "application/json",
         "User-Agent": "RecallLogic-Ingest/1.0",
@@ -71,7 +103,8 @@ def soda_get(dataset_id: str, params: Dict[str, Any], max_attempts: int = 3) -> 
     if token:
         headers["X-App-Token"] = token
 
-    backoff_schedule = [12.0, 25.0, 45.0]
+    backoff_schedule = [15.0, 35.0, 75.0]
+    last_retry_after: Optional[float] = None
 
     for attempt in range(max_attempts):
         elapsed = time.monotonic() - _last_soda_call_ts
@@ -82,24 +115,40 @@ def soda_get(dataset_id: str, params: Dict[str, Any], max_attempts: int = 3) -> 
         resp = http.get(f"{SODA_BASE}/{dataset_id}.json", params=params, headers=headers, timeout=45)
 
         if resp.ok:
-            return resp.json()
+            data = resp.json()
+            return data if isinstance(data, list) else []
 
-        if resp.status_code in (429, 502, 503, 504) and attempt < max_attempts - 1:
-            retry_after = resp.headers.get("Retry-After", "").strip()
-            if retry_after.isdigit():
-                wait_sec = max(float(retry_after), backoff_schedule[attempt])
-            else:
-                wait_sec = backoff_schedule[attempt]
-            print(
-                f"   [SODA {dataset_id}] HTTP {resp.status_code} "
-                f"(attempt {attempt + 1}/{max_attempts}) -> cooling down {wait_sec:.0f}s"
+        if resp.status_code in (429, 502, 503, 504):
+            base_wait = backoff_schedule[min(attempt, len(backoff_schedule) - 1)]
+            if resp.status_code == 429:
+                base_wait *= 1.5
+            wait_sec = _parse_retry_after(resp, base_wait) + random.uniform(1.0, 5.0)
+            last_retry_after = wait_sec
+
+            if attempt < max_attempts - 1:
+                req_id = resp.headers.get("X-Socrata-RequestId", "")
+                rem = resp.headers.get("X-RateLimit-Remaining", "")
+                print(
+                    f"   [SODA {dataset_id}] HTTP {resp.status_code} "
+                    f"(attempt {attempt + 1}/{max_attempts}, rem={rem or '?'}, req={req_id or '?'}) "
+                    f"-> cooling down {wait_sec:.1f}s"
+                )
+                time.sleep(wait_sec)
+                continue
+
+            raise SodaRateLimitError(
+                f"SODA {dataset_id} HTTP {resp.status_code}: {resp.text[:240]}",
+                status_code=resp.status_code,
+                retry_after_sec=last_retry_after,
             )
-            time.sleep(wait_sec)
-            continue
 
         raise RuntimeError(f"SODA {dataset_id} HTTP {resp.status_code}: {resp.text[:240]}")
 
-    raise RuntimeError(f"SODA {dataset_id} exhausted {max_attempts} attempts")
+    raise SodaRateLimitError(
+        f"SODA {dataset_id} exhausted {max_attempts} attempts",
+        status_code=429,
+        retry_after_sec=last_retry_after,
+    )
 
 
 def sanitize_company(name: str) -> str:
@@ -122,6 +171,28 @@ def is_valid_corporate_email(email: str) -> bool:
     return domain not in LEGACY_ISPS and "." in domain
 
 
+def _load_existing_lead_emails() -> set:
+    existing_emails = set()
+    page_size = 1000
+    offset = 0
+    while True:
+        res = (
+            supabase.table("leads")
+            .select("email")
+            .range(offset, offset + page_size - 1)
+            .execute()
+        )
+        rows = res.data or []
+        for r in rows:
+            email = (r.get("email") or "").strip().lower()
+            if email:
+                existing_emails.add(email)
+        if len(rows) < page_size:
+            break
+        offset += page_size
+    return existing_emails
+
+
 # 1. Pull active interstate fleets (15-150 power units) with corporate emails
 def fetch_target_fleets(limit: int = 50, offset: int = 0) -> List[Dict[str, Any]]:
     where_clause = (
@@ -137,18 +208,23 @@ def fetch_target_fleets(limit: int = 50, offset: int = 0) -> List[Dict[str, Any]
         "$offset": offset,
     })
 
-    existing = supabase.table("leads").select("email").execute()
-    existing_emails = {r["email"].lower() for r in (existing.data or []) if r.get("email")}
+    existing_emails = _load_existing_lead_emails()
 
     clean_fleets = []
     for r in rows:
+        dot_raw = r.get("dot_number")
+        if not dot_raw:
+            continue
         email = (r.get("email_address") or "").strip().lower()
-        pu = int(float(r.get("power_units") or 0))
+        try:
+            pu = int(float(r.get("power_units") or 0))
+        except (TypeError, ValueError):
+            pu = 0
         if 15 <= pu <= 150 and is_valid_corporate_email(email) and email not in existing_emails:
             existing_emails.add(email)
             clean_fleets.append({
-                "dot_number": str(r["dot_number"]).strip(),
-                "company_name": sanitize_company(r.get("dba_name") or r.get("legal_name")),
+                "dot_number": str(dot_raw).strip(),
+                "company_name": sanitize_company(r.get("dba_name") or r.get("legal_name") or ""),
                 "email": email,
                 "power_units": pu,
                 "city": (r.get("phy_city") or "").title(),
@@ -172,7 +248,7 @@ def fetch_inspected_vins_for_dots(dot_numbers: List[str]) -> Dict[str, List[str]
         insp_to_dot = {
             str(row["inspection_id"]): str(row["dot_number"])
             for row in inspections
-            if row.get("inspection_id")
+            if row.get("inspection_id") and row.get("dot_number")
         }
         if not insp_to_dot:
             continue
@@ -195,21 +271,37 @@ def fetch_inspected_vins_for_dots(dot_numbers: List[str]) -> Dict[str, List[str]
     return {k: list(v) for k, v in dot_to_vins.items() if v}
 
 
-# 3. Batch decode 17-char VINs via NHTSA vPIC (50 VINs per POST)
-def decode_vins_batch(vins: List[str]) -> Dict[str, Dict[str, Any]]:
-    decoded = {}
+# 3. Batch decode 17-char VINs via NHTSA vPIC (50 VINs per POST) with retry/backoff
+def decode_vins_batch(vins: List[str], max_attempts: int = 3) -> Dict[str, Dict[str, Any]]:
+    decoded: Dict[str, Dict[str, Any]] = {}
+    backoff_schedule = [5.0, 15.0, 30.0]
+
     for i in range(0, len(vins), 50):
         batch = ";".join(vins[i:i + 50])
-        resp = http.post(VPIC_BATCH_URL, data={"format": "json", "data": batch}, timeout=45)
-        resp.raise_for_status()
-        for item in resp.json().get("Results", []):
-            vin = (item.get("VIN") or "").strip().upper()
-            make = (item.get("Make") or "").strip().upper()
-            model = (item.get("Model") or "").strip().upper()
-            year = str(item.get("ModelYear") or "").strip()
-            if vin and make and model and year.isdigit():
-                decoded[vin] = {"make": make, "model": model, "year": int(year)}
-        time.sleep(0.25)
+        for attempt in range(max_attempts):
+            resp = http.post(VPIC_BATCH_URL, data={"format": "json", "data": batch}, timeout=45)
+            if resp.ok:
+                for item in resp.json().get("Results", []):
+                    vin = (item.get("VIN") or "").strip().upper()
+                    make = (item.get("Make") or "").strip().upper()
+                    model = (item.get("Model") or "").strip().upper()
+                    year = str(item.get("ModelYear") or "").strip()
+                    if vin and make and model and year.isdigit():
+                        decoded[vin] = {"make": make, "model": model, "year": int(year)}
+                break
+
+            if resp.status_code in (429, 502, 503, 504) and attempt < max_attempts - 1:
+                wait_sec = backoff_schedule[attempt] + random.uniform(1.0, 4.0)
+                print(
+                    f"   [vPIC] HTTP {resp.status_code} (attempt {attempt + 1}/{max_attempts}) "
+                    f"-> cooling down {wait_sec:.1f}s"
+                )
+                time.sleep(wait_sec)
+                continue
+
+            resp.raise_for_status()
+
+        time.sleep(0.5)
     return decoded
 
 
@@ -277,3 +369,7 @@ if __name__ == "__main__":
             f" - USDOT {lead['dot_number']} | {lead['company_name']} ({lead['email']}) "
             f"-> {lead['open_recall_count']} recalls | {lead['top_recall_hook']}"
         )
+```[cite: 2]
+
+### Note for `run_all_campaigns_cron.py`
+When `soda_get` exhausts retries on `429`/`503`, it now raises `SodaRateLimitError` with `exc.retry_after_sec` so your cron can record a cooldown window in `cron_state` instead of retrying `offset=0` immediately[cite: 2].
