@@ -369,7 +369,3 @@ if __name__ == "__main__":
             f" - USDOT {lead['dot_number']} | {lead['company_name']} ({lead['email']}) "
             f"-> {lead['open_recall_count']} recalls | {lead['top_recall_hook']}"
         )
-```[cite: 2]
-
-### Note for `run_all_campaigns_cron.py`
-When `soda_get` exhausts retries on `429`/`503`, it now raises `SodaRateLimitError` with `exc.retry_after_sec` so your cron can record a cooldown window in `cron_state` instead of retrying `offset=0` immediately[cite: 2].
