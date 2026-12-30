@@ -33,7 +33,7 @@ CAMPAIGN_BROKER = os.getenv(
 )
 
 # Keep Campaign A paused until January sequence copy is live (set PAUSE_CAMPAIGN_A=false in .env to resume)
-PAUSE_CAMPAIGN_A = os.getenv("PAUSE_CAMPAIGN_A", "true").strip().lower() in {"1", "true", "yes"}
+PAUSE_CAMPAIGN_A = os.getenv("PAUSE_CAMPAIGN_A", "false").strip().lower() in {"1", "true", "yes"}
 
 SUPA_HEADERS = {
     "apikey": SUPABASE_SERVICE_KEY,

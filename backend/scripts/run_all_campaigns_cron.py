@@ -51,7 +51,7 @@ INSTANTLY_API_KEY = os.getenv("INSTANTLY_API_KEY", "").strip()
 RESEND_API_KEY = os.getenv("RESEND_API_KEY", "").strip()
 DIGEST_TO_EMAIL = os.getenv("RESEND_REPLY_TO", "dennis@recalllogic.ai")
 
-PAUSE_CAMPAIGN_A = os.getenv("PAUSE_CAMPAIGN_A", "true").strip().lower() in {"1", "true", "yes"}
+PAUSE_CAMPAIGN_A = os.getenv("PAUSE_CAMPAIGN_A", "false").strip().lower() in {"1", "true", "yes"}
 ENABLED_CAMPAIGNS = {
     c.strip().upper()
     for c in os.getenv("ENABLED_CAMPAIGNS", "A,B,C,D").split(",")
