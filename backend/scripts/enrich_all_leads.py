@@ -3,12 +3,18 @@ import re
 import urllib.parse
 import pandas as pd
 import requests
-from supabase import create_client, Client
+from supabase import Client, create_client
 
 # Environment / API Credentials
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "https://YOUR_SUPABASE_PROJECT.supabase.co")
 SUPABASE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "YOUR_SUPABASE_SERVICE_ROLE_KEY")
 MILLIONVERIFIER_API_KEY = os.environ.get("MILLIONVERIFIER_API_KEY", "YOUR_MILLIONVERIFIER_API_KEY")
+
+# Catch-all & domain-diversity controls for sustainable broker enrichment
+ALLOW_CATCH_ALL_BROKERS = os.getenv("ALLOW_CATCH_ALL_BROKERS", "true").strip().lower() in {"1", "true", "yes"}
+CATCH_ALL_MIN_SCORE = float(os.getenv("CATCH_ALL_MIN_SCORE", "70"))
+CATCH_ALL_MAX_PER_RUN = int(os.getenv("CATCH_ALL_BROKER_CAP", "5"))
+BROKER_DOMAIN_CAP = int(os.getenv("BROKER_DOMAIN_CAP", "2"))
 
 # Sircon Master Google Sheet (Domain Mapping Engine)
 SHEET_ID = "1Gv4IxaeNNcmTZaxhhd65E3ND7Q12SkRJxlnp0L2KIsU"
@@ -30,29 +36,45 @@ GENERIC_DOMAINS = {
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
 
-def verify_email_millionverifier(email):
+def verify_email_millionverifier(email, catch_all_remaining=0):
     """
     Calls MillionVerifier Single Email API.
-    Returns (is_valid, result, score).
+    Returns (is_valid, result, score, used_catch_all).
     """
     if not email or "@" not in email:
-        return False, "invalid", 0
+        return False, "invalid", 0, False
 
-    url = f"https://api.millionverifier.com/api/v3/single?api_key={MILLIONVERIFIER_API_KEY}&email={email}"
+    encoded_email = urllib.parse.quote(email.strip().lower(), safe="")
+    url = (
+        f"https://api.millionverifier.com/api/v3/single"
+        f"?api_key={MILLIONVERIFIER_API_KEY}&email={encoded_email}"
+    )
     try:
         res = requests.get(url, timeout=8)
         if res.status_code == 200:
             data = res.json()
-            result = data.get("result", "unknown").lower()
-            score = data.get("quality_score", 0)
+            result = str(data.get("result", "unknown")).lower()
+            try:
+                score = float(data.get("quality_score", 0) or 0)
+            except (TypeError, ValueError):
+                score = 0.0
 
-            # Accept 'ok' or high quality 'catch_all'
-            is_valid = (result == "ok") or (result == "catch_all" and score >= 70)
-            return is_valid, result, score
-    except Exception as e:
+            if result == "ok":
+                return True, result, score, False
+
+            if (
+                result == "catch_all"
+                and ALLOW_CATCH_ALL_BROKERS
+                and score >= CATCH_ALL_MIN_SCORE
+                and catch_all_remaining > 0
+            ):
+                return True, result, score, True
+
+            return False, result, score, False
+    except Exception:
         print(f"    ⏳ Timeout / Error on {email} - skipping candidate.")
 
-    return False, "error", 0
+    return False, "error", 0, False
 
 
 def generate_domain_from_company(company_name):
@@ -127,7 +149,7 @@ def enrich_brokers_and_verify():
     brokers = []
     try:
         res = supabase.table("leads").select("*").eq("type", "broker").neq("qc_status", "rejected").execute()
-        brokers = res.data
+        brokers = res.data or []
     except Exception as e:
         print(f"❌ Connection Error accessing Supabase: {e}")
         print("Please check your SUPABASE_URL in .env and verify internet connectivity.")
@@ -136,6 +158,8 @@ def enrich_brokers_and_verify():
     print(f"Processing {len(brokers)} brokers in Supabase...")
 
     verified_count = 0
+    catch_all_used = 0
+    domain_counts = {}
 
     for broker in brokers:
         # If already approved and email present, skip
@@ -161,17 +185,30 @@ def enrich_brokers_and_verify():
         if dom_clean in GENERIC_DOMAINS:
             continue
 
+        if BROKER_DOMAIN_CAP > 0 and domain_counts.get(dom_clean, 0) >= BROKER_DOMAIN_CAP:
+            print(f"  ↷ Domain cap reached ({dom_clean}) for {broker.get('company_name')} - deferring.")
+            continue
+
         # Generate candidate permutations
         candidates = generate_email_permutations(
-            broker.get("first_name"), broker.get("last_name"), domain
+            broker.get("first_name"), broker.get("last_name"), dom_clean
         )
 
         verified_email = None
+        verified_result = None
+        verified_score = 0.0
+        used_catch_all = False
+        catch_all_remaining = max(0, CATCH_ALL_MAX_PER_RUN - catch_all_used)
 
         for candidate in candidates:
-            is_valid, mv_res, score = verify_email_millionverifier(candidate)
+            is_valid, mv_res, score, is_ca = verify_email_millionverifier(
+                candidate, catch_all_remaining=catch_all_remaining
+            )
             if is_valid:
                 verified_email = candidate
+                verified_result = mv_res
+                verified_score = score
+                used_catch_all = is_ca
                 break
 
         # Safely verify and update in Supabase
@@ -190,18 +227,28 @@ def enrich_brokers_and_verify():
                     )
                     continue
 
+                update_payload = {
+                    "email": verified_email,
+                    "domain": dom_clean,
+                    "qc_status": "approved",
+                    "mv_result": verified_result,
+                    "mv_score": verified_score,
+                    "health_status": "ready_to_contact",
+                    "campaign_status": "staged",
+                }
+
                 # Update Supabase lead record
-                supabase.table("leads").update(
-                    {
-                        "email": verified_email,
-                        "domain": domain,
-                        "qc_status": "approved",
-                    }
-                ).eq("id", broker["id"]).execute()
+                supabase.table("leads").update(update_payload).eq("id", broker["id"]).execute()
 
                 verified_count += 1
+                domain_counts[dom_clean] = domain_counts.get(dom_clean, 0) + 1
+                if used_catch_all:
+                    catch_all_used += 1
+
+                tag = "catch_all" if used_catch_all else "ok"
                 print(
-                    f"  ✓ [{verified_count}] Approved: {verified_email} ({broker['company_name']})"
+                    f"  ✓ [{verified_count}] Approved ({tag}, score={verified_score}): "
+                    f"{verified_email} ({broker['company_name']})"
                 )
             except Exception as e:
                 print(
