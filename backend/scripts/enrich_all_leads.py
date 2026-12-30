@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import os
 import re
 import urllib.parse
@@ -12,7 +13,7 @@ MILLIONVERIFIER_API_KEY = os.environ.get("MILLIONVERIFIER_API_KEY", "YOUR_MILLIO
 
 # Catch-all & domain-diversity controls for sustainable broker enrichment
 ALLOW_CATCH_ALL_BROKERS = os.getenv("ALLOW_CATCH_ALL_BROKERS", "true").strip().lower() in {"1", "true", "yes"}
-CATCH_ALL_MIN_SCORE = float(os.getenv("CATCH_ALL_MIN_SCORE", "70"))
+CATCH_ALL_MIN_SCORE = int(os.getenv("CATCH_ALL_MIN_SCORE", "70"))
 CATCH_ALL_MAX_PER_RUN = int(os.getenv("CATCH_ALL_BROKER_CAP", "5"))
 BROKER_DOMAIN_CAP = int(os.getenv("BROKER_DOMAIN_CAP", "2"))
 
@@ -36,10 +37,17 @@ GENERIC_DOMAINS = {
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
 
+def _to_int_score(raw_score) -> int:
+    try:
+        return int(round(float(raw_score)))
+    except (TypeError, ValueError):
+        return 0
+
+
 def verify_email_millionverifier(email, catch_all_remaining=0):
     """
     Calls MillionVerifier Single Email API.
-    Returns (is_valid, result, score, used_catch_all).
+    Returns (is_valid, result, score_int, used_catch_all).
     """
     if not email or "@" not in email:
         return False, "invalid", 0, False
@@ -54,10 +62,7 @@ def verify_email_millionverifier(email, catch_all_remaining=0):
         if res.status_code == 200:
             data = res.json()
             result = str(data.get("result", "unknown")).lower()
-            try:
-                score = float(data.get("quality_score", 0) or 0)
-            except (TypeError, ValueError):
-                score = 0.0
+            score = _to_int_score(data.get("quality_score", 0))
 
             if result == "ok":
                 return True, result, score, False
@@ -145,17 +150,23 @@ def enrich_brokers_and_verify():
     except Exception as e:
         print(f"⚠️ Could not load Sircon Sheet: {e}")
 
-    # Fetch brokers with missing emails or pending status
+    # Fetch commercial brokers with missing emails or pending QC status
     brokers = []
     try:
-        res = supabase.table("leads").select("*").eq("type", "broker").neq("qc_status", "rejected").execute()
+        res = (
+            supabase.table("leads")
+            .select("*")
+            .eq("lead_type", "commercial_broker")
+            .neq("qc_status", "rejected")
+            .execute()
+        )
         brokers = res.data or []
     except Exception as e:
         print(f"❌ Connection Error accessing Supabase: {e}")
         print("Please check your SUPABASE_URL in .env and verify internet connectivity.")
         return
 
-    print(f"Processing {len(brokers)} brokers in Supabase...")
+    print(f"Processing {len(brokers)} commercial brokers in Supabase...")
 
     verified_count = 0
     catch_all_used = 0
@@ -196,7 +207,7 @@ def enrich_brokers_and_verify():
 
         verified_email = None
         verified_result = None
-        verified_score = 0.0
+        verified_score = 0
         used_catch_all = False
         catch_all_remaining = max(0, CATCH_ALL_MAX_PER_RUN - catch_all_used)
 
@@ -227,18 +238,25 @@ def enrich_brokers_and_verify():
                     )
                     continue
 
+                now_iso = datetime.now(timezone.utc).isoformat()
                 update_payload = {
                     "email": verified_email,
                     "domain": dom_clean,
                     "qc_status": "approved",
                     "mv_result": verified_result,
-                    "mv_score": verified_score,
+                    "mv_score": int(verified_score),
+                    "mv_verified_at": now_iso,
                     "health_status": "ready_to_contact",
                     "campaign_status": "staged",
                 }
 
                 # Update Supabase lead record
-                supabase.table("leads").update(update_payload).eq("id", broker["id"]).execute()
+                (
+                    supabase.table("leads")
+                    .update(update_payload)
+                    .eq("id", broker["id"])
+                    .execute()
+                )
 
                 verified_count += 1
                 domain_counts[dom_clean] = domain_counts.get(dom_clean, 0) + 1
