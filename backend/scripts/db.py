@@ -1,14 +1,16 @@
 import os
 from typing import Dict, List
-from supabase import create_client, Client
 from dotenv import load_dotenv
+from supabase import Client, create_client
 
 load_dotenv()
 
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY") or os.getenv("SUPABASE_KEY")
 if not SUPABASE_URL or not SUPABASE_KEY:
-    raise RuntimeError("Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY in environment.")
+    raise RuntimeError(
+        "Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY in environment."
+    )
 
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
@@ -23,7 +25,9 @@ VALID_SEGMENTS = {
 
 def stage_leads(leads: List[Dict], segment: str) -> int:
     if segment not in VALID_SEGMENTS:
-        raise ValueError(f"Invalid segment '{segment}'. Must be one of {VALID_SEGMENTS}")
+        raise ValueError(
+            f"Invalid segment '{segment}'. Must be one of {VALID_SEGMENTS}"
+        )
     if not leads:
         return 0
 
@@ -57,7 +61,7 @@ def stage_leads(leads: List[Dict], segment: str) -> int:
                 "lead_type": segment,
                 "health_status": "ready_to_contact" if is_ok else "do_not_contact",
                 "qc_status": "approved" if is_ok else "rejected",
-                "campaign_status": "staged" if is_ok else "unqualified",
+                "campaign_status": "staged",
                 "mv_result": mv_status,
                 "pushed_to_instantly": False,
             }
@@ -68,8 +72,18 @@ def stage_leads(leads: List[Dict], segment: str) -> int:
         return 0
 
     # ignore_duplicates=True prevents resetting pushed_to_instantly=True on existing contacts
-    supabase.table("leads").upsert(
-        clean_records, on_conflict="email", ignore_duplicates=True
-    ).execute()
+    response = (
+        supabase.table("leads")
+        .upsert(clean_records, on_conflict="email", ignore_duplicates=True)
+        .execute()
+    )
+
+    err = getattr(response, "error", None)
+    if err:
+        raise RuntimeError(f"Supabase leads upsert failed for '{segment}': {err}")
+
     print(f"[+] Successfully staged {len(clean_records)} leads for '{segment}'.")
     return len(clean_records)
+```[cite: 5]
+
+This keeps `"campaign_status": "staged"` as a single literal and checks `response.error` before reporting success[cite: 5]. Note that in `supabase-py` v2, PostgREST errors usually raise `APIError` directly on `.execute()`, so the `getattr(..., "error", None)` check acts as an extra safeguard if a client version surfaces an error attribute instead.

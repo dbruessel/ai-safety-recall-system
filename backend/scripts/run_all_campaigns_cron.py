@@ -811,7 +811,7 @@ def enrich_and_push_fleet_track(
                 "last_contacted_at": now_iso if instantly_id else None,
                 "qc_status": "approved" if is_ok else "rejected",
                 "health_status": "ready_to_contact" if is_ok else "do_not_contact",
-                "campaign_status": "in_campaign" if instantly_id else ("staged" if is_ok else "unqualified"),
+                "campaign_status": "in_campaign" if instantly_id else ("staged" if is_ok else "staged"),
                 "deal_stage": "prospect",
                 "pushed_to_instantly": bool(instantly_id),
                 "instantly_lead_id": instantly_id,
@@ -932,7 +932,7 @@ def drain_staged_intermediary_track(
         if not email or is_generic_role_email(email):
             if not dry_run:
                 supabase.table("leads").update(
-                    {"health_status": "do_not_contact", "campaign_status": "unqualified"}
+                    {"health_status": "do_not_contact", "campaign_status": "staged"}
                 ).eq("id", lead["id"]).execute()
             continue
 
@@ -941,7 +941,7 @@ def drain_staged_intermediary_track(
             icp_filtered += 1
             if not dry_run:
                 supabase.table("leads").update(
-                    {"qc_status": "rejected", "health_status": "do_not_contact", "campaign_status": "unqualified"}
+                    {"qc_status": "rejected", "health_status": "do_not_contact", "campaign_status": "staged"}
                 ).eq("id", lead["id"]).execute()
             continue
 
@@ -986,7 +986,7 @@ def drain_staged_intermediary_track(
         if mv_res != "ok":
             mv_rejected += 1
             supabase.table("leads").update(
-                {"mv_result": mv_res, "qc_status": "rejected", "health_status": "do_not_contact", "campaign_status": "unqualified"}
+                {"mv_result": mv_res, "qc_status": "rejected", "health_status": "do_not_contact", "campaign_status": "staged"}
             ).eq("id", lead["id"]).execute()
             continue
 

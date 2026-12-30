@@ -273,7 +273,7 @@ def process_fleets(limit: int = 100, dry_run: bool = False) -> None:
             if not dry_run:
                 requests.patch(
                     patch_url,
-                    json={"health_status": "do_not_contact", "campaign_status": "unqualified"},
+                    json={"health_status": "do_not_contact", "campaign_status": "staged"},
                     headers=SUPA_HEADERS,
                     timeout=10,
                 )
@@ -305,7 +305,7 @@ def process_fleets(limit: int = 100, dry_run: bool = False) -> None:
             if not dry_run:
                 requests.patch(
                     patch_url,
-                    json={"health_status": "do_not_contact", "campaign_status": "unqualified"},
+                    json={"health_status": "do_not_contact", "campaign_status": "staged"},
                     headers=SUPA_HEADERS,
                     timeout=10,
                 )
@@ -405,7 +405,7 @@ def process_brokers(limit: int = 50, dry_run: bool = False) -> None:
             if not dry_run:
                 requests.patch(
                     patch_url,
-                    json={"health_status": "do_not_contact", "campaign_status": "unqualified"},
+                    json={"health_status": "do_not_contact", "campaign_status": "staged"},
                     headers=SUPA_HEADERS,
                     timeout=10,
                 )
@@ -439,7 +439,7 @@ def process_brokers(limit: int = 50, dry_run: bool = False) -> None:
             if not dry_run:
                 requests.patch(
                     patch_url,
-                    json={"health_status": "do_not_contact", "campaign_status": "unqualified"},
+                    json={"health_status": "do_not_contact", "campaign_status": "staged"},
                     headers=SUPA_HEADERS,
                     timeout=10,
                 )
