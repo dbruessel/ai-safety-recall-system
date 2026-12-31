@@ -4,7 +4,7 @@ import os
 import re
 import time
 import urllib.parse
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import requests
 from dotenv import load_dotenv
@@ -36,15 +36,22 @@ CAMPAIGN_D_REGIONAL_FLEETS = os.getenv(
     "INSTANTLY_CAMPAIGN_D_ID", "1ee7edf4-45f1-4827-9bf2-3db987d86b19"
 )
 
-# Keep Campaign A paused until January sequence copy is live (set PAUSE_CAMPAIGN_A=false in .env to resume)
 PAUSE_CAMPAIGN_A = os.getenv("PAUSE_CAMPAIGN_A", "false").strip().lower() in {"1", "true", "yes"}
 PAUSE_CAMPAIGN_C = os.getenv("PAUSE_CAMPAIGN_C", "false").strip().lower() in {"1", "true", "yes"}
 
-# Quarantine catch-all/risky broker & MGA emails rather than permanently marking do_not_contact
 ALLOW_CATCHALL_BROKERS = os.getenv("ALLOW_CATCHALL_BROKERS", "false").strip().lower() in {"1", "true", "yes"}
 ALLOW_CATCHALL_MGAS = os.getenv("ALLOW_CATCHALL_MGAS", "false").strip().lower() in {"1", "true", "yes"}
 EXPERIMENT_ID = os.getenv("AB_EXPERIMENT_ID", "2027_01_04_relaunch_ab")
 VARIANT_VERSION = os.getenv("AB_VARIANT_VERSION", "v1_2027_01_04")
+
+# Enum-safe defaults matching public.leads enums (lead_health_status & lead_stage)
+HEALTH_READY = os.getenv("LEAD_HEALTH_READY", "ready_to_contact")
+HEALTH_ENROLLED = os.getenv("LEAD_HEALTH_ENROLLED", "active_sequence")
+HEALTH_QUARANTINED = os.getenv("LEAD_HEALTH_QUARANTINED", "unverified")
+HEALTH_DNC = os.getenv("LEAD_HEALTH_DNC", "do_not_contact")
+STAGE_STAGED = os.getenv("LEAD_STAGE_STAGED", "staged")
+STAGE_ACTIVE = os.getenv("LEAD_STAGE_ACTIVE", "in_campaign")
+WRITE_NEW_LEAD_COLUMNS = os.getenv("WRITE_NEW_LEAD_COLUMNS", "true").strip().lower() in {"1", "true", "yes"}
 
 SUPA_HEADERS = {
     "apikey": SUPABASE_SERVICE_KEY,
@@ -144,13 +151,13 @@ def clean_company_name(name: str) -> str:
     if not name or str(name).strip().lower() == "nan":
         return ""
     s = str(name).strip()
-    s = re.sub(r"'S\b", "'s", s)
+    s = re.sub(r"'S", "'s", s)
     for pat, rep in [
-        (r"\bLlc\b", "LLC"),
-        (r"\bUsa\b", "USA"),
-        (r"\bLp\b", "LP"),
-        (r"\bLlp\b", "LLP"),
-        (r"\bPllc\b", "PLLC"),
+        (r"Llc", "LLC"),
+        (r"Usa", "USA"),
+        (r"Lp", "LP"),
+        (r"Llp", "LLP"),
+        (r"Pllc", "PLLC"),
     ]:
         s = re.sub(pat, rep, s)
     return re.sub(r"\s+", " ", s).strip()
@@ -194,23 +201,39 @@ def extract_names(first_name: str, last_name: str, email: str) -> Tuple[str, str
     return "", ""
 
 
+def parse_int_score(raw_score: str) -> Optional[int]:
+    if not raw_score:
+        return None
+    digits = re.findall(r"-?\d+", str(raw_score))
+    if not digits:
+        return None
+    try:
+        return int(digits[0])
+    except ValueError:
+        return None
+
+
 def assign_ab_variant(lead: Dict, campaign_code: str) -> str:
-    """Deterministic 50/50 split locked per lead + campaign so variants never drift across runs."""
     existing = (lead.get("ab_variant") or "").strip().upper()
     if existing in {"A", "B"}:
         return existing
+    cv = lead.get("custom_variables") or {}
+    if isinstance(cv, dict):
+        cv_var = str(cv.get("ab_variant") or "").strip().upper()
+        if cv_var in {"A", "B"}:
+            return cv_var
     key = f"{EXPERIMENT_ID}:{campaign_code}:{lead.get('id') or lead.get('email', '')}".encode("utf-8")
     digest = hashlib.sha256(key).digest()
     return "A" if (digest[0] % 2 == 0) else "B"
 
 
 def classify_reach_tier(lead: Dict, default_tier: str) -> Tuple[str, str]:
-    """Never hard-drop outreach for missing VIN; separate VIN-verified priority from DOT/discovery."""
-    vin = str(lead.get("vin") or "").strip()
-    hook = str(lead.get("top_recall_hook") or "").strip()
+    cv = lead.get("custom_variables") if isinstance(lead.get("custom_variables"), dict) else {}
+    vin = str(lead.get("vin") or cv.get("vin") or "").strip()
+    hook = str(lead.get("top_recall_hook") or cv.get("top_recall_hook") or "").strip()
     if vin or hook:
         return "vin_matched", "pre_enriched"
-    dot = str(lead.get("dot_number") or lead.get("usdod_number") or "").strip()
+    dot = str(lead.get("dot_number") or cv.get("dot_number") or "").strip()
     if dot:
         return "dot_discovery", "none"
     return default_tier, "none"
@@ -301,16 +324,35 @@ def upsert_enrollment(
         print(f"    [Warn] campaign_enrollments error: {exc}")
 
 
+def merge_custom_variables(lead: Dict, updates: Dict) -> Dict:
+    existing = lead.get("custom_variables")
+    merged = dict(existing) if isinstance(existing, dict) else {}
+    merged.update(updates)
+    return merged
+
+
+def build_quarantine_metadata(lead: Dict, mv_status: str, mv_score: str = "") -> Dict:
+    now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    payload: Dict = {
+        "mv_quarantined": True,
+        "mv_status": mv_status,
+        "quarantined_at": now_iso,
+    }
+    if mv_score:
+        payload["mv_score_raw"] = mv_score
+    return merge_custom_variables(lead, payload)
+
+
 def process_fleets(limit: int = 100, offset: int = 0, dry_run: bool = False) -> None:
     print("--- 1. Verifying & Routing Fleets (25+ Units -> Campaign A | 5-24 Units -> Campaign D) ---")
     if PAUSE_CAMPAIGN_A:
-        print("    [Note] PAUSE_CAMPAIGN_A=true -> 25+ unit fleets will be verified & held for January cutover.")
+        print("    [Note] PAUSE_CAMPAIGN_A=true -> 25+ unit fleets will be verified & held.")
 
     fleet_query_url = (
         f"{SUPABASE_URL}/rest/v1/leads?"
-        f"lead_type=in.(fleet_owner,commercial_fleet)"
+        f"lead_type=eq.fleet_owner"
         f"&pushed_to_instantly=eq.false"
-        f"&or=(health_status.is.null,health_status.neq.do_not_contact)"
+        f"&or=(health_status.is.null,health_status.neq.{HEALTH_DNC})"
         f"&email=not.is.null"
         f"&order=id.asc"
         f"&offset={offset}"
@@ -332,32 +374,40 @@ def process_fleets(limit: int = 100, offset: int = 0, dry_run: bool = False) -> 
             if not dry_run:
                 requests.patch(
                     patch_url,
-                    json={"health_status": "do_not_contact", "campaign_status": "staged"},
+                    json={
+                        "health_status": HEALTH_DNC,
+                        "campaign_status": STAGE_STAGED,
+                        "custom_variables": merge_custom_variables(lead, {"exclusion_reason": "invalid_or_role_email"}),
+                    },
                     headers=SUPA_HEADERS,
                     timeout=10,
                 )
             continue
 
         mv_status = (lead.get("mv_result") or "").strip().lower()
-        mv_score = str(lead.get("mv_score") or "")
+        mv_score_raw = ""
         if not mv_status or mv_status in {"error", "unknown"}:
             if dry_run:
                 print(f"  [DRY-RUN] Would verify & route fleet email: {email}")
                 continue
-            mv_status, mv_score = verify_email_mv(email)
+            mv_status, mv_score_raw = verify_email_mv(email)
             if mv_status in {"error", "unknown"}:
                 print(f"  [! Transient MV result '{mv_status}' — skipping for retry]: {email}")
                 continue
-            requests.patch(
-                patch_url,
-                json={
-                    "mv_result": mv_status,
-                    "mv_score": mv_score,
-                    "health_status": "ready_to_contact" if mv_status == "ok" else "quarantined_mv",
-                },
-                headers=SUPA_HEADERS,
-                timeout=10,
-            )
+            patch_body: Dict = {
+                "mv_result": mv_status,
+                "mv_verified_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "health_status": HEALTH_READY if mv_status == "ok" else HEALTH_QUARANTINED,
+                "custom_variables": (
+                    merge_custom_variables(lead, {"mv_quarantined": False, "mv_status": mv_status, "mv_score_raw": mv_score_raw})
+                    if mv_status == "ok"
+                    else build_quarantine_metadata(lead, mv_status, mv_score_raw)
+                ),
+            }
+            parsed_score = parse_int_score(mv_score_raw)
+            if parsed_score is not None:
+                patch_body["mv_score"] = parsed_score
+            requests.patch(patch_url, json=patch_body, headers=SUPA_HEADERS, timeout=10)
             time.sleep(0.2)
 
         if mv_status != "ok":
@@ -365,16 +415,20 @@ def process_fleets(limit: int = 100, offset: int = 0, dry_run: bool = False) -> 
             if not dry_run:
                 requests.patch(
                     patch_url,
-                    json={"health_status": "quarantined_mv", "campaign_status": "staged"},
+                    json={
+                        "health_status": HEALTH_QUARANTINED,
+                        "campaign_status": STAGE_STAGED,
+                        "custom_variables": build_quarantine_metadata(lead, mv_status, mv_score_raw),
+                    },
                     headers=SUPA_HEADERS,
                     timeout=10,
                 )
             continue
 
-        power_units = int(lead.get("power_units") or 0)
-        if power_units >= 25:
+        fleet_units = int(lead.get("fleet_size") or lead.get("estimated_fleet_size") or 0)
+        if fleet_units >= 25:
             if PAUSE_CAMPAIGN_A:
-                print(f"  [⏸ Held for Jan Campaign A (units={power_units})]: {email}")
+                print(f"  [⏸ Held for Campaign A (units={fleet_units})]: {email}")
                 continue
             target_campaign = CAMPAIGN_A_ENTERPRISE_FLEETS
             campaign_code = "A"
@@ -390,8 +444,9 @@ def process_fleets(limit: int = 100, offset: int = 0, dry_run: bool = False) -> 
         reach_tier, vin_source = classify_reach_tier(lead, "dot_discovery")
         first_name, last_name = extract_names(lead.get("first_name"), lead.get("last_name"), email)
         company = clean_company_name(lead.get("company_name")) or "Fleet Operator"
-        recall_hook = (lead.get("top_recall_hook") or "").replace("â€”", "-").replace("—", "-")
-        dot_fallback = str(lead.get("dot_number") or lead.get("usdod_number") or company)
+        cv = lead.get("custom_variables") if isinstance(lead.get("custom_variables"), dict) else {}
+        recall_hook = str(lead.get("top_recall_hook") or cv.get("top_recall_hook") or "").replace("—", "-")
+        dot_fallback = str(lead.get("dot_number") or cv.get("dot_number") or company)
         encoded_company = urllib.parse.quote(company, safe="")
         encoded_email = urllib.parse.quote(email, safe="")
 
@@ -401,22 +456,27 @@ def process_fleets(limit: int = 100, offset: int = 0, dry_run: bool = False) -> 
             f"&utm_source=instantly&utm_medium=email&utm_campaign={utm_camp}&ab_variant={ab_variant}"
         )
 
-        custom_vars = {
-            "id": str(lead["id"]),
-            "job_title": lead.get("job_title") or "Fleet Safety Manager",
-            "phone": lead.get("phone") or "",
-            "city": lead.get("city") or "",
-            "state": lead.get("state") or "",
-            "power_units": str(power_units) if power_units else "",
-            "dot_fallback": dot_fallback,
-            "reach_tier": reach_tier,
-            "vin_source": vin_source,
-            "ab_variant": ab_variant,
-            "experiment_id": EXPERIMENT_ID,
-            "top_recall_hook": recall_hook,
-            "encoded_sandbox_url": sandbox_url,
-            "lead_type": "fleet_owner",
-        }
+        custom_vars = merge_custom_variables(
+            lead,
+            {
+                "id": str(lead["id"]),
+                "job_title": lead.get("job_title") or "Fleet Safety Manager",
+                "phone": lead.get("phone") or "",
+                "city": lead.get("city") or "",
+                "state": lead.get("state") or "",
+                "fleet_size": str(fleet_units) if fleet_units else "",
+                "dot_fallback": dot_fallback,
+                "reach_tier": reach_tier,
+                "vin_source": vin_source,
+                "ab_variant": ab_variant,
+                "experiment_id": EXPERIMENT_ID,
+                "top_recall_hook": recall_hook,
+                "encoded_sandbox_url": sandbox_url,
+                "lead_type": "fleet_owner",
+                "mv_quarantined": False,
+                "mv_status": mv_status,
+            },
+        )
 
         if dry_run:
             print(
@@ -430,20 +490,19 @@ def process_fleets(limit: int = 100, offset: int = 0, dry_run: bool = False) -> 
         )
         if success:
             patched_first = first_name or (lead.get("first_name") or "")
-            requests.patch(
-                patch_url,
-                json={
-                    "pushed_to_instantly": True,
-                    "instantly_campaign_id": target_campaign,
-                    "campaign_status": "active",
-                    "ab_variant": ab_variant,
-                    "reach_tier": reach_tier,
-                    "first_name": patched_first,
-                    "company_name": company,
-                },
-                headers=SUPA_HEADERS,
-                timeout=10,
-            )
+            lead_patch: Dict = {
+                "pushed_to_instantly": True,
+                "instantly_campaign_id": target_campaign,
+                "health_status": HEALTH_ENROLLED,
+                "campaign_status": STAGE_ACTIVE,
+                "first_name": patched_first,
+                "company_name": company,
+                "custom_variables": custom_vars,
+            }
+            if WRITE_NEW_LEAD_COLUMNS:
+                lead_patch["ab_variant"] = ab_variant
+                lead_patch["reach_tier"] = reach_tier
+            requests.patch(patch_url, json=lead_patch, headers=SUPA_HEADERS, timeout=10)
             upsert_enrollment(str(lead["id"]), campaign_code, ab_variant, status="active")
             name_str = f" ({first_name} {last_name})".strip() if (first_name or last_name) else " (Fallback: there)"
             print(f"  [✓ {cohort_label} | Var {ab_variant} Synced]: {email}{name_str} -> {company}")
@@ -459,7 +518,7 @@ def process_brokers(limit: int = 50, offset: int = 0, dry_run: bool = False) -> 
         f"{SUPABASE_URL}/rest/v1/leads?"
         f"lead_type=eq.commercial_broker"
         f"&pushed_to_instantly=eq.false"
-        f"&or=(health_status.is.null,health_status.neq.do_not_contact)"
+        f"&or=(health_status.is.null,health_status.neq.{HEALTH_DNC})"
         f"&email=not.is.null"
         f"&order=id.asc"
         f"&offset={offset}"
@@ -481,28 +540,35 @@ def process_brokers(limit: int = 50, offset: int = 0, dry_run: bool = False) -> 
             if not dry_run:
                 requests.patch(
                     patch_url,
-                    json={"health_status": "do_not_contact", "campaign_status": "staged"},
+                    json={
+                        "health_status": HEALTH_DNC,
+                        "campaign_status": STAGE_STAGED,
+                        "custom_variables": merge_custom_variables(lead, {"exclusion_reason": "invalid_or_role_email"}),
+                    },
                     headers=SUPA_HEADERS,
                     timeout=10,
                 )
             continue
 
         mv_status = (lead.get("mv_result") or "").strip().lower()
-        mv_score = str(lead.get("mv_score") or "")
+        mv_score_raw = ""
         if not mv_status or mv_status in {"error", "unknown"}:
             if dry_run:
                 print(f"  [DRY-RUN] Would verify & push broker email: {email}")
                 continue
-            mv_status, mv_score = verify_email_mv(email)
+            mv_status, mv_score_raw = verify_email_mv(email)
             if mv_status in {"error", "unknown"}:
                 print(f"  [! Transient MV result '{mv_status}' — skipping for retry]: {email}")
                 continue
-            requests.patch(
-                patch_url,
-                json={"mv_result": mv_status, "mv_score": mv_score},
-                headers=SUPA_HEADERS,
-                timeout=10,
-            )
+            patch_body: Dict = {
+                "mv_result": mv_status,
+                "mv_verified_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "custom_variables": merge_custom_variables(lead, {"mv_status": mv_status, "mv_score_raw": mv_score_raw}),
+            }
+            parsed_score = parse_int_score(mv_score_raw)
+            if parsed_score is not None:
+                patch_body["mv_score"] = parsed_score
+            requests.patch(patch_url, json=patch_body, headers=SUPA_HEADERS, timeout=10)
             time.sleep(0.2)
 
         company = clean_company_name(lead.get("company_name")) or "Commercial Brokerage"
@@ -513,7 +579,11 @@ def process_brokers(limit: int = 50, offset: int = 0, dry_run: bool = False) -> 
             if not dry_run:
                 requests.patch(
                     patch_url,
-                    json={"health_status": "quarantined_mv", "campaign_status": "staged"},
+                    json={
+                        "health_status": HEALTH_QUARANTINED,
+                        "campaign_status": STAGE_STAGED,
+                        "custom_variables": build_quarantine_metadata(lead, mv_status, mv_score_raw),
+                    },
                     headers=SUPA_HEADERS,
                     timeout=10,
                 )
@@ -530,20 +600,24 @@ def process_brokers(limit: int = 50, offset: int = 0, dry_run: bool = False) -> 
             f"&utm_source=instantly&utm_medium=email&utm_campaign=campaign_b_brokers&ab_variant={ab_variant}"
         )
 
-        custom_vars = {
-            "id": str(lead["id"]),
-            "job_title": lead.get("job_title") or "Commercial Lines Producer",
-            "phone": lead.get("phone") or "",
-            "city": lead.get("city") or "Las Vegas",
-            "state": lead.get("state") or "NV",
-            "mv_status": mv_status,
-            "reach_tier": reach_tier,
-            "vin_source": vin_source,
-            "ab_variant": ab_variant,
-            "experiment_id": EXPERIMENT_ID,
-            "encoded_sandbox_url": broker_portal_url,
-            "lead_type": "commercial_broker",
-        }
+        custom_vars = merge_custom_variables(
+            lead,
+            {
+                "id": str(lead["id"]),
+                "job_title": lead.get("job_title") or "Commercial Lines Producer",
+                "phone": lead.get("phone") or "",
+                "city": lead.get("city") or "Las Vegas",
+                "state": lead.get("state") or "NV",
+                "mv_status": mv_status,
+                "reach_tier": reach_tier,
+                "vin_source": vin_source,
+                "ab_variant": ab_variant,
+                "experiment_id": EXPERIMENT_ID,
+                "encoded_sandbox_url": broker_portal_url,
+                "lead_type": "commercial_broker",
+                "mv_quarantined": False,
+            },
+        )
 
         if dry_run:
             print(f"  [DRY-RUN -> Campaign B | Var {ab_variant} | mv={mv_status}] {email} -> {broker_portal_url}")
@@ -554,20 +628,19 @@ def process_brokers(limit: int = 50, offset: int = 0, dry_run: bool = False) -> 
         )
         if success:
             patched_first = first_name or (lead.get("first_name") or "")
-            requests.patch(
-                patch_url,
-                json={
-                    "pushed_to_instantly": True,
-                    "instantly_campaign_id": CAMPAIGN_BROKER,
-                    "campaign_status": "active",
-                    "ab_variant": ab_variant,
-                    "reach_tier": reach_tier,
-                    "first_name": patched_first,
-                    "company_name": company,
-                },
-                headers=SUPA_HEADERS,
-                timeout=10,
-            )
+            lead_patch: Dict = {
+                "pushed_to_instantly": True,
+                "instantly_campaign_id": CAMPAIGN_BROKER,
+                "health_status": HEALTH_ENROLLED,
+                "campaign_status": STAGE_ACTIVE,
+                "first_name": patched_first,
+                "company_name": company,
+                "custom_variables": custom_vars,
+            }
+            if WRITE_NEW_LEAD_COLUMNS:
+                lead_patch["ab_variant"] = ab_variant
+                lead_patch["reach_tier"] = reach_tier
+            requests.patch(patch_url, json=lead_patch, headers=SUPA_HEADERS, timeout=10)
             upsert_enrollment(str(lead["id"]), "B", ab_variant, status="active")
             name_str = f" ({first_name} {last_name})".strip() if (first_name or last_name) else " (Fallback: there)"
             print(f"  [✓ Broker | Var {ab_variant} Synced]: {email}{name_str} -> {company}")
@@ -588,9 +661,9 @@ def process_mgas(limit: int = 50, offset: int = 0, dry_run: bool = False) -> Non
 
     mga_query_url = (
         f"{SUPABASE_URL}/rest/v1/leads?"
-        f"lead_type=in.(mga,program_admin,commercial_mga,carrier_mga,program_broker)"
+        f"lead_type=in.(mga,cri)"
         f"&pushed_to_instantly=eq.false"
-        f"&or=(health_status.is.null,health_status.neq.do_not_contact)"
+        f"&or=(health_status.is.null,health_status.neq.{HEALTH_DNC})"
         f"&email=not.is.null"
         f"&order=id.asc"
         f"&offset={offset}"
@@ -602,7 +675,7 @@ def process_mgas(limit: int = 50, offset: int = 0, dry_run: bool = False) -> Non
         return
 
     mgas: List[Dict] = res.json()
-    print(f"Found {len(mgas)} eligible unpushed MGA leads (offset={offset}, limit={limit}).")
+    print(f"Found {len(mgas)} eligible unpushed MGA/CRI leads (offset={offset}, limit={limit}).")
 
     for lead in mgas:
         patch_url = f"{SUPABASE_URL}/rest/v1/leads?id=eq.{lead['id']}"
@@ -612,28 +685,35 @@ def process_mgas(limit: int = 50, offset: int = 0, dry_run: bool = False) -> Non
             if not dry_run:
                 requests.patch(
                     patch_url,
-                    json={"health_status": "do_not_contact", "campaign_status": "staged"},
+                    json={
+                        "health_status": HEALTH_DNC,
+                        "campaign_status": STAGE_STAGED,
+                        "custom_variables": merge_custom_variables(lead, {"exclusion_reason": "invalid_or_role_email"}),
+                    },
                     headers=SUPA_HEADERS,
                     timeout=10,
                 )
             continue
 
         mv_status = (lead.get("mv_result") or "").strip().lower()
-        mv_score = str(lead.get("mv_score") or "")
+        mv_score_raw = ""
         if not mv_status or mv_status in {"error", "unknown"}:
             if dry_run:
                 print(f"  [DRY-RUN -> Campaign C] Would verify & push MGA: {email}")
                 continue
-            mv_status, mv_score = verify_email_mv(email)
+            mv_status, mv_score_raw = verify_email_mv(email)
             if mv_status in {"error", "unknown"}:
                 print(f"  [! Transient MV result '{mv_status}' — skipping for retry]: {email}")
                 continue
-            requests.patch(
-                patch_url,
-                json={"mv_result": mv_status, "mv_score": mv_score},
-                headers=SUPA_HEADERS,
-                timeout=10,
-            )
+            patch_body: Dict = {
+                "mv_result": mv_status,
+                "mv_verified_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "custom_variables": merge_custom_variables(lead, {"mv_status": mv_status, "mv_score_raw": mv_score_raw}),
+            }
+            parsed_score = parse_int_score(mv_score_raw)
+            if parsed_score is not None:
+                patch_body["mv_score"] = parsed_score
+            requests.patch(patch_url, json=patch_body, headers=SUPA_HEADERS, timeout=10)
             time.sleep(0.2)
 
         company = clean_company_name(lead.get("company_name")) or "Program MGA"
@@ -644,7 +724,11 @@ def process_mgas(limit: int = 50, offset: int = 0, dry_run: bool = False) -> Non
             if not dry_run:
                 requests.patch(
                     patch_url,
-                    json={"health_status": "quarantined_mv", "campaign_status": "staged"},
+                    json={
+                        "health_status": HEALTH_QUARANTINED,
+                        "campaign_status": STAGE_STAGED,
+                        "custom_variables": build_quarantine_metadata(lead, mv_status, mv_score_raw),
+                    },
                     headers=SUPA_HEADERS,
                     timeout=10,
                 )
@@ -653,7 +737,8 @@ def process_mgas(limit: int = 50, offset: int = 0, dry_run: bool = False) -> Non
         ab_variant = assign_ab_variant(lead, "C")
         reach_tier, vin_source = classify_reach_tier(lead, "channel_partner")
         first_name, last_name = extract_names(lead.get("first_name"), lead.get("last_name"), email)
-        program_name = lead.get("program_name") or "commercial auto program"
+        cv = lead.get("custom_variables") if isinstance(lead.get("custom_variables"), dict) else {}
+        program_name = str(lead.get("program_name") or cv.get("program_name") or "commercial auto program")
         encoded_company = urllib.parse.quote(company, safe="")
         encoded_email = urllib.parse.quote(email, safe="")
         mga_url = (
@@ -662,21 +747,25 @@ def process_mgas(limit: int = 50, offset: int = 0, dry_run: bool = False) -> Non
             f"&utm_source=instantly&utm_medium=email&utm_campaign=campaign_c_mga&ab_variant={ab_variant}"
         )
 
-        custom_vars = {
-            "id": str(lead["id"]),
-            "job_title": lead.get("job_title") or "Program Underwriter",
-            "phone": lead.get("phone") or "",
-            "city": lead.get("city") or "Las Vegas",
-            "state": lead.get("state") or "NV",
-            "program_name": program_name,
-            "mv_status": mv_status,
-            "reach_tier": reach_tier,
-            "vin_source": vin_source,
-            "ab_variant": ab_variant,
-            "experiment_id": EXPERIMENT_ID,
-            "encoded_sandbox_url": mga_url,
-            "lead_type": "mga",
-        }
+        custom_vars = merge_custom_variables(
+            lead,
+            {
+                "id": str(lead["id"]),
+                "job_title": lead.get("job_title") or "Program Underwriter",
+                "phone": lead.get("phone") or "",
+                "city": lead.get("city") or "Las Vegas",
+                "state": lead.get("state") or "NV",
+                "program_name": program_name,
+                "mv_status": mv_status,
+                "reach_tier": reach_tier,
+                "vin_source": vin_source,
+                "ab_variant": ab_variant,
+                "experiment_id": EXPERIMENT_ID,
+                "encoded_sandbox_url": mga_url,
+                "lead_type": lead.get("lead_type") or "mga",
+                "mv_quarantined": False,
+            },
+        )
 
         if dry_run:
             print(f"  [DRY-RUN -> Campaign C | Var {ab_variant} | mv={mv_status}] {email} -> {mga_url}")
@@ -687,20 +776,19 @@ def process_mgas(limit: int = 50, offset: int = 0, dry_run: bool = False) -> Non
         )
         if success:
             patched_first = first_name or (lead.get("first_name") or "")
-            requests.patch(
-                patch_url,
-                json={
-                    "pushed_to_instantly": True,
-                    "instantly_campaign_id": CAMPAIGN_C_MGA,
-                    "campaign_status": "active",
-                    "ab_variant": ab_variant,
-                    "reach_tier": reach_tier,
-                    "first_name": patched_first,
-                    "company_name": company,
-                },
-                headers=SUPA_HEADERS,
-                timeout=10,
-            )
+            lead_patch: Dict = {
+                "pushed_to_instantly": True,
+                "instantly_campaign_id": CAMPAIGN_C_MGA,
+                "health_status": HEALTH_ENROLLED,
+                "campaign_status": STAGE_ACTIVE,
+                "first_name": patched_first,
+                "company_name": company,
+                "custom_variables": custom_vars,
+            }
+            if WRITE_NEW_LEAD_COLUMNS:
+                lead_patch["ab_variant"] = ab_variant
+                lead_patch["reach_tier"] = reach_tier
+            requests.patch(patch_url, json=lead_patch, headers=SUPA_HEADERS, timeout=10)
             upsert_enrollment(str(lead["id"]), "C", ab_variant, status="active")
             name_str = f" ({first_name} {last_name})".strip() if (first_name or last_name) else " (Fallback: there)"
             print(f"  [✓ MGA | Var {ab_variant} Synced]: {email}{name_str} -> {company}")
