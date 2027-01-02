@@ -23,6 +23,19 @@ export interface ExportLossControlPdfOptions {
   isDemoMode?: boolean;
   signingKeyId?: string;
   downloadJsonManifest?: boolean;
+  sealEndpointUrl?: string; // e.g. '/api/broker/proof-bundles/seal'
+  authBearerToken?: string;
+}
+
+export interface ServerSigningAttestation {
+  sealed?: boolean;
+  missing_prerequisites?: string[];
+  signing?: {
+    alg?: string;
+    kid?: string;
+    manifest_sha256?: string;
+    sig?: string;
+  };
 }
 
 export interface LossControlProofManifest {
@@ -40,6 +53,7 @@ export interface LossControlProofManifest {
   modeled_exposure_usd: number;
   artifact_count: number;
   tasks: PdfVehicleTask[];
+  server_signing?: ServerSigningAttestation;
 }
 
 interface ScoredRecall {
@@ -125,7 +139,6 @@ async function computeCanonicalSha256(payload: unknown): Promise<string> {
       .map((b) => b.toString(16).padStart(2, '0'))
       .join('');
   }
-  // Fallback non-cryptographic digest only if WebCrypto is unavailable
   let h = 2166136261;
   for (let i = 0; i < bytes.length; i++) {
     h ^= bytes[i];
@@ -145,6 +158,30 @@ function triggerJsonDownload(manifest: LossControlProofManifest) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function getSealPrerequisites(params: {
+  isPaid: boolean;
+  effectiveDemoMode: boolean;
+  tasks: PdfVehicleTask[];
+}) {
+  const hasMockRows = params.tasks.some((t) => t.source_type === 'ILLUSTRATIVE_MOCK');
+  const hasWorkOrder = params.tasks.some((t) => Boolean(t.fleetio_work_order));
+
+  return [
+    {
+      label: 'Paid RecallLogic account activated (unmasked VINs)',
+      met: params.isPaid,
+    },
+    {
+      label: 'Live VIN scrub & NHTSA match (no illustrative/demo rows)',
+      met: !params.effectiveDemoMode && !hasMockRows && params.tasks.length > 0,
+    },
+    {
+      label: 'Work-order / custody evidence attached to at least 1 unit',
+      met: hasWorkOrder,
+    },
+  ];
 }
 
 export function formatExportVin(vin: string, isPaid: boolean): string {
@@ -169,7 +206,10 @@ export async function exportLossControlPdf(
   preparedBy?: string,
   isPaid: boolean = false,
   isDemoMode: boolean = false,
-  options?: Pick<ExportLossControlPdfOptions, 'signingKeyId' | 'downloadJsonManifest'>
+  options?: Pick<
+    ExportLossControlPdfOptions,
+    'signingKeyId' | 'downloadJsonManifest' | 'sealEndpointUrl' | 'authBearerToken'
+  >
 ): Promise<LossControlProofManifest | void> {
   let tasks: PdfVehicleTask[] = providedTasks || [];
   let effectiveDemoMode = isDemoMode;
@@ -240,9 +280,13 @@ export async function exportLossControlPdf(
   });
 
   const uniqueVinCount = new Set(tasks.map((t) => t.vin)).size;
+  const prereqs = getSealPrerequisites({ isPaid, effectiveDemoMode, tasks });
+  const missingPrereqs = prereqs.filter((p) => !p.met);
   const hasMockRows = tasks.some((t) => t.source_type === 'ILLUSTRATIVE_MOCK');
   const isShieldActive = exposure === 0;
-  const sealedForUnderwriting = Boolean(isPaid && !effectiveDemoMode && !hasMockRows && tasks.length > 0);
+  const sealedForUnderwriting = Boolean(
+    isPaid && !effectiveDemoMode && !hasMockRows && tasks.length > 0 && missingPrereqs.length === 0
+  );
   const formattedExposure = `$${exposure.toLocaleString()}`;
 
   const now = new Date();
@@ -282,6 +326,24 @@ export async function exportLossControlPdf(
     ...manifestCore,
   };
 
+  if (options?.sealEndpointUrl && typeof fetch !== 'undefined') {
+    try {
+      const resp = await fetch(options.sealEndpointUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(options.authBearerToken ? { Authorization: `Bearer ${options.authBearerToken}` } : {}),
+        },
+        body: JSON.stringify({ manifest }),
+      });
+      if (resp.ok) {
+        manifest.server_signing = (await resp.json()) as ServerSigningAttestation;
+      }
+    } catch {
+      // Non-blocking: still allow local preview export + JSON manifest
+    }
+  }
+
   if (options?.downloadJsonManifest) {
     triggerJsonDownload(manifest);
   }
@@ -292,14 +354,29 @@ export async function exportLossControlPdf(
   const previewBannerHtml = sealedForUnderwriting
     ? ''
     : `
-      <div class="preview-notice">
-        ${
-          effectiveDemoMode || hasMockRows
-            ? 'SAMPLE SANDBOX PREVIEW — Illustrative rows (non-NHTSA verified); VINs masked until activation.'
-            : 'UNSEALED PREVIEW — Manifest digest generated; complete paid account &amp; source-linked evidence for sealed issuance.'
-        }
+      <div class="preview-notice" style="text-align:left;">
+        <div style="text-align:center;margin-bottom:4px;">
+          UNSEALED PREVIEW — How to Reach Sealed Underwriting Status:
+        </div>
+        <ul style="margin:0;padding-left:18px;font-weight:600;line-height:1.4;">
+          ${prereqs
+            .map(
+              (p) =>
+                `<li>${p.met ? '✓' : '○'} ${escapeHtml(p.label)} ${
+                  p.met ? '<em>(Complete)</em>' : '<strong>(Action needed)</strong>'
+                }</li>`
+            )
+            .join('')}
+        </ul>
+        <div style="margin-top:4px;font-size:7pt;opacity:0.9;">
+          Missing ${missingPrereqs.length} item(s) for server-sealed issuance.
+        </div>
       </div>
     `;
+
+  const serverSigBadge = manifest.server_signing?.signing?.alg
+    ? ` • Signed: <code>${escapeHtml(manifest.server_signing.signing.alg)}</code>`
+    : '';
 
   const printWindow = window.open('', '_blank');
   if (!printWindow) {
@@ -467,7 +544,7 @@ export async function exportLossControlPdf(
         }</strong></div>
         <div>Artifacts: <code>${artifactCount} WO</code> • Key: <code>${escapeHtml(kid)}</code> • Manifest: <code>${escapeHtml(
           manifest.manifest_sha256.slice(0, 23)
-        )}...</code></div>
+        )}...</code>${serverSigBadge}</div>
       </div>
 
       <script>
@@ -491,6 +568,8 @@ export async function scrubVinsAndExportPdf(params: {
   isDemoMode?: boolean;
   signingKeyId?: string;
   downloadJsonManifest?: boolean;
+  sealEndpointUrl?: string;
+  authBearerToken?: string;
 }): Promise<PdfVehicleTask[]> {
   const {
     vins,
@@ -500,6 +579,8 @@ export async function scrubVinsAndExportPdf(params: {
     isDemoMode = false,
     signingKeyId,
     downloadJsonManifest,
+    sealEndpointUrl,
+    authBearerToken,
   } = params;
   const tasks: PdfVehicleTask[] = [];
 
@@ -607,7 +688,7 @@ export async function scrubVinsAndExportPdf(params: {
     preparedBy,
     isPaid,
     isDemoMode,
-    { signingKeyId, downloadJsonManifest }
+    { signingKeyId, downloadJsonManifest, sealEndpointUrl, authBearerToken }
   );
   return tasks;
 }
