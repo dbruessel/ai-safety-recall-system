@@ -261,30 +261,37 @@ function formatExportVin(vin: string, isPaid: boolean): string {
   return clean.length >= 11 ? `${clean.slice(0, 11)}******` : "***********";
 }
 
-function getWatermarkHtml(isPaid: boolean): string {
+function getWatermarkHtml(
+  isPaid: boolean,
+  checks?: { paidPractice: boolean; liveNhtsa: boolean; workOrderLinked: boolean }
+): string {
   if (isPaid) return "";
+  const c = checks || { paidPractice: false, liveNhtsa: false, workOrderLinked: false };
+  const checklistText = [
+    `${c.paidPractice ? "✓" : "○"} Paid Brokerage Practice ($995/mo)`,
+    `${c.liveNhtsa ? "✓" : "○"} Live VIN/NHTSA Match`,
+    `${c.workOrderLinked ? "✓" : "○"} Work-Order Custody Link`,
+  ].join(" · ");
+
   return `
     <div style="
       position: fixed;
-      top: 42%;
+      top: 48%;
       left: 50%;
       transform: translate(-50%, -50%) rotate(-32deg);
-      font-size: 42px;
-      font-weight: 900;
-      color: rgba(220, 38, 38, 0.14);
-      border: 6px solid rgba(220, 38, 38, 0.18);
-      padding: 16px 32px;
-      border-radius: 12px;
-      white-space: nowrap;
+      font-size: 36px;
+      font-weight: 800;
+      color: rgba(148, 163, 184, 0.065);
       pointer-events: none;
-      z-index: 9999;
+      z-index: 1;
+      white-space: nowrap;
       text-transform: uppercase;
       letter-spacing: 0.08em;
     ">
-      SAMPLE PREVIEW • ACTIVATE TO BIND
+      SANDBOX PREVIEW
     </div>
-    <div style="background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;padding:8px 12px;border-radius:6px;font-size:11px;font-weight:700;margin-bottom:14px;text-align:center;">
-      WATERMARKED SANDBOX PREVIEW — Last 6 VIN digits masked. Activate your RecallLogic Brokerage Practice ($995/mo) to unlock unmasked VINs and Underwriter Submission Packets.
+    <div style="background:#fffbeb;border:1px solid #fcd34d;color:#92400e;padding:8px 12px;border-radius:6px;font-size:11px;font-weight:700;margin-bottom:14px;text-align:center;position:relative;z-index:2;">
+      UNSEALED SANDBOX PREVIEW — Last 6 VIN digits masked. How to reach Sealed: ${checklistText}
     </div>
   `;
 }
@@ -1120,13 +1127,13 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     return inviteUrl.toString();
   };
 
-  const buildFleetCustodyUrl = (accountName: string) => {
-    const fleetUrl = new URL("/fleet", window.location.origin);
-    fleetUrl.searchParams.set("demo", "true");
-    fleetUrl.searchParams.set("org", accountName);
-    fleetUrl.searchParams.set("company", displayBrokerageName);
-    fleetUrl.searchParams.set("from", "broker");
-    return fleetUrl.toString();
+  const buildFleetCustodyUrl = (accountName: string, bundleId = "UNSEALED", sha256 = "preview") => {
+    const verifyUrl = new URL("/audit/verify", window.location.origin);
+    verifyUrl.searchParams.set("bundle", bundleId);
+    verifyUrl.searchParams.set("sha256", sha256);
+    verifyUrl.searchParams.set("mode", isPaidActive ? "sealed" : "preview");
+    verifyUrl.searchParams.set("org", accountName);
+    return verifyUrl.toString();
   };
 
   const buildAmsCoverNote = (
@@ -1312,7 +1319,7 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
     }
   };
 
-  const handleExportUnderwriterPacket = (
+  const handleExportUnderwriterPacket = async (
     account: ClientAccount,
     source: "account_card" | "underwriter_tab" | "hero_sample_strip"
   ) => {
@@ -1332,16 +1339,66 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       watermarked_preview: !isPaidActive,
     });
 
-    const packetWindow = window.open("", "_blank", "width=960,height=1150");
-    if (!packetWindow) return;
-
     const today = new Date().toLocaleDateString("en-US", {
       year: "numeric",
       month: "long",
       day: "numeric",
     });
+    const asOfUtc = new Date().toISOString();
+    const hasLiveNhtsa = account.tier.includes("ACORD") || account.tier.includes("DIFF");
+    const hasWorkOrder = accountVins.some((v) => v.status === "CLEARED");
+    const isSealed = Boolean(isPaidActive && hasLiveNhtsa && hasWorkOrder);
 
-    const fleetAuditUrl = buildFleetCustodyUrl(account.name);
+    const manifestPayload = {
+      as_of_utc: asOfUtc,
+      is_paid: isPaidActive,
+      is_demo_mode: !isPaidActive,
+      sealed_for_underwriting: isSealed,
+      account_id: account.id,
+      account_name: account.name,
+      broker_name: displayBrokerageName,
+      total_vins: account.totalVins,
+      cleared_units: account.clearedRecalls,
+      open_recalls: account.openRecalls,
+      vehicles: accountVins,
+    };
+
+    let manifestSha = "preview-local";
+    let signingAlg = "LOCAL-PREVIEW";
+    const kid = "rl-broker-2027-01";
+    try {
+      const enc = new TextEncoder().encode(JSON.stringify(manifestPayload));
+      const buf = await crypto.subtle.digest("SHA-256", enc);
+      manifestSha = Array.from(new Uint8Array(buf))
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+    } catch {
+      // Ignore digest fallback failure
+    }
+
+    try {
+      const sealRes = await fetch(`${API_BASE_URL}/api/broker/proof-bundles/seal`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ manifest: manifestPayload }),
+      });
+      if (sealRes.ok) {
+        const sealedJson = await sealRes.json();
+        signingAlg = sealedJson?.signing?.alg || signingAlg;
+        if (sealedJson?.signing?.manifest_sha256) {
+          manifestSha = String(sealedJson.signing.manifest_sha256).replace(/^sha256:/, "");
+        }
+      }
+    } catch {
+      // Non-blocking fallback to local preview
+    }
+
+    const bundleId = `${isSealed ? "PKT" : "PRV"}-2027-${manifestSha.slice(0, 8).toUpperCase()}`;
+    const fleetAuditUrl = buildFleetCustodyUrl(account.name, bundleId, manifestSha.slice(0, 24));
+    const scheduledEstimate = Math.max(0, account.totalVins - account.clearedRecalls - account.openRecalls);
+
+    const packetWindow = window.open("", "_blank", "width=960,height=1150");
+    if (!packetWindow) return;
 
     const openVinRows = accountVins.filter((v) => v.status === "OPEN");
     const hasCondBind = Boolean(conditionalCommitments[account.id]);
@@ -1358,142 +1415,150 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
         <head>
           <title>Underwriter Submission Packet - ${account.name} (${displayBrokerageName})</title>
           <style>
-            @page { size: letter; margin: 0.55in; }
-            body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; margin: 0; padding: 32px; line-height: 1.45; font-size: 13px; position: relative; }
-            .top-banner { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #0f172a; padding-bottom: 16px; margin-bottom: 20px; }
+            @page { size: letter; margin: 12mm 14mm; }
+            body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; margin: 0; padding: 24px; line-height: 1.45; font-size: 12.5px; position: relative; }
+            .content-layer { position: relative; z-index: 2; }
+            .top-banner { display: flex; justify-content: space-between; align-items: flex-start; gap: 18px; border-bottom: 3px solid #0f172a; padding-bottom: 14px; margin-bottom: 18px; }
+            .header-right { min-width: 195px; text-align: right; white-space: nowrap; }
             .pill { display: inline-block; background: #0f172a; color: #38bdf8; font-weight: 700; font-size: 10px; padding: 4px 10px; border-radius: 4px; text-transform: uppercase; letter-spacing: 0.06em; }
-            h1 { font-size: 22px; margin: 8px 0 4px; color: #0f172a; }
-            .meta { color: #475569; font-size: 12px; }
-            .section-title { font-size: 13px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; color: #0f172a; border-bottom: 1.5px solid #cbd5e1; padding-bottom: 6px; margin: 22px 0 12px; }
-            .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 18px; }
-            .kpi { border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px; background: #f8fafc; }
+            h1 { font-size: 21px; margin: 8px 0 4px; color: #0f172a; }
+            .meta { color: #475569; font-size: 11.5px; }
+            .section-title { font-size: 12.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; color: #0f172a; border-bottom: 1.5px solid #cbd5e1; padding-bottom: 6px; margin: 20px 0 10px; }
+            .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 10px; }
+            .kpi { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 12px; background: #f8fafc; }
             .kpi-label { font-size: 10px; text-transform: uppercase; color: #64748b; font-weight: 700; }
-            .kpi-val { font-size: 20px; font-weight: 800; margin-top: 4px; color: #0f172a; }
+            .kpi-val { font-size: 19px; font-weight: 800; margin-top: 3px; color: #0f172a; }
             .kpi-val.good { color: #059669; }
             .kpi-val.warn { color: #dc2626; }
-            .credit-box { background: #f0fdf4; border: 1px solid #86efac; border-left: 4px solid #16a34a; padding: 12px 14px; border-radius: 6px; margin-bottom: 16px; }
+            .recon-note { font-size: 11px; color: #475569; margin-bottom: 14px; }
+            .credit-box { background: #f0fdf4; border: 1px solid #86efac; border-left: 4px solid #16a34a; padding: 11px 13px; border-radius: 6px; margin-bottom: 14px; }
             .credit-box.pending { background: #fffbeb; border-color: #fde68a; border-left-color: #d97706; }
-            table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12px; }
-            th, td { border: 1px solid #cbd5e1; padding: 8px 10px; text-align: left; }
+            table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 11.5px; }
+            th, td { border: 1px solid #cbd5e1; padding: 7px 9px; text-align: left; }
             th { background: #0f172a; color: #ffffff; font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; }
             tr:nth-child(even) td { background: #f8fafc; }
             .tag-open { background: #fef2f2; color: #dc2626; font-weight: 700; padding: 2px 6px; border-radius: 4px; border: 1px solid #fecaca; font-size: 10px; }
             .tag-clear { background: #ecfdf5; color: #059669; font-weight: 700; padding: 2px 6px; border-radius: 4px; border: 1px solid #a7f3d0; font-size: 10px; }
-            .footer { margin-top: 28px; padding-top: 12px; border-top: 1px solid #cbd5e1; font-size: 11px; color: #475569; display: flex; justify-content: space-between; }
+            .footer { margin-top: 22px; padding-top: 10px; border-top: 1px solid #cbd5e1; font-size: 10.5px; font-family: monospace; color: #475569; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
           </style>
         </head>
         <body>
-          ${getWatermarkHtml(isPaidActive)}
-          <div class="top-banner">
-            <div>
-              <span class="pill">Commercial Auto Underwriting Submission Packet</span>
-              <h1>${account.name}</h1>
-              <div class="meta">
-                Submitted by <strong>${displayBrokerageName}</strong> • Renewal Window: <strong>${account.renewalDays ?? 30} Days</strong> • Classification: ${account.tier}
+          ${getWatermarkHtml(isSealed, {
+            paidPractice: isPaidActive,
+            liveNhtsa: hasLiveNhtsa,
+            workOrderLinked: hasWorkOrder,
+          })}
+          <div class="content-layer">
+            <div class="top-banner">
+              <div>
+                <span class="pill">Commercial Auto Underwriting Submission Packet</span>
+                <h1>${account.name}</h1>
+                <div class="meta">
+                  Submitted by <strong>${displayBrokerageName}</strong> • Renewal Window: <strong>${account.renewalDays ?? 30} Days</strong> • Classification: ${account.tier}
+                </div>
+              </div>
+              <div class="header-right">
+                <div style="font-weight: 800; font-size: 15px;">RecallLogic</div>
+                <div class="meta">Chain of Custody Summary</div>
+                <div class="meta">Bundle: <strong>${bundleId}</strong></div>
+                <div class="meta">Issued: ${today}</div>
               </div>
             </div>
-            <div style="text-align: right;">
-              <div style="font-weight: 800; font-size: 15px;">RecallLogic</div>
-              <div class="meta">Chain of Custody Summary Report</div>
-              <div class="meta">Issued: ${today}</div>
-            </div>
-          </div>
 
-          <div class="section-title">1. Executive Risk Summary &amp; ACORD 125 / 127 Loss-Control Supplement</div>
-          <div class="kpi-grid">
-            <div class="kpi">
-              <div class="kpi-label">Custody Score</div>
-              <div class="kpi-val ${account.safetyScore >= 85 ? "good" : ""}">${account.safetyScore} / 100</div>
+            <div class="section-title">1. Executive Risk Summary &amp; ACORD 125 / 127 Loss-Control Supplement</div>
+            <div class="kpi-grid">
+              <div class="kpi">
+                <div class="kpi-label">Custody Score</div>
+                <div class="kpi-val ${account.safetyScore >= 85 ? "good" : ""}">${account.safetyScore} / 100</div>
+              </div>
+              <div class="kpi">
+                <div class="kpi-label">Monitored Schedule</div>
+                <div class="kpi-val">${account.totalVins} VINs</div>
+              </div>
+              <div class="kpi">
+                <div class="kpi-label">Cleared / Verified</div>
+                <div class="kpi-val good">${account.clearedRecalls} Units</div>
+              </div>
+              <div class="kpi">
+                <div class="kpi-label">Open Safety Recalls</div>
+                <div class="kpi-val ${account.openRecalls > 0 ? "warn" : "good"}">${account.openRecalls} Open</div>
+              </div>
             </div>
-            <div class="kpi">
-              <div class="kpi-label">Monitored Schedule</div>
-              <div class="kpi-val">${account.totalVins} VINs</div>
+            <div class="recon-note">
+              Schedule note: ${account.clearedRecalls} cleared + ${account.openRecalls} open (${scheduledEstimate} unallocated/scheduled delta vs. ${account.totalVins} VINs). Dollar figures in sample rows are indicative severity caps, not verified repair invoices.
             </div>
-            <div class="kpi">
-              <div class="kpi-label">Cleared / Verified</div>
-              <div class="kpi-val good">${account.clearedRecalls} Units</div>
-            </div>
-            <div class="kpi">
-              <div class="kpi-label">Open Safety Recalls</div>
-              <div class="kpi-val ${account.openRecalls > 0 ? "warn" : "good"}">${account.openRecalls} Open</div>
-            </div>
-          </div>
 
-          <div class="credit-box ${account.hasNuclearRecall ? "pending" : ""}">
-            <strong>Underwriting &amp; Loss-Control Documentation Posture:</strong> ${creditPosture}<br/>
-            <span style="font-size: 12px; color: #334155;">
-              Attached as a VIN-level NHTSA recall &amp; maintenance closeout supplement alongside ACORD 125 / 127 / loss-run submissions. ${
-                hasCondBind
-                  ? "Open items carry a documented 14-day conditional shop appointment commitment so underwriting review can proceed without holding marketing."
-                  : "All open safety campaigns are logged in a timestamped Single Chain of Custody."
-              } <em>Note: Provided as supporting risk-control evidence; schedule-rating or loss-control credits remain strictly subject to carrier filing and underwriter discretion.</em>
-            </span>
-          </div>
+            <div class="credit-box ${account.hasNuclearRecall ? "pending" : ""}">
+              <strong>Underwriting &amp; Loss-Control Documentation Posture:</strong> ${creditPosture}<br/>
+              <span style="font-size: 11.5px; color: #334155;">
+                Attached as a VIN-level NHTSA recall &amp; maintenance closeout supplement alongside ACORD 125 / 127 / loss-run submissions. <em>Note: Provided as supporting risk-control evidence; schedule-rating or loss-control credits remain strictly subject to carrier filing and underwriter discretion.</em>
+              </span>
+            </div>
 
-          <div class="section-title">2. VIN Custody Ledger &amp; Federal NHTSA Audit Sample</div>
-          <table>
-            <thead>
-              <tr>
-                <th>VIN</th>
-                <th>Equipment / Unit</th>
-                <th>Federal NHTSA Campaign</th>
-                <th>Custody State</th>
-                <th>Audit Posture</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${accountVins
-                .map(
-                  (v) => `
+            <div class="section-title">2. VIN Custody Ledger &amp; Audit Sample (${hasLiveNhtsa ? "Live/Imported" : "Illustrative Sample"})</div>
+            <table>
+              <thead>
                 <tr>
-                  <td style="font-family: monospace; font-weight: 700;">${formatExportVin(v.vin, isPaidActive)}</td>
-                  <td>${v.unit}</td>
-                  <td>${v.recall}</td>
-                  <td><span class="${v.status === "OPEN" ? "tag-open" : "tag-clear"}">${v.status}</span></td>
-                  <td>${v.severity}</td>
-                </tr>`
-                )
-                .join("")}
-            </tbody>
-          </table>
+                  <th>VIN</th>
+                  <th>Equipment / Unit</th>
+                  <th>Federal NHTSA Campaign</th>
+                  <th>Custody State</th>
+                  <th>Audit Posture</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${accountVins
+                  .map(
+                    (v) => `
+                  <tr>
+                    <td style="font-family: monospace; font-weight: 700;">${formatExportVin(v.vin, isPaidActive)}</td>
+                    <td>${v.unit}</td>
+                    <td>${v.recall}</td>
+                    <td><span class="${v.status === "OPEN" ? "tag-open" : "tag-clear"}">${v.status}</span></td>
+                    <td>${v.severity}</td>
+                  </tr>`
+                  )
+                  .join("")}
+              </tbody>
+            </table>
 
-          <div class="section-title">3. Open-Recall Remediation &amp; Shop Closeout Schedule</div>
-          ${
-            openVinRows.length > 0
-              ? `<table>
-                  <thead>
-                    <tr>
-                      <th>Flagged VIN</th>
-                      <th>Campaign &amp; Defect</th>
-                      <th>Active Custody Control</th>
-                      <th>Target Closeout Window</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    ${openVinRows
-                      .map(
-                        (v) => `
+            <div class="section-title">3. Open-Recall Remediation &amp; Shop Closeout Schedule</div>
+            ${
+              openVinRows.length > 0
+                ? `<table>
+                    <thead>
                       <tr>
-                        <td style="font-family: monospace; font-weight: 700;">${formatExportVin(v.vin, isPaidActive)}</td>
-                        <td>${v.recall}</td>
-                        <td>Routed to dealer/shop work order; mileage &amp; repair verification tracked in RecallLogic</td>
-                        <td>Prior to Binding (${Math.min(14, account.renewalDays ?? 14)} Days)</td>
-                      </tr>`
-                      )
-                      .join("")}
-                  </tbody>
-                </table>`
-              : `<p style="color: #059669; font-weight: 600;">Zero open NHTSA safety recalls remain on this schedule. All units verified clean for carrier review.</p>`
-          }
+                        <th>Flagged VIN</th>
+                        <th>Campaign &amp; Defect</th>
+                        <th>Active Custody Control</th>
+                        <th>Target Closeout Window</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${openVinRows
+                        .map(
+                          (v) => `
+                        <tr>
+                          <td style="font-family: monospace; font-weight: 700;">${formatExportVin(v.vin, isPaidActive)}</td>
+                          <td>${v.recall}</td>
+                          <td>Routed to dealer/shop work order; mileage &amp; repair verification tracked in RecallLogic</td>
+                          <td>Prior to Binding (${Math.min(14, account.renewalDays ?? 14)} Days)</td>
+                        </tr>`
+                        )
+                        .join("")}
+                    </tbody>
+                  </table>`
+                : `<p style="color: #059669; font-weight: 600;">Zero open NHTSA safety recalls remain on this schedule.</p>`
+            }
 
-          <div style="margin-top: 20px; padding: 12px 14px; background: #f1f5f9; border-radius: 6px; font-size: 12px;">
-            <strong>Live Underwriter Verification Portal:</strong> Carriers and loss-control engineers may inspect current closeout status at:<br/>
-            <span style="font-family: monospace; color: #0369a1;">${fleetAuditUrl}</span>
-          </div>
+            <div style="margin-top: 16px; padding: 11px 13px; background: #f1f5f9; border-radius: 6px; font-size: 11.5px;">
+              <strong>Manifest Verification Portal:</strong> <span style="font-family: monospace; color: #0369a1;">${fleetAuditUrl}</span>
+            </div>
 
-          <div class="footer">
-            <span>Underwriter Submission Packet • Prepared by ${displayBrokerageName}</span>
-            <span>Supporting loss-control documentation — subject to carrier underwriting review</span>
+            <div class="footer">
+              <span>Bundle: ${bundleId} • Key: ${kid} • Alg: ${signingAlg}</span>
+              <span>SHA-256: ${manifestSha.slice(0, 24)}... • UTC: ${asOfUtc}</span>
+            </div>
           </div>
           <script>window.onload = () => { window.print(); };</script>
         </body>
@@ -1534,11 +1599,10 @@ export const BrokerPortal: React.FC<BrokerPortalProps> = ({ onAuditClient }) => 
       const flagged = Math.max(2, Math.round(units * 0.14));
       const exposureDollars = (flagged * 250000).toLocaleString("en-US");
       const fleetUrl = new URL("/fleet", window.location.origin);
-      fleetUrl.searchParams.set("demo", "true");
+      fleetUrl.pathname = "/audit/verify";
+      fleetUrl.searchParams.set("mode", isPaidActive ? "sealed" : "preview");
       fleetUrl.searchParams.set("org", targetName);
-      fleetUrl.searchParams.set("company", displayBrokerageName);
       fleetUrl.searchParams.set("dot", targetDot);
-      fleetUrl.searchParams.set("from", "broker");
 
       const result: TeaserAuditResult = {
         prospectName: targetName,
